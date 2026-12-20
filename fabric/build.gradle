@@ -25,7 +25,15 @@ loom {
         noIntermediateMappings()
         productionNamespace = "official"
     } else {
-        productionNamespace = "official"
+        // Obfuscated releases are remapped to intermediary for Fabric Loader.
+        // Official Mojang names are the development namespace, not production.
+        productionNamespace = "intermediary"
+    }
+    if (target12111) {
+        // The Fabric API modules' access wideners are runtime-applied by Fabric Loader.
+        // The 1.21.11 official-mappings compile uses only public API and skips Loom's
+        // incompatible transitive AW remap path.
+        enableTransitiveAccessWideners = false
     }
 }
 
@@ -45,11 +53,28 @@ dependencies {
             it.mappings file("mappings.tiny")
         }
     } else {
+        // Use Loom's native intermediary-to-official remapping path. The
+        // compile-only Fabric API copies have their incompatible class tweakers
+        // removed, so an extra Yarn mapping layer is neither needed nor desired.
         mappings loom.officialMojangMappings()
     }
     // Minecraft 26.x is unobfuscated; Loom's noIntermediateMappings() selects the official namespace directly.
     implementation "net.fabricmc:fabric-loader:${loaderVersion}"
-    implementation "net.fabricmc.fabric-api:fabric-api:${fabricApiVersion}"
+    if (target12111) {
+        // Resolve the patched modules as Maven artifacts, not flat file dependencies.
+        // Loom then knows their published intermediary namespace and remaps their
+        // Minecraft signatures into the official compile namespace.
+        def apiModules = ["fabric-api-base", "fabric-lifecycle-events-v1", "fabric-command-api-v2"]
+        def versions = new Properties()
+        file("libs/compile-only/module-versions.properties").withInputStream { versions.load(it) }
+        apiModules.each { module ->
+            modImplementation("net.fabricmc.fabric-api:${module}:${versions.getProperty(module)}") {
+                transitive = false
+            }
+        }
+    } else {
+        implementation "net.fabricmc.fabric-api:fabric-api:${fabricApiVersion}"
+    }
     // Compile-time only: Softraced uses Iris' public classes (no mixins), Iris provides them at runtime.
     compileOnly files(irisJar)
     // Fabric Loader supplies Mixin at runtime; compile-only annotations are needed by both Iris profiling adapters.
@@ -65,7 +90,9 @@ tasks.named("remapSourcesJar") { enabled = false }
 tasks.named("processResources", ProcessResources).configure {
     from('../pack/shaders/softraced_lights.json') { rename { 'softraced_lights.json' } }
     if (target12111) {
-        exclude 'fabric.mod.json'
+        // Exclude only the 26.3 metadata file. A global string exclude also
+        // removes the replacement 1.21.11 fabric.mod.json from the added source root.
+        exclude { details -> details.file == file('src/main/resources/fabric.mod.json') }
         from('src/12111/resources') { include 'fabric.mod.json' }
     }
     def props = [
@@ -84,7 +111,9 @@ tasks.named("processResources", ProcessResources).configure {
 
 if (target12111) {
     sourceSets.main.java.srcDir 'src/12111/java'
-    sourceSets.main.java.exclude(
+    // These replacements are incompatible with 1.21.11, but the same relative
+    // paths may exist in src/12111/java. Exclude only the shared 26.3 files.
+    def incompatible12111Sources = [
         'dev/softraced/client/BlockTextures.java',
         'dev/softraced/client/Compat.java',
         'dev/softraced/client/ModMenuIntegration.java',
@@ -93,7 +122,12 @@ if (target12111) {
         'dev/softraced/iris/GpuUploader.java',
         'dev/softraced/iris/IrisBridge.java',
         'dev/softraced/iris/PackFiles.java'
-    )
+    ] as Set
+    def sharedSourceRoot = file('src/main/java').canonicalFile.toPath()
+    sourceSets.main.java.exclude { details ->
+        details.file.canonicalFile.toPath().startsWith(sharedSourceRoot) &&
+            incompatible12111Sources.contains(details.path)
+    }
 }
 
 if (!target12111) {
