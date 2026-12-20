@@ -50,14 +50,10 @@ dependencies {
         mappings loom.layered {
             it.mappings file("mappings.tiny")
         }
-    } else if (target12111) {
-        // Layer Yarn (intermediary bridge) under official Mojang names so
-        // Loom can remap Fabric API access wideners into the compile namespace.
-        mappings loom.layered {
-            mappings "net.fabricmc:yarn:1.21.11+build.3:v2"
-            officialMojangMappings()
-        }
     } else {
+        // Use Loom's native intermediary-to-official remapping path. The
+        // compile-only Fabric API copies have their incompatible class tweakers
+        // removed, so an extra Yarn mapping layer is neither needed nor desired.
         mappings loom.officialMojangMappings()
     }
     // Minecraft 26.x is unobfuscated; Loom's noIntermediateMappings() selects the official namespace directly.
