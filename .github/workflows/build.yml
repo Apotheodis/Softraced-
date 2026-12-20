@@ -94,7 +94,7 @@ jobs:
           curl -fL --retry 3 "$URL" -o libs/iris-fabric-1.10.8+mc1.21.11.jar
           test -s libs/iris-fabric-1.10.8+mc1.21.11.jar
           jar tf libs/iris-fabric-1.10.8+mc1.21.11.jar >/dev/null
-      - name: Prepare Maven-addressable compile-only Fabric API modules
+      - name: Resolve Fabric API module versions for 1.21.11
         working-directory: fabric
         run: |
           set -euo pipefail
@@ -103,8 +103,7 @@ jobs:
           URL_VERSION="${VERSION//+/%2B}"
           POM_URL="https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/$URL_VERSION/fabric-api-$URL_VERSION.pom"
           curl -fL --retry 5 --retry-delay 2 "$POM_URL" -o /tmp/fabric-api-12111.pom
-          mkdir -p libs/maven libs/compile-only
-          : > libs/compile-only/module-versions.properties
+          mkdir -p libs/compile-only
           python3 - /tmp/fabric-api-12111.pom > /tmp/fabric-api-modules.txt <<'PY'
           import sys
           import xml.etree.ElementTree as ET
@@ -125,41 +124,10 @@ jobs:
           for artifact in sorted(found):
               print(artifact, found[artifact])
           PY
+          : > libs/compile-only/module-versions.properties
           while read -r MODULE MODULE_VERSION; do
-            URL_MODULE_VERSION="${MODULE_VERSION//+/%2B}"
-            DEST="libs/maven/net/fabricmc/fabric-api/$MODULE/$MODULE_VERSION"
-            mkdir -p "$DEST"
-            BASE="https://maven.fabricmc.net/net/fabricmc/fabric-api/$MODULE/$URL_MODULE_VERSION/$MODULE-$URL_MODULE_VERSION"
-            curl -fL --retry 5 --retry-delay 2 "$BASE.jar" -o "$DEST/$MODULE-$MODULE_VERSION.jar"
-            curl -fL --retry 5 --retry-delay 2 "$BASE.pom" -o "$DEST/$MODULE-$MODULE_VERSION.pom"
-            jar tf "$DEST/$MODULE-$MODULE_VERSION.jar" >/dev/null
             echo "$MODULE=$MODULE_VERSION" >> libs/compile-only/module-versions.properties
           done < /tmp/fabric-api-modules.txt
-          python3 - <<'PY'
-          import json
-          import zipfile
-          from pathlib import Path
-
-          for jar in Path("libs/maven").rglob("*.jar"):
-              temporary = jar.with_suffix(".tmp")
-              with zipfile.ZipFile(jar, "r") as source, zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as target:
-                  for entry in source.infolist():
-                      if entry.filename.endswith((".accesswidener", ".classtweaker")):
-                          continue
-                      data = source.read(entry.filename)
-                      if entry.filename == "fabric.mod.json":
-                          metadata = json.loads(data)
-                          metadata.pop("accessWidener", None)
-                          metadata.pop("classTweaker", None)
-                          data = json.dumps(metadata, separators=(",", ":")).encode("utf-8")
-                      target.writestr(entry, data)
-              temporary.replace(jar)
-              with zipfile.ZipFile(jar, "r") as archive:
-                  metadata = json.loads(archive.read("fabric.mod.json"))
-                  assert "accessWidener" not in metadata and "classTweaker" not in metadata, jar
-                  assert not any(name.endswith((".accesswidener", ".classtweaker")) for name in archive.namelist()), jar
-                  print(f"Prepared Maven module {metadata['id']}: {jar.name}")
-          PY
           cat libs/compile-only/module-versions.properties
       - name: Self-tests (Fabric 1.21.11 profile)
         working-directory: fabric
