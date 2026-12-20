@@ -25,7 +25,9 @@ loom {
         noIntermediateMappings()
         productionNamespace = "official"
     } else {
-        productionNamespace = "official"
+        // Obfuscated releases are remapped to intermediary for Fabric Loader.
+        // Official Mojang names are the development namespace, not production.
+        productionNamespace = "intermediary"
     }
     if (target12111) {
         // The Fabric API modules' access wideners are runtime-applied by Fabric Loader.
@@ -40,11 +42,6 @@ group = project.maven_group
 base { archivesName = "softraced-fabric-${mcVersion}" }
 
 repositories {
-    if (target12111) {
-        // These patched API modules retain Maven coordinates so Loom can
-        // identify their published intermediary source namespace.
-        maven { url = uri("libs/maven") }
-    }
     maven { url = 'https://maven.fabricmc.net/' }
     mavenCentral()
 }
