@@ -601,11 +601,13 @@ jobs:
           VER=$(grep '^mod_version=' fabric/gradle.properties | cut -d= -f2)
           TAG="v$VER"
           NOTES=$(cat <<'EOF'
-          Loader builds: Forge 1.20.1; NeoForge 1.21.1; Fabric 26.3; Fabric 1.21.11; and Fabric + Vitrail 26.2 (experimental; in-game runtime compatibility is not yet verified).
+          Loader builds: Forge 1.20.1; NeoForge 1.21.1; Fabric 26.3; Fabric 1.21.11; and Fabric + Vitrail 26.2 (experimental).
+
+          Runtime smoke tests passed for all five targets. Each test launched Minecraft with its compatible shader-loader stack, entered a single-player world, saved the world, and confirmed Softraced initialization. The Vitrail 26.2 test used Mesa llvmpipe Vulkan.
 
           Choose the JAR matching your loader and Minecraft version. Install the required loader and compatible shader pipeline separately.
 
-          This is an experimental release. CI verifies the loader self-tests, Java builds, and active GLSL compute-shader compilation; it does not establish in-game or graphics-driver compatibility. ReSTIR GI remains one-bounce, and the iterative three-pass à-trous SVGF pipeline and material/albedo history are implemented; in-game image quality and GPU timing still require runtime validation.
+          This remains an experimental rendering project. CI validates self-tests, Java builds, JAR packaging, shader compilation, client startup, and single-player world entry; it does not validate visual output from a particular shaderpack or performance on physical GPUs. ReSTIR GI remains one-bounce, and the iterative three-pass à-trous SVGF pipeline and material/albedo history are implemented; image quality and hardware GPU timing still require further validation.
           EOF
           )
           mkdir -p out
