@@ -40,6 +40,11 @@ group = project.maven_group
 base { archivesName = "softraced-fabric-${mcVersion}" }
 
 repositories {
+    if (target12111) {
+        // These patched API modules retain Maven coordinates so Loom can
+        // identify their published intermediary source namespace.
+        maven { url = uri("libs/maven") }
+    }
     maven { url = 'https://maven.fabricmc.net/' }
     mavenCentral()
 }
@@ -59,9 +64,17 @@ dependencies {
     // Minecraft 26.x is unobfuscated; Loom's noIntermediateMappings() selects the official namespace directly.
     implementation "net.fabricmc:fabric-loader:${loaderVersion}"
     if (target12111) {
-        // The workflow prepares compile-only copies without runtime class tweakers.
-        // The runtime still uses the untouched Fabric API distribution.
-        modImplementation files(fileTree("libs/compile-only"))
+        // Resolve the patched modules as Maven artifacts, not flat file dependencies.
+        // Loom then knows their published intermediary namespace and remaps their
+        // Minecraft signatures into the official compile namespace.
+        def apiModules = ["fabric-api-base", "fabric-lifecycle-events-v1", "fabric-command-api-v2"]
+        def versions = new Properties()
+        file("libs/compile-only/module-versions.properties").withInputStream { versions.load(it) }
+        apiModules.each { module ->
+            modImplementation("net.fabricmc.fabric-api:${module}:${versions.getProperty(module)}") {
+                transitive = false
+            }
+        }
     } else {
         implementation "net.fabricmc.fabric-api:fabric-api:${fabricApiVersion}"
     }
