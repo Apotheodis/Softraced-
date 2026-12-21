@@ -55,7 +55,7 @@ public final class SrTaskPool implements AutoCloseable {
     }
 
     private static int defaultWorkerCount() {
-        return Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 1));
+        return Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
     }
 
     /** Runs independent CPU tasks and returns results in submission order. */
