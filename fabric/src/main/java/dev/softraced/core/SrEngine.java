@@ -463,7 +463,7 @@ public final class SrEngine {
         long geometryStartedNanos = System.nanoTime();
         try {
             List<BlockData> descriptions = new ArrayList<>(needed.keySet());
-            final int chunkSize = 16;
+            final int chunkSize = 2;
             List<java.util.concurrent.Callable<List<GeometryInput>>> tasks = new ArrayList<>((descriptions.size() + chunkSize - 1) / chunkSize);
             for (int start = 0; start < descriptions.size(); start += chunkSize) {
                 final int from = start, to = Math.min(descriptions.size(), start + chunkSize);
