@@ -215,9 +215,9 @@ const ivec2 skyCaptureRes = ivec2(255, 256);
 
 //--// Softraced (mod) //----------------------------------------------------//
 
-#define SOFTRACED_ENABLED // Use the Softraced mod's voxel ray tracing for block lights, tinted shadows and global illumination (needs the Softraced mod + Iris, otherwise the normal lighting is used).
+#define SR_LIGHTING_MODE 1 // 0 = OFF, 1 = BASIC software voxel ray tracing (mobile-friendly), 2 = RESTIR software ray tracing + GI. [0 1 2]
 #define SR_LIGHT_SCALE 1.0 // Scales Softraced's ray-traced block light. [0.25 0.5 0.75 1.0 1.5 2.0 3.0 4.0 6.0 8.0 12.0 16.0]
-#define SR_DIRECT_SAMPLES 2 // Shadow rays per pixel for block light. More = less noise, slower. [1 2 3 4]
+#define SR_DIRECT_SAMPLES 1 // Shadow rays per pixel for BASIC block lighting. BASIC is intentionally capped at one sample. [1 2 3 4]
 #define SR_TRANSPARENCY_MODE 2 // 0 = opaque (fastest), 1 = first translucent boundary, 2 = accumulate all translucent voxels. [0 1 2]
 #define SR_GI_ENABLED // Path-traced one-bounce global illumination.
 #define SR_GI_RENDER_SCALE 100 // Active ReSTIR GI receiver density as a percentage of screen. Full resolution is safest; lower values require edge-aware reconstruction. [50 75 100]
@@ -297,6 +297,29 @@ const ivec2 skyCaptureRes = ivec2(255, 256);
 
 
 #define DEBUG_NORMAL 0 // [0 1 2]
+
+//--// Softraced lighting-mode contract --------------------------------------//
+
+// The three public modes are mutually exclusive. BASIC is a real, non-ReSTIR
+// software voxel-tracing path: direct light sampling + voxel visibility only.
+// RESTIR retains the temporal/spatial direct-light and GI reservoir pipeline.
+#if SR_LIGHTING_MODE == 0
+	#undef SR_GI_ENABLED
+	#undef SR_RESTIR
+	#undef SR_RESTIR_GI
+#elif SR_LIGHTING_MODE == 1
+	#undef SR_GI_ENABLED
+	#undef SR_RESTIR
+	#undef SR_RESTIR_GI
+	#undef SR_DIRECT_SAMPLES
+	#define SR_DIRECT_SAMPLES 1
+	#undef SR_TRANSPARENCY_MODE
+	#define SR_TRANSPARENCY_MODE 1
+#endif
+
+#if SR_LIGHTING_MODE > 0
+	#define SOFTRACED_ENABLED
+#endif
 
 //--// Softraced detection //-------------------------------------------------//
 
