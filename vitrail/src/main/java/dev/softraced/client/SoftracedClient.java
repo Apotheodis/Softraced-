@@ -114,8 +114,18 @@ public final class SoftracedClient implements ClientModInitializer {
             return;
         }
         ensureConfig();
-        engine.setAsyncSnapshotProcessing(true);
-        worker.start(() -> { engine.scene.enabled = !guiActive; engine.processPendingSnapshots(); uploader.publish(uploader.prepare(engine)); });
+        String activePack = PackFiles.currentPackName();
+        if (activePack == null) {
+            guiActive = true;
+            if (worker.isRunning()) worker.stop();
+            engine.setAsyncSnapshotProcessing(false);
+            if (lastPackName != null) {
+                worker.lock();
+                try { lastPackName = null; engine.applyPackOptions(Map.of()); engine.scene.enabled = false; engine.resetWorld(); uploader.invalidate(); }
+                finally { worker.unlock(); }
+            }
+            return; // No active shader pack: do not scan, classify, pack, or upload anything.
+        }
         // Menus still render the 3D world behind their UI. Stop the shader's full-screen
         // Softraced passes explicitly; skipping scans/uploads alone leaves the old active
         // scene SSBO in place and keeps all ray-tracing compute passes running.
@@ -138,9 +148,8 @@ public final class SoftracedClient implements ClientModInitializer {
             return;
         }
         try {
-            engine.scene.enabled = true;
             if (level != lastLevel) { lastLevel = level; engine.onWorldChanged(); uploader.invalidate(); }
-            String pack = PackFiles.currentPackName();
+            String pack = activePack;
             if (!Objects.equals(pack, lastPackName)) {
                 lastPackName = pack;
                 engine.loadPack(PackFiles.read("shaders/softraced_lights.json").orElse(null), readConfigFile("softraced_lights.json"));
@@ -148,15 +157,27 @@ public final class SoftracedClient implements ClientModInitializer {
                 uploader.invalidate();
                 refreshPackOptions(true);
             } else if (++optsTimer % 40 == 0) { refreshPackOptions(false); refreshNativeVoxModels(); }
-            engine.tick(new Level(level), view);
+            int lightingMode = engine.config.lightingMode();
+            if (lightingMode != lastLightingMode) {
+                if (lightingMode == 0) engine.resetWorld();
+                lastLightingMode = lightingMode;
+            }
+            engine.scene.enabled = lightingMode != 0;
+            engine.setAsyncSnapshotProcessing(lightingMode != 0);
+            if (lightingMode != 0) engine.tick(new Level(level), view);
+            else uploader.publish(uploader.prepare(engine)); // one inactive-scene publication; no recurring CPU work.
         } finally {
             worker.unlock();
         }
+        if (engine.config.lightingMode() != 0) {
+            worker.start(() -> { if (!guiActive && engine.config.lightingMode() != 0) engine.processPendingSnapshots(); uploader.publish(uploader.prepare(engine)); });
+        } else if (worker.isRunning()) worker.stop();
         uploader.tick(engine);
     }
 
     // Serializes engine mutations with commands and settings; never runs world access on a worker.
     private volatile boolean guiActive;
+    private int lastLightingMode = -1;
     private final SrWorker worker = new SrWorker(50);
 
 
