@@ -463,10 +463,20 @@ public final class SrEngine {
         long geometryStartedNanos = System.nanoTime();
         try {
             List<BlockData> descriptions = new ArrayList<>(needed.keySet());
-            List<java.util.concurrent.Callable<GeometryInput>> tasks = new ArrayList<>(descriptions.size());
-            for (BlockData data : descriptions) tasks.add(() -> prepareGeometry(data));
-            List<GeometryInput> geometry = SrTaskPool.shared().invokeAll(tasks);
-            for (int i = 0; i < descriptions.size(); i++) preparedGeometryCache.put(descriptions.get(i), geometry.get(i));
+            final int chunkSize = 16;
+            List<java.util.concurrent.Callable<List<GeometryInput>>> tasks = new ArrayList<>((descriptions.size() + chunkSize - 1) / chunkSize);
+            for (int start = 0; start < descriptions.size(); start += chunkSize) {
+                final int from = start, to = Math.min(descriptions.size(), start + chunkSize);
+                tasks.add(() -> {
+                    List<GeometryInput> prepared = new ArrayList<>(to - from);
+                    for (int i = from; i < to; i++) prepared.add(prepareGeometry(descriptions.get(i)));
+                    return prepared;
+                });
+            }
+            List<List<GeometryInput>> chunks = SrTaskPool.shared().invokeAll(tasks);
+            int index = 0;
+            for (List<GeometryInput> chunk : chunks)
+                for (GeometryInput geometry : chunk) preparedGeometryCache.put(descriptions.get(index++), geometry);
         } catch (RuntimeException failure) {
             for (int i = batch.size() - 1; i >= 0; i--) pendingSnapshots.addFirst(batch.get(i));
             throw failure;
