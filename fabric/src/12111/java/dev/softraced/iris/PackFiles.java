@@ -12,7 +12,10 @@ public final class PackFiles {
     private PackFiles() {}
 
     public static String currentPackName() {
-        try { return Iris.getCurrentPackName(); } catch (Throwable t) { return null; }
+        try {
+            String name = currentPackName();
+            return name == null || name.isBlank() || name.equalsIgnoreCase("(internal)") || name.equalsIgnoreCase("OFF") ? null : name;
+        } catch (Throwable t) { return null; }
     }
 
     public static Optional<String> read(String relativePath) {
