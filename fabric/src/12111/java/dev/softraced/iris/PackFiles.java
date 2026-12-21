@@ -13,8 +13,7 @@ public final class PackFiles {
 
     public static String currentPackName() {
         try {
-            String name = Iris.getCurrentPackName();
-            return name == null || name.isBlank() || name.equalsIgnoreCase("(internal)") || name.equalsIgnoreCase("OFF") ? null : name;
+            return dev.softraced.core.PackOptions.normalizePackName(Iris.getCurrentPackName());
         } catch (Throwable t) { return null; }
     }
 
