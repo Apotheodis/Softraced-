@@ -11,9 +11,9 @@ import java.util.regex.*;
 public final class PackOptions {
     private PackOptions() {}
     public static final String PERF = "SR_MOD_PERF_MODE", TRACE = "SR_MOD_TRACE_RADIUS", LIGHTS = "SR_MOD_LIGHTS_PER_CHUNK",
-            HANDHELD = "SR_MOD_HANDHELD_LIGHTS", SCAN = "SR_MOD_BLOCK_UPDATE_SPEED", TINT = "SR_MOD_FOLIAGE_TINT", TEXTURES = "SR_MOD_TEXTURE_COLORS";
+            HANDHELD = "SR_MOD_HANDHELD_LIGHTS", SCAN = "SR_MOD_BLOCK_UPDATE_SPEED", TINT = "SR_MOD_FOLIAGE_TINT", TEXTURES = "SR_MOD_TEXTURE_COLORS", LIGHTING_MODE = "SR_LIGHTING_MODE";
 
-    private static final Pattern DEFINE = Pattern.compile("^\\s*(//)?\\s*#define\\s+(SR_MOD_[A-Z_]+)\\s*([^\\s/]*)");
+    private static final Pattern DEFINE = Pattern.compile("^\\s*(//)?\\s*#define\\s+(SR_MOD_[A-Z_]+|SR_LIGHTING_MODE)\\s*([^\\s/]*)");
 
     /** Default values declared in the pack's Settings.glsl ("#define X" = true, "//#define X" = false, "#define X 3" = 3). */
     public static Map<String, String> parseDefaults(String glsl) {
@@ -37,7 +37,7 @@ public final class PackOptions {
             int i = line.indexOf('=');
             if (i <= 0) continue;
             String k = line.substring(0, i).trim();
-            if (k.startsWith("SR_MOD_")) m.put(k, line.substring(i + 1).trim());
+            if (k.startsWith("SR_MOD_") || k.equals(LIGHTING_MODE)) m.put(k, line.substring(i + 1).trim());
         }
         return m;
     }
