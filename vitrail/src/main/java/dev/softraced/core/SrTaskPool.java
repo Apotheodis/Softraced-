@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * It must never be used for Minecraft world access or graphics API calls.
  */
 public final class SrTaskPool implements AutoCloseable {
-    private static final SrTaskPool SHARED = new SrTaskPool(defaultWorkerCount(), 32, false);
+    private static final SrTaskPool SHARED = new SrTaskPool(defaultWorkerCount(), 128, false);
     private final ThreadPoolExecutor executor;
     private final boolean closeable;
     private final AtomicInteger activeTasks = new AtomicInteger();
