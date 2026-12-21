@@ -205,9 +205,9 @@ def main() -> None:
     reservoir_source = (SHADERS / "softraced" / "sr_restir_gi.glsl").read_text(encoding="utf-8")
     settings_source = (SHADERS / "Settings.glsl").read_text(encoding="utf-8")
     core_attributes = (SHADERS / "lib/Head/CoreAttributes.inc").read_text(encoding="utf-8")
-    if not re.search(r"(?m)^\\s*#define\\s+srNormalMatrix\\s+mat3\\(modelViewMatrix\\)", core_attributes):
+    if not re.search(r"(?m)^\s*#define\s+srNormalMatrix\s+mat3\(modelViewMatrix\)", core_attributes):
         raise SystemExit("Iris core-profile attributes must derive srNormalMatrix from modelViewMatrix")
-    if re.search(r"\\bnormalMatrix\\b", core_attributes):
+    if re.search(r"\bnormalMatrix\b", core_attributes):
         raise SystemExit("Iris-reserved normalMatrix identifier must not be redeclared")
     atrous_source = (SHADERS / "program" / "Softraced_atrous.comp").read_text(encoding="utf-8")
     if "#define SR_RESTIR_GI_MCAP 20" not in settings_source or "#define SR_RESTIR_GI_MAX_AGE 32" not in settings_source or "#define SR_SVGF_PASSES 3" not in settings_source:
