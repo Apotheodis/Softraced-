@@ -10,6 +10,14 @@ import java.util.regex.*;
  */
 public final class PackOptions {
     private PackOptions() {}
+
+    /** Returns null for Iris' internal/no-shaderpack sentinels. */
+    public static String normalizePackName(String name) {
+        if (name == null || name.isBlank() || name.equalsIgnoreCase("(internal)") || name.equalsIgnoreCase("OFF"))
+            return null;
+        return name;
+    }
+
     public static final String PERF = "SR_MOD_PERF_MODE", TRACE = "SR_MOD_TRACE_RADIUS", LIGHTS = "SR_MOD_LIGHTS_PER_CHUNK",
             HANDHELD = "SR_MOD_HANDHELD_LIGHTS", SCAN = "SR_MOD_BLOCK_UPDATE_SPEED", TINT = "SR_MOD_FOLIAGE_TINT", TEXTURES = "SR_MOD_TEXTURE_COLORS", LIGHTING_MODE = "SR_LIGHTING_MODE";
 
