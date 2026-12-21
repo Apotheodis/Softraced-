@@ -23,6 +23,7 @@ public final class SrEngine {
     // Main-thread-only cache of copied descriptions; workers never retain or inspect Minecraft state objects.
     private final IdentityHashMap<Object, BlockData> snapshotDescriptions = new IdentityHashMap<>();
     private final IdentityHashMap<BlockData, Info> snapshotInfoCache = new IdentityHashMap<>();
+    private final IdentityHashMap<BlockData, GeometryInput> preparedGeometryCache = new IdentityHashMap<>();
     private final ArrayDeque<ColumnSnapshot> pendingSnapshots = new ArrayDeque<>();
     // Timestamp of the oldest snapshot in the current pending batch and last completed batch.
     private long pendingSnapshotBatchStartedNanos;
@@ -55,6 +56,8 @@ public final class SrEngine {
     }
 
     /** overflow = shape id placed into the block ABOVE when this block's outline is taller than 1 (fences, walls). */
+    private record GeometryInput(int[] mask, int[] overflowMask) {}
+    private static final GeometryInput EMPTY_GEOMETRY = new GeometryInput(null, null);
     private record Info(int id, int kind, SceneState.LightRec lightTemplate, int overflow, int[] spills) {
         Info(int id, int kind, SceneState.LightRec l) { this(id, kind, l, 0, null); }
         Info(int id, int kind, SceneState.LightRec l, int overflow) { this(id, kind, l, overflow, null); }
@@ -214,7 +217,7 @@ public final class SrEngine {
         if (SrLayout.wide() != config.wideWindow || grid.sizeX() != SrLayout.WINDOW_X) {
             SrLayout.setWide(config.wideWindow);
             grid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-            cache.clear(); snapshotDescriptions.clear(); snapshotInfoCache.clear(); pendingSnapshots.clear(); snapshotGeneration++;
+            cache.clear(); snapshotDescriptions.clear(); snapshotInfoCache.clear(); preparedGeometryCache.clear(); pendingSnapshots.clear(); snapshotGeneration++;
             worldLights.clear(); scanCursor = 0; colActive = new boolean[0];
         }
     }
@@ -425,7 +428,7 @@ public final class SrEngine {
             Info prepared = snapshotInfoCache.get(data);
             if (prepared == null) {
                 scanCacheMissesThisTick++;
-                prepared = classify(data);
+                prepared = classify(data, preparedGeometryCache.remove(data));
                 snapshotInfoCache.put(data, prepared);
             }
             return prepared;
@@ -442,23 +445,55 @@ public final class SrEngine {
     public int processPendingSnapshots() {
         int processed = 0;
         long batchStartedNanos = pendingSnapshotBatchStartedNanos;
-        while (!pendingSnapshots.isEmpty()) {
-            ColumnSnapshot snapshot = pendingSnapshots.removeFirst();
+        List<ColumnSnapshot> batch = new ArrayList<>(pendingSnapshots);
+        pendingSnapshots.clear();
+        IdentityHashMap<BlockData, Boolean> needed = new IdentityHashMap<>();
+        for (ColumnSnapshot snapshot : batch) {
             if (snapshot.generation() != snapshotGeneration
                     || snapshot.originY() != grid.originY()
                     || !grid.contains(snapshot.blockX(), grid.originY(), snapshot.blockZ())) continue;
-            long processStarted = System.nanoTime();
-            try {
-                scanColumn(snapshot, snapshot.blockX(), snapshot.blockZ());
-                processed++;
-                snapshotProcessedThisTick.incrementAndGet();
-            } catch (RuntimeException failure) {
-                clearColumn(snapshot.blockX(), snapshot.blockZ());
-                PERF_LOG.log(System.Logger.Level.WARNING,
-                        "Failed to process voxel snapshot at {0},{1}; column will be retried", snapshot.blockX(), snapshot.blockZ());
-            } finally {
-                snapshotProcessingNanosThisTick.addAndGet(System.nanoTime() - processStarted);
+            for (BlockData data : snapshot.descriptions()) {
+                if (!snapshotInfoCache.containsKey(data) && !preparedGeometryCache.containsKey(data))
+                    needed.put(data, Boolean.TRUE);
             }
+        }
+
+        // Geometry rasterization is pure over immutable BlockData. Prepare it in parallel,
+        // then keep palette/shape-table/VoxelGrid mutation in the deterministic coordinator.
+        long geometryStartedNanos = System.nanoTime();
+        try {
+            List<BlockData> descriptions = new ArrayList<>(needed.keySet());
+            List<java.util.concurrent.Callable<GeometryInput>> tasks = new ArrayList<>(descriptions.size());
+            for (BlockData data : descriptions) tasks.add(() -> prepareGeometry(data));
+            List<GeometryInput> geometry = SrTaskPool.shared().invokeAll(tasks);
+            for (int i = 0; i < descriptions.size(); i++) preparedGeometryCache.put(descriptions.get(i), geometry.get(i));
+        } catch (RuntimeException failure) {
+            for (int i = batch.size() - 1; i >= 0; i--) pendingSnapshots.addFirst(batch.get(i));
+            throw failure;
+        } finally {
+            snapshotProcessingNanosThisTick.addAndGet(System.nanoTime() - geometryStartedNanos);
+        }
+
+        try {
+            for (ColumnSnapshot snapshot : batch) {
+                if (snapshot.generation() != snapshotGeneration
+                        || snapshot.originY() != grid.originY()
+                        || !grid.contains(snapshot.blockX(), grid.originY(), snapshot.blockZ())) continue;
+                long processStarted = System.nanoTime();
+                try {
+                    scanColumn(snapshot, snapshot.blockX(), snapshot.blockZ());
+                    processed++;
+                    snapshotProcessedThisTick.incrementAndGet();
+                } catch (RuntimeException failure) {
+                    clearColumn(snapshot.blockX(), snapshot.blockZ());
+                    PERF_LOG.log(System.Logger.Level.WARNING,
+                            "Failed to process voxel snapshot at {0},{1}; column will be retried", snapshot.blockX(), snapshot.blockZ());
+                } finally {
+                    snapshotProcessingNanosThisTick.addAndGet(System.nanoTime() - processStarted);
+                }
+            }
+        } finally {
+            preparedGeometryCache.clear();
         }
         if (pendingSnapshots.isEmpty()) {
             if (processed > 0 && batchStartedNanos > 0L) processedSnapshotBatchStartedNanos = processedSnapshotBatchStartedNanos == 0L ? batchStartedNanos : Math.min(processedSnapshotBatchStartedNanos, batchStartedNanos);
@@ -557,7 +592,33 @@ public final class SrEngine {
         return id;
     }
 
-    private Info classify(BlockData d) {
+    /** Pure CPU geometry preparation. It deliberately does not mutate palettes, shape tables, or the voxel grid. */
+    private GeometryInput prepareGeometry(BlockData d) {
+        if (d == null || d.air() || models.containsKey(d.key())) return EMPTY_GEOMETRY;
+        String path = d.key().substring(d.key().indexOf(':') + 1);
+        boolean lava = path.contains("lava") || path.contains("molten");
+        boolean water = !lava && d.fluid() && !isWaterlogged(d.stateKey());
+        boolean glass = path.contains("glass") || path.equals("ice") || path.equals("frosted_ice");
+        int kind = (glass || water) ? VoxelGrid.TRANSLUCENT : (lava || d.opaqueCube()) ? VoxelGrid.OPAQUE : VoxelGrid.AIR;
+        int[] mask = null, overflowMask = null;
+        if (kind == VoxelGrid.AIR && d.boxes() != null && !d.boxes().isEmpty()) {
+            mask = ShapeRaster.rasterize(d.boxes());
+            List<double[]> up = new ArrayList<>();
+            for (double[] box : d.boxes()) if (box[4] > 1.0001)
+                up.add(new double[]{box[0], Math.max(0, box[1] - 1), box[2], box[3], box[4] - 1, box[5]});
+            if (!up.isEmpty()) overflowMask = ShapeRaster.rasterize(up);
+        } else if (kind == VoxelGrid.AIR && PlantVoxelizer.supports(d.key())) {
+            mask = PlantVoxelizer.mask(d.stateKey());
+        } else if (kind == VoxelGrid.AIR && CutoutVoxelizer.supports(d.key())) {
+            mask = CutoutVoxelizer.mask(d.key(), d.stateKey());
+        }
+        return new GeometryInput(mask, overflowMask);
+    }
+
+    private Info classify(BlockData d) { return classify(d, null); }
+
+    private Info classify(BlockData d, GeometryInput preparedGeometry) {
+
         if (d.air()) return new Info(0, VoxelGrid.AIR, null);
         String path = d.key().substring(d.key().indexOf(':') + 1);
         int id = paletteIdFor(d.key());
@@ -594,8 +655,12 @@ public final class SrEngine {
             if (path.equals("tinted_glass")) opacity = .9f;
         }
 
-        // 3D shape: custom .vox model wins, otherwise the block's own outline (stairs, slabs, fences, lanterns...)
-        int[] mask = null, overflowMask = null, spillsOut = null;
+        // GeometryInput was rasterized on independent CPU workers for immutable snapshots.
+        // Shape IDs and palette entries are still registered here, in deterministic order.
+        GeometryInput geometry = preparedGeometry == null ? prepareGeometry(d) : preparedGeometry;
+        int[] mask = geometry.mask();
+        int[] overflowMask = geometry.overflowMask();
+        int[] spillsOut = null;
         VoxModel model = models.get(d.key());
         if (model != null) {
             float[] avg = {r, g, b};
@@ -615,15 +680,6 @@ public final class SrEngine {
                 if (!sp.isEmpty()) spillsOut = sp.stream().mapToInt(Integer::intValue).toArray();
             }
             r = lin(avg[0]); g = lin(avg[1]); b = lin(avg[2]);
-        } else if (kind == VoxelGrid.AIR && d.boxes() != null && !d.boxes().isEmpty()) {
-            mask = ShapeRaster.rasterize(d.boxes());
-            List<double[]> up = new ArrayList<>();                                  // part of the outline above y = 1 (collision of fences/walls is 1.5 tall)
-            for (double[] bx : d.boxes()) if (bx[4] > 1.0001) up.add(new double[]{bx[0], Math.max(0, bx[1] - 1), bx[2], bx[3], bx[4] - 1, bx[5]});
-            if (!up.isEmpty()) overflowMask = ShapeRaster.rasterize(up);
-        } else if (kind == VoxelGrid.AIR && PlantVoxelizer.supports(d.key())) {
-            mask = PlantVoxelizer.mask(d.stateKey());
-        } else if (kind == VoxelGrid.AIR && CutoutVoxelizer.supports(d.key())) {
-            mask = CutoutVoxelizer.mask(d.key(), d.stateKey());
         }
         float er = 0, eg = 0, eb = 0;
         if (light != null) { float k = Math.min(light.intensity() * 0.02f, 8f); er = light.r() * k; eg = light.g() * k; eb = light.b() * k; }
