@@ -84,7 +84,7 @@ final class OculusBridge {
         resolve();
         try {
             String name = available ? (String) getCurrentPackName.invoke(null) : null;
-            return name == null || name.isBlank() || name.equalsIgnoreCase("(internal)") || name.equalsIgnoreCase("OFF") ? null : name;
+            return dev.softraced.core.PackOptions.normalizePackName(name);
         } catch (Throwable t) { return null; }
     }
 
