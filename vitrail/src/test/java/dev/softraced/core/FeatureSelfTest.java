@@ -4,6 +4,9 @@ import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /** Tests for the core features: 3D shapes, config, light limit, slots, .vox, engine. Run: java dev.softraced.core.FeatureSelfTest */
 public final class FeatureSelfTest {
@@ -71,6 +74,19 @@ public final class FeatureSelfTest {
         check(modeEngine.config.lightingMode() == 1, "BASIC mode reaches the engine config");
         modeEngine.applyPackOptions(Map.of(PackOptions.LIGHTING_MODE, "2"));
         check(modeEngine.config.lightingMode() == 2, "RESTIR mode reaches the engine config");
+        try (SrTaskPool parallelPool = new SrTaskPool(4)) {
+            CountDownLatch allStarted = new CountDownLatch(4);
+            List<Callable<Integer>> parallelTasks = new ArrayList<>();
+            for (int i = 0; i < 4; i++) parallelTasks.add(() -> {
+                allStarted.countDown();
+                if (!allStarted.await(2, TimeUnit.SECONDS))
+                    throw new IllegalStateException("CPU tasks did not overlap");
+                return 1;
+            });
+            check(parallelPool.invokeAll(parallelTasks).size() == 4
+                            && parallelPool.peakConcurrentTaskCount() >= 2,
+                    "bounded CPU task pool executes independent preparation tasks concurrently");
+        }
         check(!waterAtRayOrigin(false, 0.25, 0.75),
                 "horizontal water entry starts in air even when the ray later enters a water voxel below its surface");
         check(waterAtRayOrigin(true, 0.25, 0.75),
