@@ -21,5 +21,5 @@ void main() {
 	#endif
 
 	tint = vaColor;
-	flatNormal = normalize(srNormalMatrix * vaNormal);
+	flatNormal = normalize(srNormalMatrix() * vaNormal);
 }
