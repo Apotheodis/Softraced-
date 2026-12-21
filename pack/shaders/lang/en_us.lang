@@ -537,8 +537,8 @@ option.SR_SHADOW_WEIGHT=Shadow Weight
 option.SR_WIDE_WINDOW=Wide Voxel Window (32 chunks)
 screen.Softraced_Mod=§e§lSoftraced Mod Settings
 screen.Softraced_Mod.comment=Settings of the Softraced mod itself (read by the mod from this menu; they take effect within a couple of seconds after you press Apply). They replace the matching values of config/softraced.json while this pack is active.
-option.SR_MOD_PERF_MODE=Performance Mode
-option.SR_MOD_PERF_MODE.comment=Softraced mod: less CPU/upload work per tick (fewer rescans, fewer lights, rarer uploads). 0 = off, 1 = balanced, 2 = low latency.
+option.SR_MOD_PERF_MODE=CPU Update Budget
+option.SR_MOD_PERF_MODE.comment=CPU-side scan and upload cadence only; independent of the OFF/BASIC/RESTIR lighting selector.
 option.SR_MOD_TRACE_RADIUS=Lighting Trace Area
 option.SR_MOD_TRACE_RADIUS.comment=Radius in blocks around you where lighting is traced, independent of render distance. Above 128 needs the Wide Voxel Window option and restarting Minecraft.
 option.SR_MOD_LIGHTS_PER_CHUNK=Lights Per Chunk
