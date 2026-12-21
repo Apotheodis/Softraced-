@@ -293,11 +293,7 @@ jobs:
           VOLUMETRIC_FOG=false
           DOF_ENABLED=false
           BLOOM_ENABLED=false
-          GI_ENABLED=true
-          SR_GI_ENABLED=true
-          SOFTRACED_ENABLED=true
-          SR_RESTIR=true
-          SR_RESTIR_GI=true
+          SR_LIGHTING_MODE=2
           SR_SVGF_PASSES=3
           EOF
           unzip -l run/shaderpacks/Softraced.zip | grep -F 'shaders/shaders.properties'
