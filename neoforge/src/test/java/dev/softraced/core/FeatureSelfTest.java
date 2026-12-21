@@ -545,6 +545,8 @@ public final class FeatureSelfTest {
         }
         check(asyncArea.grid.kindAt(152, 0, 128) == VoxelGrid.OPAQUE,
             "async backpressure resumes the rolling scan and reaches far columns");
+        check(asyncArea.geometryPreparationTaskCount() > 0,
+            "immutable block geometry is precomputed through the bounded CPU task pool");
         long completedBatchStarted = asyncArea.consumeProcessedSnapshotBatchStartedNanos();
         check(completedBatchStarted > 0L, "completed snapshot batch preserves its oldest capture timestamp");
         check(asyncArea.consumeProcessedSnapshotBatchStartedNanos() == 0L,
