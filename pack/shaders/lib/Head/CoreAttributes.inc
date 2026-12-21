@@ -9,7 +9,7 @@ uniform mat4 modelViewMatrix;
 uniform mat4 modelViewMatrixInverse;
 uniform mat4 projectionMatrix;
 uniform mat4 projectionMatrixInverse;
-uniform mat3 normalMatrix;
+uniform mat3 srNormalMatrix;
 uniform mat4 textureMatrix;
 uniform vec3 chunkOffset;
 const mat4 TEXTURE_MATRIX_2 = mat4(
