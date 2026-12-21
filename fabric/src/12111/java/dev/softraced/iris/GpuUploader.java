@@ -102,6 +102,7 @@ public final class GpuUploader {
             pending.set(null);
             epoch++;
             ready = sizesMatch(holder);
+            if (ready) SoftracedClient.LOG.info("Softraced-enabled shader pack detected; uploading voxel data.");
         }
         return ready && !disabled;
     }
