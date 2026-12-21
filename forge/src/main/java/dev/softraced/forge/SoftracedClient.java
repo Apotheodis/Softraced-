@@ -210,6 +210,8 @@ final class SoftracedClient {
             var ov = st != 0 ? new HashMap<>(PackOptions.parseOverrides(Files.readString(f, StandardCharsets.UTF_8))) : new HashMap<String, String>();
             // Shaderpack defaults must not override the user's migrated Softraced performance settings.
             ov.keySet().retainAll(defs.keySet());
+            // Use the shaderpack-declared default mode until the player saves an override.
+            if (defs.containsKey(PackOptions.LIGHTING_MODE) && !ov.containsKey(PackOptions.LIGHTING_MODE)) ov.put(PackOptions.LIGHTING_MODE, defs.get(PackOptions.LIGHTING_MODE));
             int n = engine.applyPackOptions(ov);
             if (force && n > 0) SoftracedForge.LOGGER.info("Shader pack controls {} Softraced settings in its own menu", n);
         } catch (IOException | RuntimeException e) { /* keep the previous values */ }
