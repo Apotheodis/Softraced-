@@ -35,14 +35,12 @@ The implementation also includes an included shader pack integration under `pack
 
 This project is experimental.
 
-- Forge 1.20.1 and NeoForge 1.21.1 have compiled successfully in GitHub Actions.
-- Core, feature, ReSTIR DI/GI, and pack-layout CPU test suites run for all three loaders.
-- Fabric 26.3 now builds and passes its available self-tests in GitHub Actions.
-- CI validates Java self-tests, loader builds, and active Softraced compute shaders with `glslangValidator`; it does not establish runtime compatibility on graphics drivers.
-- ReSTIR GI uses the exact positive area-to-solid-angle reuse Jacobian without arbitrary upper or lower clamps; all four loader CPU references test analytic distance/cosine ratios, including values beyond the former clamp bounds, plus degenerate, back-facing, and sky cases. This corrects one identified estimator bias but does not make the one-bounce renderer a general unbiased path tracer; difficult-scene visual and runtime validation remain outstanding.
-- Temporal filtering now includes luminance moments, material/albedo rejection, and three iterative à-trous stages; runtime visual quality and GPU timing still require testing.
+- GitHub Actions run #973 passed all five loader builds, self-test suites, packaged-JAR checks, and Minecraft client runtime smoke tests: Forge 1.20.1, NeoForge 1.21.1, Fabric 26.3, Fabric 1.21.11, and Fabric + Vitrail 26.2.
+- The included shader pack was loaded by Iris 1.10.8 with Sodium 0.8.x on Fabric 1.21.11. Iris selected `Softraced.zip`, created the Overworld rendering pipeline, and reported no shader preprocessor or shader compilation errors.
+- Headless runtime validation uses Mesa llvmpipe software rendering. It does not establish visual quality or performance on physical GPUs, nor compatibility with MobileGL/MobileGlues.
+- ReSTIR GI remains one-bounce. The iterative three-pass à-trous SVGF pipeline and material/albedo history are implemented; image quality and hardware GPU timing still require further validation.
 
-Do not treat a compiled JAR as proof of in-game compatibility.
+Do not treat a successful build or headless smoke test as proof of visual correctness or hardware compatibility.
 
 ## Development roadmap
 
@@ -54,11 +52,12 @@ scaling, and standalone Softraced rendering improvements.
 
 | Loader | Minecraft | Status |
 | --- | --- | --- |
-| Forge | 1.20.1 | Compiles and passes available build checks |
-| NeoForge | 1.21.1 | Compiles and passes self-tests |
-| Fabric | 26.3 | Builds and passes available self-tests; live runtime compatibility is unverified |
-| Fabric | 1.21.11 | CI build verified; mod bytecode targets Java 21 |
-| Fabric + Vitrail | 26.2 | New and experimental: uploads through Vitrail's Vulkan storage buffers (`vitrail/`). Never run in-game yet |
+| Forge | 1.20.1 | Build, self-tests, JAR verification, and client runtime smoke test passed |
+| NeoForge | 1.21.1 | Build, self-tests, JAR verification, and client runtime smoke test passed |
+| Fabric | 26.3 | Build, self-tests, JAR verification, and client runtime smoke test passed |
+| Fabric | 1.21.11 | Build, self-tests, JAR verification, client runtime smoke test, and Iris shaderpack activation passed |
+| Fabric + Vitrail | 26.2 | Build, self-tests, JAR verification, and client runtime smoke test passed; experimental Vulkan path |
+
 
 Runtime integration also depends on the matching shader pipeline. Forge uses Oculus/Iris integration where available, NeoForge requires an Iris-compatible setup, Fabric 26.3 requires Iris, and the Fabric 26.2 build requires [Vitrail Shaders](https://github.com/avpbynf/Vitrail-Shaders) 0.13+ (and Sodium 0.9.x, which Vitrail needs).
 

@@ -709,7 +709,7 @@ jobs:
 
           Choose the JAR matching your loader and Minecraft version. Install the required loader and compatible shader pipeline separately.
 
-          This remains an experimental rendering project. CI validates self-tests, Java builds, JAR packaging, shader compilation, client startup, and single-player world entry; it does not validate visual output from a particular shaderpack or performance on physical GPUs. ReSTIR GI remains one-bounce, and the iterative three-pass à-trous SVGF pipeline and material/albedo history are implemented; image quality and hardware GPU timing still require further validation.
+          This remains an experimental rendering project. CI validates self-tests, Java builds, JAR packaging, shader compilation, client startup, single-player world entry, and activation of the bundled shaderpack with Iris on Fabric 1.21.11. It does not validate image quality or performance on physical GPUs. ReSTIR GI remains one-bounce, and the iterative three-pass à-trous SVGF pipeline and material/albedo history are implemented; image quality and hardware GPU timing still require further validation.
           EOF
           )
           mkdir -p out

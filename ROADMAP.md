@@ -230,3 +230,11 @@ Photonics shader modifiers, configuration, detection, fallback paths, and
 legacy light-definition parsing have been removed. The bundled definitions
 were migrated to `pack/shaders/softraced_lights.json`; custom definitions use
 the same native JSON format.
+
+
+## 9. Latest validation evidence (2026-12-21)
+
+- [x] GitHub Actions run #973 passed all five loader builds, self-test suites, and packaged-JAR verification: Forge 1.20.1, NeoForge 1.21.1, Fabric 26.3, Fabric 1.21.11, and Fabric + Vitrail 26.2.
+- [x] Headless Minecraft client smoke tests passed for all five targets, including single-player world entry.
+- [x] Fabric 1.21.11 loaded the bundled Softraced shader pack with Iris 1.10.8 and Sodium 0.8.x. Iris selected the pack and created the Overworld pipeline without shader preprocessor or shader compilation errors.
+- [ ] Validate rendered image quality, GPU timings, and stability on physical desktop GPUs and on MobileGL/MobileGlues devices. The CI renderer is Mesa llvmpipe software rendering and is not a substitute for target-device validation.
