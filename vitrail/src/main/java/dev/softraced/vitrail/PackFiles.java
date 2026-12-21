@@ -48,7 +48,7 @@ public final class PackFiles {
                 if (key.equals("pack")) name = val;
                 else if (key.equals("enabled")) enabled = !val.equalsIgnoreCase("false");
             }
-            return enabled && name != null && !name.isEmpty() && !name.equalsIgnoreCase("none") ? name : null;
+            return enabled && name != null && !name.isEmpty() && !name.equalsIgnoreCase("none") && !name.equalsIgnoreCase("(internal)") && !name.equalsIgnoreCase("OFF") ? name : null;
         } catch (IOException | RuntimeException e) { return null; }
     }
 
