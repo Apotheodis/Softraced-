@@ -13,14 +13,14 @@ public final class PackFiles {
 
     public static String currentPackName() {
         try {
-            String name = currentPackName();
+            String name = Iris.getCurrentPackName();
             return name == null || name.isBlank() || name.equalsIgnoreCase("(internal)") || name.equalsIgnoreCase("OFF") ? null : name;
         } catch (Throwable t) { return null; }
     }
 
     public static Optional<String> read(String relativePath) {
         try {
-            String name = Iris.getCurrentPackName();
+            String name = currentPackName();
             if (name == null) return bundled(relativePath);
             Path pack = Iris.getShaderpacksDirectory().resolve(name);
             if (Files.isDirectory(pack)) {
@@ -47,7 +47,7 @@ public final class PackFiles {
 
     public static Path optionsFile() {
         try {
-            String name = Iris.getCurrentPackName();
+            String name = currentPackName();
             Path dir = Iris.getShaderpacksDirectory();
             return name == null || dir == null ? null : dir.resolve(name + ".txt");
         } catch (Throwable t) { return null; }
