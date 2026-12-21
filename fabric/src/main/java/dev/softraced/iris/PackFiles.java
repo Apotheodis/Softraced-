@@ -13,7 +13,10 @@ import java.util.Optional;
 public final class PackFiles {
     private PackFiles() {}
 
-    public static String currentPackName() { return Iris.getCurrentPackName(); }
+    public static String currentPackName() {
+        String name = currentPackName();
+        return name == null || name.isBlank() || name.equalsIgnoreCase("(internal)") || name.equalsIgnoreCase("OFF") ? null : name;
+    }
 
     public static Optional<String> read(String relativePath) {
         String name = Iris.getCurrentPackName();
