@@ -218,7 +218,7 @@ def main() -> None:
         raise SystemExit("BASIC must use the one-sample scene-CDF software tracer, not the full-light ReSTIR scan")
     if "#elif SR_LIGHTING_MODE == 1" not in trace_source or "srDirectBasic(local, N, SR_DIRECT_SAMPLES" not in trace_source:
         raise SystemExit("BASIC mode must dispatch the independent lightweight direct tracer")
-    basic_gate = settings_for_contract.split("#elif SR_LIGHTING_MODE == 1", 1)[1].split("#endif", 1)[0]
+    basic_gate = settings_source.split("#elif SR_LIGHTING_MODE == 1", 1)[1].split("#endif", 1)[0]
     if "#undef SR_RESTIR" not in basic_gate or "#undef SR_RESTIR_GI" not in basic_gate or "#undef SR_GI_ENABLED" not in basic_gate:
         raise SystemExit("BASIC mode must compile out ReSTIR direct, ReSTIR GI, and Softraced GI")
     if "#define SR_DIRECT_SAMPLES 1" not in basic_gate or "#define SR_TRANSPARENCY_MODE 1" not in basic_gate:
