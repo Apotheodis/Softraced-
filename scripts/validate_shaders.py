@@ -213,6 +213,16 @@ def main() -> None:
     restir_direct = (SHADERS / "softraced" / "sr_restir.glsl").read_text(encoding="utf-8")
     glint_source = (SHADERS / "program" / "Gbuffers" / "ArmorGlint.frag").read_text(encoding="utf-8")
     glint_vertex = (SHADERS / "program" / "Gbuffers" / "ArmorGlint.vert").read_text(encoding="utf-8")
+    trace_source = (SHADERS / "program" / "Softraced_trace.comp").read_text(encoding="utf-8")
+    if "vec3 srDirectBasic(" not in lighting_source or "int pick = srSampleLight(pdf)" not in lighting_source:
+        raise SystemExit("BASIC must use the one-sample scene-CDF software tracer, not the full-light ReSTIR scan")
+    if "#elif SR_LIGHTING_MODE == 1" not in trace_source or "srDirectBasic(local, N, SR_DIRECT_SAMPLES" not in trace_source:
+        raise SystemExit("BASIC mode must dispatch the independent lightweight direct tracer")
+    basic_gate = settings_for_contract.split("#elif SR_LIGHTING_MODE == 1", 1)[1].split("#endif", 1)[0]
+    if "#undef SR_RESTIR" not in basic_gate or "#undef SR_RESTIR_GI" not in basic_gate or "#undef SR_GI_ENABLED" not in basic_gate:
+        raise SystemExit("BASIC mode must compile out ReSTIR direct, ReSTIR GI, and Softraced GI")
+    if "#define SR_DIRECT_SAMPLES 1" not in basic_gate or "#define SR_TRANSPARENCY_MODE 1" not in basic_gate:
+        raise SystemExit("BASIC mode must keep its one-sample and first-translucent-boundary budgets")
     if "bool srLightCastsShadow(int slot, SrLight l)" not in lighting_source:
         raise SystemExit("Handheld shadow policy must distinguish stable main/offhand slots")
     if "srLightCastsShadow(pick, l)" not in lighting_source or "srLightCastsShadow(sel, l)" not in lighting_source:
@@ -225,6 +235,8 @@ def main() -> None:
         raise SystemExit("Armor glint vertex shader must provide position and normal for lighting")
     for module in ("fabric", "forge", "neoforge", "vitrail"):
         module_lighting = (ROOT / module / "packkit" / "shaders" / "softraced" / "sr_lighting.glsl").read_text(encoding="utf-8")
+        if "vec3 srDirectBasic(" not in module_lighting:
+            raise SystemExit(f"{module} packkit is missing the independent BASIC software tracer")
         module_restir = (ROOT / module / "packkit" / "shaders" / "softraced" / "sr_restir.glsl").read_text(encoding="utf-8")
         module_gi = (ROOT / module / "packkit" / "shaders" / "softraced" / "sr_restir_gi.glsl").read_text(encoding="utf-8")
         if "bool srLightCastsShadow(int slot, SrLight l)" not in module_lighting or "srLightCastsShadow(int(r.y), l)" not in module_restir:
