@@ -317,6 +317,7 @@ const ivec2 skyCaptureRes = ivec2(255, 256);
 	#define SR_TRANSPARENCY_MODE 1
 #endif
 
+#undef SOFTRACED_ENABLED
 #if SR_LIGHTING_MODE > 0
 	#define SOFTRACED_ENABLED
 #endif
