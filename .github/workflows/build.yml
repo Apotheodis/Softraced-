@@ -185,7 +185,7 @@ jobs:
         if: success()
         run: |
           set -euo pipefail
-          LOG=run/logs/latest.log
+          LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
           test -s "$LOG"
           grep -F "Softraced Minecraft 1.21.11 foundation initialized" "$LOG"
           if grep -E "FATAL|\[ERROR\].*(Softraced|Mixin|Fabric Loader)" "$LOG"; then
@@ -322,7 +322,7 @@ jobs:
         if: success()
         run: |
           set -euo pipefail
-          LOG=run/logs/latest.log
+          LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
           test -s "$LOG"
           grep -F "Softraced Minecraft 1.21.11 foundation initialized" "$LOG"
           grep -F "Using shaderpack: Softraced.zip" "$LOG"
@@ -419,7 +419,7 @@ jobs:
         if: success()
         run: |
           set -euo pipefail
-          LOG=run/logs/latest.log
+          LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
           test -s "$LOG"
           grep -F "Softraced Minecraft 1.21.11 foundation initialized" "$LOG"
           grep -F "Using shaderpack: Softraced.zip" "$LOG"
@@ -516,7 +516,7 @@ jobs:
         if: success()
         run: |
           set -euo pipefail
-          LOG=run/logs/latest.log
+          LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
           test -s "$LOG"
           grep -F "Softraced Minecraft 1.21.11 foundation initialized" "$LOG"
           grep -F "Using shaderpack: Softraced.zip" "$LOG"
@@ -584,7 +584,7 @@ jobs:
         if: success()
         run: |
           set -euo pipefail
-          LOG=run/logs/latest.log
+          LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
           test -s "$LOG"
           grep -F "Softraced (Forge 1.20.1) initialised" "$LOG"
       - name: Upload Forge runtime diagnostics
@@ -637,7 +637,7 @@ jobs:
         if: success()
         run: |
           set -euo pipefail
-          LOG=run/logs/latest.log
+          LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
           test -s "$LOG"
           grep -F "Softraced (NeoForge 1.21.1) initialised" "$LOG"
       - name: Upload NeoForge runtime diagnostics
@@ -698,7 +698,7 @@ jobs:
         if: success()
         run: |
           set -euo pipefail
-          LOG=run/logs/latest.log
+          LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
           test -s "$LOG"
           grep -F "Softraced initialised (voxel window" "$LOG"
       - name: Upload Fabric 26.3 runtime diagnostics
@@ -808,7 +808,7 @@ jobs:
         if: success()
         run: |
           set -euo pipefail
-          LOG=run/logs/latest.log
+          LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
           test -s "$LOG"
           grep -F "Softraced initialised (voxel window" "$LOG"
           grep -F "Vitrail 0.13.0-beta starting" "$LOG"
