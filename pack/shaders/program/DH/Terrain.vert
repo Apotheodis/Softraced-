@@ -26,7 +26,7 @@ void main() {
 	vec2 rawLightmap = max(vec4(vaUV2, 0.0, 1.0).xy, vec4(vaUV2, 0.0, 1.0).xy);
 	lightmap = clamp(max(rawLightmap.x, rawLightmap.y) > 1.0 ? rawLightmap * (1.0 / 240.0) : rawLightmap, 0.0, 1.0);
 
-	flatNormal = normalize(normalMatrix * vaNormal);
+	flatNormal = normalize(srNormalMatrix * vaNormal);
 
 	vec4 viewPos = modelViewMatrix * vec4(vaPosition + chunkOffset, 1.0);
 	gl_Position = dhProjection * viewPos;
