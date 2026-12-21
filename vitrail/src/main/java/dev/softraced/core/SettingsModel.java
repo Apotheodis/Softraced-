@@ -56,7 +56,7 @@ public final class SettingsModel {
 
     private String rawLabel(int entry) {
         return switch (entry) {
-            case PERF -> "Performance mode: " + SrConfig.PERF_NAMES[edited.perfMode];
+            case PERF -> "CPU update budget: " + SrConfig.PERF_NAMES[edited.perfMode];
             case TRACE -> "Lighting trace area: " + Math.min(edited.traceRadius, traceCap()) + " blocks" + (Math.min(edited.traceRadius, traceCap()) == traceCap() ? " (max)" : "");
             case LIGHTS_PER_CHUNK -> "Lights per chunk: " + edited.maxLightsPerChunk;
             case MAX_LIGHTS -> "Global light limit: " + edited.maxLights;
@@ -76,7 +76,7 @@ public final class SettingsModel {
 
     private String rawHint(int entry) {
         return switch (entry) {
-            case PERF -> "Less CPU/GPU-upload work per tick: fewer rescans, fewer lights, rarer uploads. Lower stutter and latency, changes appear later.";
+            case PERF -> "Controls CPU-side scanning and upload cadence only; it does not disable lighting. Use the shaderpack Lighting Mode selector for OFF, BASIC, or RESTIR.";
             case TRACE -> "Radius around you where lighting is traced, independent of render distance. Smaller = less CPU and quicker block updates; blocks/lights beyond it are not traced. More than 128 needs Wide window.";
             case LIGHTS_PER_CHUNK -> "Traced lights kept per 16x16 chunk (higher = more light sources, slower).";
             case MAX_LIGHTS -> "Maximum block lights uploaded per frame. Four slots remain reserved for main-hand, offhand, and their independent enchantment-glint contributions; higher limits increase GPU work and buffer use.";
