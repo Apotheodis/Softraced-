@@ -107,7 +107,7 @@ public final class VoxelUploadBenchmark {
     private record CpuPackSample(long serialNanos, long parallelNanos) {}
 
     /** Measures the six independent CPU SSBO serializers with one thread versus the bounded worker pool. */
-    private static void benchmarkCpuPacking(int warmup, int iterations) {
+    private static void benchmarkCpuPacking(int warmup, int iterations) throws IOException {
         VoxelGrid grid = populatedGrid();
         BlockPalette palette = new BlockPalette();
         for (int i = 0; i < warmup; i++) {
@@ -150,6 +150,13 @@ public final class VoxelUploadBenchmark {
                 "CPU SSBO packing (serial vs parallel): workers=%d, peakConcurrentTasks=%d, p50=%.3f/%.3f ms, p95=%.3f/%.3f ms, p50 speedup=%.2fx%n",
                 SrTaskPool.shared().workerCount(), SrTaskPool.shared().peakConcurrentTaskCount(),
                 ms(serialP50), ms(parallelP50), ms(serialP95), ms(parallelP95), speedup);
+        Path parallelReport = Path.of("build/reports/voxel-packing-parallelism.csv");
+        Files.createDirectories(parallelReport.getParent());
+        Files.writeString(parallelReport,
+                "workers,peak_concurrent_tasks,serial_p50_ms,parallel_p50_ms,serial_p95_ms,parallel_p95_ms,p50_speedup\\n"
+                        + String.format(Locale.ROOT, "%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f%n",
+                                SrTaskPool.shared().workerCount(), SrTaskPool.shared().peakConcurrentTaskCount(),
+                                ms(serialP50), ms(parallelP50), ms(serialP95), ms(parallelP95), speedup));
     }
 
     private static ByteBuffer[] packSerial(VoxelGrid grid, BlockPalette palette) {
