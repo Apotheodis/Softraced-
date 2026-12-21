@@ -24,6 +24,7 @@ public final class SrEngine {
     private final IdentityHashMap<Object, BlockData> snapshotDescriptions = new IdentityHashMap<>();
     private final IdentityHashMap<BlockData, Info> snapshotInfoCache = new IdentityHashMap<>();
     private final IdentityHashMap<BlockData, GeometryInput> preparedGeometryCache = new IdentityHashMap<>();
+    private long geometryPreparationTaskCount;
     private final ArrayDeque<ColumnSnapshot> pendingSnapshots = new ArrayDeque<>();
     // Timestamp of the oldest snapshot in the current pending batch and last completed batch.
     private long pendingSnapshotBatchStartedNanos;
@@ -473,6 +474,7 @@ public final class SrEngine {
                     return prepared;
                 });
             }
+            geometryPreparationTaskCount += tasks.size();
             List<List<GeometryInput>> chunks = SrTaskPool.shared().invokeAll(tasks);
             int index = 0;
             for (List<GeometryInput> chunk : chunks)
@@ -520,6 +522,8 @@ public final class SrEngine {
     }
 
     public int pendingSnapshotCount() { return pendingSnapshots.size(); }
+    /** Total immutable geometry-preparation tasks submitted to the bounded CPU pool. */
+    public long geometryPreparationTaskCount() { return geometryPreparationTaskCount; }
 
     /** Enables deferred snapshot processing when a coordinator worker is installed by the loader adapter. */
     public void setAsyncSnapshotProcessing(boolean enabled) { asyncSnapshotProcessing = enabled; }
