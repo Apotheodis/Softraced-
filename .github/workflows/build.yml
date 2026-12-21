@@ -327,7 +327,9 @@ jobs:
           grep -F "Softraced Minecraft 1.21.11 foundation initialized" "$LOG"
           grep -F "Using shaderpack: Softraced.zip" "$LOG"
           grep -F "Softraced-enabled shader pack detected; uploading voxel data." "$LOG"
-          grep -F "shaderPack=Softraced.zip" run/config/iris.properties
+          IRIS_CONFIG="$(find . -path '*/config/iris.properties' -type f -print -quit)"
+          test -s "$IRIS_CONFIG"
+          grep -F "shaderPack=Softraced.zip" "$IRIS_CONFIG"
           if grep -Ei "Failed to load the shaderpack|Falling back to normal rendering without shaders|Failed to compile shaders|Error while reloading Shaders for Iris|ShaderCompileException|OutOfVideoMemoryError|Only up to 16 images|Bad token in expression|compatibility profile is not supported|Failed to create shader rendering pipeline" "$LOG"; then
             echo "Iris failed to load or compile the Softraced shaderpack"
             exit 1
@@ -424,7 +426,9 @@ jobs:
           grep -F "Softraced Minecraft 1.21.11 foundation initialized" "$LOG"
           grep -F "Using shaderpack: Softraced.zip" "$LOG"
           grep -F "Softraced-enabled shader pack detected; uploading voxel data." "$LOG"
-          grep -F "shaderPack=Softraced.zip" run/config/iris.properties
+          IRIS_CONFIG="$(find . -path '*/config/iris.properties' -type f -print -quit)"
+          test -s "$IRIS_CONFIG"
+          grep -F "shaderPack=Softraced.zip" "$IRIS_CONFIG"
           if grep -Ei "Failed to load the shaderpack|Falling back to normal rendering without shaders|Failed to compile shaders|Error while reloading Shaders for Iris|ShaderCompileException|OutOfVideoMemoryError|Only up to 16 images|Bad token in expression|compatibility profile is not supported|Failed to create shader rendering pipeline" "$LOG"; then
             echo "Iris failed to load or compile the Softraced shaderpack"
             exit 1
@@ -524,7 +528,9 @@ jobs:
             echo "OFF mode unexpectedly activated Softraced SSBO uploads"
             exit 1
           fi
-          grep -F "shaderPack=Softraced.zip" run/config/iris.properties
+          IRIS_CONFIG="$(find . -path '*/config/iris.properties' -type f -print -quit)"
+          test -s "$IRIS_CONFIG"
+          grep -F "shaderPack=Softraced.zip" "$IRIS_CONFIG"
           if grep -Ei "Failed to load the shaderpack|Falling back to normal rendering without shaders|Failed to compile shaders|Error while reloading Shaders for Iris|ShaderCompileException|OutOfVideoMemoryError|Only up to 16 images|Bad token in expression|compatibility profile is not supported|Failed to create shader rendering pipeline" "$LOG"; then
             echo "Iris failed to load or compile the Softraced shaderpack"
             exit 1
