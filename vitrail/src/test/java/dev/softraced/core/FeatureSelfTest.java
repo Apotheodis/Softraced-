@@ -67,6 +67,10 @@ public final class FeatureSelfTest {
         var modeOverrides = PackOptions.parseOverrides("SR_LIGHTING_MODE=2");
         check("2".equals(modeOverrides.get(PackOptions.LIGHTING_MODE)),
                 "reads a player's RESTIR mode override from Iris options");
+        check(PackOptions.normalizePackName("(internal)") == null
+                        && PackOptions.normalizePackName("OFF") == null
+                        && "Softraced.zip".equals(PackOptions.normalizePackName("Softraced.zip")),
+                "internal/no-pack Iris sentinels disable background Softraced work");
         SrEngine modeEngine = new SrEngine();
         modeEngine.applyPackOptions(Map.of(PackOptions.LIGHTING_MODE, "0"));
         check(modeEngine.config.lightingMode() == 0, "OFF mode reaches the engine config");
