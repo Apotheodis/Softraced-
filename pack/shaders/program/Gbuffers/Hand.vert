@@ -24,9 +24,9 @@ void main() {
 
 	lightmap = clamp(vec4(vaUV2, 0.0, 1.0).xy * (1.0 / 240.0), 0.0, 1.0);
 
-    tbnMatrix[2] = normalize(srNormalMatrix * vaNormal);
+    tbnMatrix[2] = normalize(srNormalMatrix() * vaNormal);
 	#ifdef MC_NORMAL_MAP
-		tbnMatrix[0] = normalize(srNormalMatrix * at_tangent.xyz);
+		tbnMatrix[0] = normalize(srNormalMatrix() * at_tangent.xyz);
 		tbnMatrix[1] = cross(tbnMatrix[0], tbnMatrix[2]) * sign(at_tangent.w);
 	#endif
 
