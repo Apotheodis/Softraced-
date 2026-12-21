@@ -441,6 +441,102 @@ jobs:
             run/config/
             run/shaderpacks/
             run/mods/
+  shaderpack_off_runtime_test_12111:
+    name: Minecraft 1.21.11 Iris Softraced OFF shaderpack smoke test
+    needs: [fabric_12111, shaders]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the tested Softraced JAR
+        uses: actions/download-artifact@v4
+        with:
+          name: softraced-fabric-1.21.11-jar
+          path: run/mods
+      - name: Fetch Sodium 0.8.x for Minecraft 1.21.11
+        run: |
+          set -euo pipefail
+          URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/sodium/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%221.21.11%22%5D' | jq -er '[.[] | select(.version_number | test("0\\.8\\.")) | select(any(.game_versions[]; . == "1.21.11"))][0].files[0].url')
+          curl -fL --retry 3 "$URL" -o run/mods/sodium-fabric-0.8.x+mc1.21.11.jar
+          jar tf run/mods/sodium-fabric-0.8.x+mc1.21.11.jar >/dev/null
+      - name: Fetch Iris 1.10.8 for Minecraft 1.21.11
+        run: |
+          set -euo pipefail
+          URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/iris/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%221.21.11%22%5D' | jq -er '[.[] | select(.version_number | contains("1.10.8")) | select(any(.game_versions[]; . == "1.21.11"))][0].files[0].url')
+          curl -fL --retry 3 "$URL" -o run/mods/iris-fabric-1.10.8+mc1.21.11.jar
+          jar tf run/mods/iris-fabric-1.10.8+mc1.21.11.jar >/dev/null
+      - name: Package and enable the actual Softraced shaderpack in OFF mode
+        run: |
+          set -euo pipefail
+          mkdir -p run/shaderpacks run/config
+          (cd pack && zip -qr "$GITHUB_WORKSPACE/run/shaderpacks/Softraced.zip" .)
+          test -s run/shaderpacks/Softraced.zip
+          unzip -t run/shaderpacks/Softraced.zip
+          cat > run/config/iris.properties <<'EOF'
+          shaderPack=Softraced.zip
+          enableShaders=true
+          enableDebugOptions=true
+          EOF
+          cat > run/shaderpacks/Softraced.zip.txt <<'EOF'
+          shadowMapResolution=512
+          shadowDistance=64.0
+          VOLUMETRIC_CLOUDS=false
+          PLANAR_CLOUDS=false
+          VOLUMETRIC_FOG=false
+          DOF_ENABLED=false
+          BLOOM_ENABLED=false
+          SR_LIGHTING_MODE=0
+          SR_SVGF_PASSES=3
+          EOF
+          unzip -l run/shaderpacks/Softraced.zip | grep -F 'shaders/shaders.properties'
+          unzip -l run/shaderpacks/Softraced.zip | grep -F 'shaders/Settings.glsl'
+          unzip -l run/shaderpacks/Softraced.zip | grep -F 'shaders/softraced_integration.json'
+          cat run/config/iris.properties
+          cat run/shaderpacks/Softraced.zip.txt
+      - name: Run Minecraft 1.21.11 with Softraced shaderpack enabled
+        uses: headlesshq/mc-runtime-test@5.0.0
+        # Mesa llvmpipe's NVX free-VRAM query is transient; disable it so Iris uses its 4 GiB fallback.
+        env:
+          MESA_EXTENSION_OVERRIDE: "-GL_NVX_gpu_memory_info"
+        with:
+          mc: 1.21.11
+          modloader: fabric
+          mc-runtime-test: fabric
+          mc-runtime-test-version: latest
+          java: 21
+          fabric-api: 0.141.7
+          dummy-assets: false
+          xvfb: true
+          cache-mc: github
+      - name: Verify Iris loaded the shaderpack and the OFF normal-rendering path did not fall back
+        if: success()
+        run: |
+          set -euo pipefail
+          LOG=run/logs/latest.log
+          test -s "$LOG"
+          grep -F "Softraced Minecraft 1.21.11 foundation initialized" "$LOG"
+          grep -F "Using shaderpack: Softraced.zip" "$LOG"
+          grep -F "shaderPack=Softraced.zip" run/config/iris.properties
+          if grep -Ei "Failed to load the shaderpack|Falling back to normal rendering without shaders|Failed to compile shaders|Error while reloading Shaders for Iris|ShaderCompileException|OutOfVideoMemoryError|Only up to 16 images|Bad token in expression|compatibility profile is not supported|Failed to create shader rendering pipeline" "$LOG"; then
+            echo "Iris failed to load or compile the Softraced shaderpack"
+            exit 1
+          fi
+          if grep -E "FATAL|\[ERROR\].*(Softraced|Mixin|Fabric Loader)" "$LOG"; then
+            echo "Runtime log contains a fatal or Softraced integration error"
+            exit 1
+          fi
+      - name: Upload shaderpack runtime diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minecraft-1.21.11-off-shaderpack-runtime-diagnostics
+          if-no-files-found: warn
+          path: |
+            run/logs/
+            run/crash-reports/
+            run/config/
+            run/shaderpacks/
+            run/mods/
   runtime_test_forge_1201:
     name: Minecraft 1.20.1 Forge client runtime smoke test
     needs: [forge]
