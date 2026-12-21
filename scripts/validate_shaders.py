@@ -31,7 +31,7 @@ def validate_iris_preprocessor_conditions() -> None:
     """Reject valueless option macros used as numeric #if expressions."""
     source_roots = [SHADERS] + [
         ROOT / module / "packkit" / "shaders"
-        for module in ("fabric", "forge", "neoforge", "neoforge-26.1.2", "vitrail")
+        for module in ("fabric", "forge", "neoforge", "vitrail")
     ]
     shader_files = [
         shader
@@ -162,7 +162,7 @@ def validate_shader_integration_contract() -> None:
     for macro in required_macros:
         if "#define " + macro not in canonical_buffers:
             raise SystemExit(f"Canonical shader buffer contract is missing {macro}")
-    for module in ("fabric", "forge", "neoforge", "neoforge-26.1.2", "vitrail"):
+    for module in ("fabric", "forge", "neoforge", "vitrail"):
         runtime_contract = (ROOT / module / "src" / "main" / "java" / "dev" / "softraced" / "core" / "ShaderIntegrationContract.java").read_text(encoding="utf-8")
         for capability in expected_capabilities:
             if '"' + capability + '"' not in runtime_contract:
@@ -233,7 +233,7 @@ def main() -> None:
         raise SystemExit("Armor enchantment glint must receive configurable Softraced dynamic lighting")
     if "glintViewPos" not in glint_vertex or "glintViewNormal" not in glint_vertex:
         raise SystemExit("Armor glint vertex shader must provide position and normal for lighting")
-    for module in ("fabric", "forge", "neoforge", "neoforge-26.1.2", "vitrail"):
+    for module in ("fabric", "forge", "neoforge", "vitrail"):
         module_lighting = (ROOT / module / "packkit" / "shaders" / "softraced" / "sr_lighting.glsl").read_text(encoding="utf-8")
         if "vec3 srDirectBasic(" not in module_lighting:
             raise SystemExit(f"{module} packkit is missing the independent BASIC software tracer")
@@ -354,7 +354,7 @@ def main() -> None:
 
     # The loader-specific packkits ship their own shader templates. Keep every copy in sync
     # with the canonical pack so GUI pause cannot silently regress on one loader profile.
-    for module in ("fabric", "forge", "neoforge", "neoforge-26.1.2", "vitrail"):
+    for module in ("fabric", "forge", "neoforge", "vitrail"):
         template = ROOT / module / "packkit" / "shaders" / "softraced" / "sr_buffers.glsl"
         if not template.is_file() or "srEye.w > 0.5" not in template.read_text(encoding="utf-8"):
             raise SystemExit(f"{module} packkit must honor the GUI-active flag in the scene SSBO")
