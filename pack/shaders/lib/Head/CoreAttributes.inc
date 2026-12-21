@@ -9,7 +9,7 @@ uniform mat4 modelViewMatrix;
 uniform mat4 modelViewMatrixInverse;
 uniform mat4 projectionMatrix;
 uniform mat4 projectionMatrixInverse;
-#define srNormalMatrix mat3(modelViewMatrix)
+mat3 srNormalMatrix() { return mat3(modelViewMatrix); }
 uniform mat4 textureMatrix;
 uniform vec3 chunkOffset;
 const mat4 TEXTURE_MATRIX_2 = mat4(
