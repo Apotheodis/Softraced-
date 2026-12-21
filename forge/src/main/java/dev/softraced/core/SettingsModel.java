@@ -5,7 +5,7 @@ package dev.softraced.core;
  * The screen classes (Forge / Fabric) only create one button per entry and call {@link #cycle}/{@link #label}.
  */
 public final class SettingsModel {
-    public static final int PERF = 0, TRACE = 1, LIGHTS_PER_CHUNK = 2, HANDHELD = 3, SCAN = 4, WIDE = 5, TINT = 6, TEXTURES = 7, MAX_LIGHTS = 8, MULTI = 9, COUNT = 9; // Multi-thread toggle stays hidden until world snapshots are thread-safe.
+    public static final int PERF = 0, TRACE = 1, LIGHTS_PER_CHUNK = 2, HANDHELD = 3, SCAN = 4, WIDE = 5, TINT = 6, TEXTURES = 7, MAX_LIGHTS = 8, MULTI = 9, COUNT = 9; // Legacy toggle stays hidden; the bounded internal pool is automatic and lighting-mode gated.
     private static final int[] LIGHT_STEPS = {5, 10, 20, 40, 60, 100};
     private static final int[] GLOBAL_LIGHT_STEPS = {32, 64, 128, 256, 384, 508};
     private static final int[] TRACE_STEPS = {16, 32, 48, 64, 96, 128, 192, 256};
@@ -64,7 +64,7 @@ public final class SettingsModel {
             case SCAN -> "Block update speed: " + edited.scanColumnsPerTick;
             case TINT -> "Grass/leaf tint: " + (edited.tintFoliage ? "ON" : "OFF");
             case TEXTURES -> "Texture colours/PBR: " + (edited.textureColors ? "ON" : "OFF");
-            case MULTI -> "Multi-threading: disabled";
+            case MULTI -> "Multi-threading: automatic (mode-gated)";
             case WIDE -> "Wide window (512): " + (edited.wideWindow ? "ON" : "OFF") + (edited.wideWindow != runningWide ? " (restart)" : "");
             default -> "";
         };
@@ -82,7 +82,7 @@ public final class SettingsModel {
             case MAX_LIGHTS -> "Maximum block lights uploaded per frame. Four slots remain reserved for main-hand, offhand, and their independent enchantment-glint contributions; higher limits increase GPU work and buffer use.";
             case HANDHELD -> "Light from torches/lanterns held in your hands.";
             case SCAN -> "Brick columns rescanned per tick. Higher = block changes show sooner.";
-            case MULTI -> "Disabled until Softraced can provide immutable world snapshots; Minecraft world and texture APIs must remain on the client thread.";
+            case MULTI -> "The bounded CPU pool automatically parallelizes immutable geometry and buffer preparation only when a shaderpack is active and lighting mode is not OFF. Minecraft world and graphics APIs stay on their owning threads.";
             case TINT -> "Green tint on grass and leaves in bounced light (fixed plains-like colour, not the real biome colour).";
             case TEXTURES -> "Per-face colours and roughness/metal data read from the block textures of your resource pack (LabPBR _s textures). Run /softraced reload after changing resource packs.";
             case WIDE -> "512x128x512 voxel window. Also enable \"Wide Voxel Window\" in the shader pack, then restart Minecraft.";
