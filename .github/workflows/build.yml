@@ -875,7 +875,7 @@ jobs:
   release:
     # Creates or refreshes the draft release (tag v<mod_version>) after all validation jobs pass.
     if: github.ref == 'refs/heads/main'
-    needs: [forge, neoforge, fabric, fabric_12111, vitrail, shaders, verify_loader_jars, runtime_test_12111, shaderpack_runtime_test_12111, runtime_test_forge_1201, runtime_test_neoforge_1211, runtime_test_fabric_263, runtime_test_vitrail_262]
+    needs: [forge, neoforge, fabric, fabric_12111, vitrail, shaders, verify_loader_jars, runtime_test_12111, shaderpack_runtime_test_12111, shaderpack_basic_runtime_test_12111, shaderpack_off_runtime_test_12111, runtime_test_forge_1201, runtime_test_neoforge_1211, runtime_test_fabric_263, runtime_test_vitrail_262]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -893,7 +893,7 @@ jobs:
           NOTES=$(cat <<'EOF'
           Loader builds: Forge 1.20.1; NeoForge 1.21.1; Fabric 26.3; Fabric 1.21.11; and Fabric + Vitrail 26.2 (experimental).
 
-          Runtime smoke tests passed for all five targets. Each test launched Minecraft with its compatible shader-loader stack, entered a single-player world, saved the world, and confirmed Softraced initialization. The Vitrail 26.2 test used Mesa llvmpipe Vulkan.
+          Runtime smoke tests passed for all five targets. Each test launched Minecraft with its compatible shader-loader stack, entered a single-player world, saved the world, and confirmed Softraced initialization. The Vitrail 26.2 test used Mesa llvmpipe Vulkan. The bundled shaderpack was also launched in OFF, BASIC, and RESTIR modes on Fabric 1.21.11.
 
           Choose the JAR matching your loader and Minecraft version. Install the required loader and compatible shader pipeline separately.
 
