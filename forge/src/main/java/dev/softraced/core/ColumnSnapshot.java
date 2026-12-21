@@ -142,6 +142,8 @@ public final class ColumnSnapshot implements WorldView {
     public int blockZ() { return blockZ; }
     public int originY() { return originY; }
     public long generation() { return generation; }
+    /** Immutable block descriptions captured on the client thread; safe for parallel CPU geometry preparation. */
+    public BlockData[] descriptions() { return states.clone(); }
     public int uniqueStateCount() { return states.length; }
     public int capturedCellCount() { return stateIds.length; }
 }
