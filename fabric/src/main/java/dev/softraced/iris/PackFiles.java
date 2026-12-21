@@ -14,8 +14,7 @@ public final class PackFiles {
     private PackFiles() {}
 
     public static String currentPackName() {
-        String name = Iris.getCurrentPackName();
-        return name == null || name.isBlank() || name.equalsIgnoreCase("(internal)") || name.equalsIgnoreCase("OFF") ? null : name;
+        return dev.softraced.core.PackOptions.normalizePackName(Iris.getCurrentPackName());
     }
 
     public static Optional<String> read(String relativePath) {
