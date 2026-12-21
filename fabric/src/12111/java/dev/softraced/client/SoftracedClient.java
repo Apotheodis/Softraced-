@@ -175,20 +175,19 @@ public final class SoftracedClient implements ClientModInitializer {
             } else if (++optsTimer % 40 == 0) refreshPackOptions(false);
             int lightingMode = engine.config.lightingMode();
             if (lightingMode != lastLightingMode) {
-                if (lightingMode == 0) engine.resetWorld();
+                if (lightingMode == 0) { engine.resetWorld(); uploader.invalidate(); }
                 lastLightingMode = lightingMode;
             }
             engine.scene.enabled = lightingMode != 0;
             engine.setAsyncSnapshotProcessing(lightingMode != 0);
             if (lightingMode != 0) engine.tick(new Level(level), view);
-            else uploader.publish(uploader.prepare(engine));
         } finally {
             worker.unlock();
         }
         if (engine.config.lightingMode() != 0) {
             worker.start(() -> { if (!guiActive && engine.config.lightingMode() != 0) engine.processPendingSnapshots(); uploader.publish(uploader.prepare(engine)); });
+            uploader.tick(engine);
         } else if (worker.isRunning()) worker.stop();
-        uploader.tick(engine);
     }
 
     private void ensureConfig() {
