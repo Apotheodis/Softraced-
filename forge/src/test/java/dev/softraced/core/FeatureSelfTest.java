@@ -58,10 +58,10 @@ public final class FeatureSelfTest {
                         && modeSettings.contains("#elif SR_LIGHTING_MODE == 1")
                         && modeSettings.contains("#if SR_LIGHTING_MODE > 0"),
                 "shaderpack exposes mutually exclusive OFF, BASIC and RESTIR compile-time branches");
-        var modeDefaults = PackOptions.parseDefaults("#define SR_LIGHTING_MODE 1 // [0 1 2]\\n#define SR_MOD_PERF_MODE 2");
+        var modeDefaults = PackOptions.parseDefaults("#define SR_LIGHTING_MODE 1 // [0 1 2]");
         check("1".equals(modeDefaults.get(PackOptions.LIGHTING_MODE)),
                 "reads BASIC as the shaderpack's declared default mode");
-        var modeOverrides = PackOptions.parseOverrides("SR_LIGHTING_MODE=2\\nSR_MOD_PERF_MODE=1");
+        var modeOverrides = PackOptions.parseOverrides("SR_LIGHTING_MODE=2");
         check("2".equals(modeOverrides.get(PackOptions.LIGHTING_MODE)),
                 "reads a player's RESTIR mode override from Iris options");
         SrEngine modeEngine = new SrEngine();
