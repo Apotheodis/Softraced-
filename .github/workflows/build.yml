@@ -73,6 +73,8 @@ jobs:
         run: bash ../scripts/gradle-retry.sh benchmarkVoxelUploads --no-daemon
       - uses: actions/upload-artifact@v4
         with: { name: voxel-ssbo-upload-benchmark, path: fabric/build/reports/voxel-upload-benchmark.csv }
+      - uses: actions/upload-artifact@v4
+        with: { name: voxel-ssbo-parallel-packing-benchmark, path: fabric/build/reports/voxel-packing-parallelism.csv }
       - name: Build Fabric 26.3
         working-directory: fabric
         run: bash ../scripts/gradle-retry.sh build --no-daemon
