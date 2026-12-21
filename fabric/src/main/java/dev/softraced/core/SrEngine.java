@@ -187,7 +187,6 @@ public final class SrEngine {
         Integer v;
         if ((v = PackOptions.asInt(o.get(PackOptions.PERF))) != null) ov.put("perf", Math.max(0, Math.min(2, v)));
         if ((v = PackOptions.asInt(o.get(PackOptions.LIGHTING_MODE))) != null) ov.put("lightingMode", Math.max(0, Math.min(2, v)));
-        if ((v = PackOptions.asInt(o.get(PackOptions.LIGHTING_MODE))) != null) ov.put("lightingMode", Math.max(0, Math.min(2, v)));
         if ((v = PackOptions.asInt(o.get(PackOptions.TRACE))) != null) ov.put("trace", Math.max(16, Math.min(256, v)));
         if ((v = PackOptions.asInt(o.get(PackOptions.LIGHTS))) != null) ov.put("lights", Math.max(1, Math.min(100, v)));
         if ((v = PackOptions.asInt(o.get(PackOptions.SCAN))) != null) ov.put("scan", Math.max(1, Math.min(256, v)));
