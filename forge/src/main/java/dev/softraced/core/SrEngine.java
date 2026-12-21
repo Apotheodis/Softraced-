@@ -454,8 +454,8 @@ public final class SrEngine {
                     || snapshot.originY() != grid.originY()
                     || !grid.contains(snapshot.blockX(), grid.originY(), snapshot.blockZ())) continue;
             for (BlockData data : snapshot.descriptions()) {
-                if (!snapshotInfoCache.containsKey(data) && !preparedGeometryCache.containsKey(data))
-                    needed.put(data, Boolean.TRUE);
+                if (!snapshotInfoCache.containsKey(data) && !preparedGeometryCache.containsKey(data)
+                        && needsGeometryPreparation(data)) needed.put(data, Boolean.TRUE);
             }
         }
 
@@ -604,6 +604,18 @@ public final class SrEngine {
         }
         paletteIds.put(key, id);
         return id;
+    }
+
+    private boolean needsGeometryPreparation(BlockData d) {
+        if (d == null || d.air() || models.containsKey(d.key())) return false;
+        String path = d.key().substring(d.key().indexOf(':') + 1);
+        boolean lava = path.contains("lava") || path.contains("molten");
+        boolean water = !lava && d.fluid() && !isWaterlogged(d.stateKey());
+        boolean glass = path.contains("glass") || path.equals("ice") || path.equals("frosted_ice");
+        int kind = (glass || water) ? VoxelGrid.TRANSLUCENT : (lava || d.opaqueCube()) ? VoxelGrid.OPAQUE : VoxelGrid.AIR;
+        return kind == VoxelGrid.AIR
+                && ((d.boxes() != null && !d.boxes().isEmpty())
+                    || PlantVoxelizer.supports(d.key()) || CutoutVoxelizer.supports(d.key()));
     }
 
     /** Pure CPU geometry preparation. It deliberately does not mutate palettes, shape tables, or the voxel grid. */
