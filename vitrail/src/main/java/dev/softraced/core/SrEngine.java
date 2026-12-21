@@ -168,8 +168,8 @@ public final class SrEngine {
     /** Entries of the settings screen (SettingsModel constants) currently controlled by the shader pack's own menu. */
     public java.util.Set<Integer> packControlled() {
         var r = new java.util.TreeSet<Integer>();
-        for (String k : config.overlay.keySet()) r.add(switch (k) { case "perf" -> SettingsModel.PERF; case "trace" -> SettingsModel.TRACE; case "lights" -> SettingsModel.LIGHTS_PER_CHUNK;
-            case "handheld" -> SettingsModel.HANDHELD; case "tint" -> SettingsModel.TINT; case "tex" -> SettingsModel.TEXTURES; default -> SettingsModel.SCAN; });
+        for (String k : config.overlay.keySet()) { Integer id = switch (k) { case "perf" -> SettingsModel.PERF; case "trace" -> SettingsModel.TRACE; case "lights" -> SettingsModel.LIGHTS_PER_CHUNK;
+            case "handheld" -> SettingsModel.HANDHELD; case "tint" -> SettingsModel.TINT; case "tex" -> SettingsModel.TEXTURES; case "lightingMode" -> null; default -> SettingsModel.SCAN; }; if (id != null) r.add(id); }
         return r;
     }
 
@@ -178,6 +178,7 @@ public final class SrEngine {
         var ov = new HashMap<String, Integer>();
         Integer v;
         if ((v = PackOptions.asInt(o.get(PackOptions.PERF))) != null) ov.put("perf", Math.max(0, Math.min(2, v)));
+        if ((v = PackOptions.asInt(o.get(PackOptions.LIGHTING_MODE))) != null) ov.put("lightingMode", Math.max(0, Math.min(2, v)));
         if ((v = PackOptions.asInt(o.get(PackOptions.TRACE))) != null) ov.put("trace", Math.max(16, Math.min(256, v)));
         if ((v = PackOptions.asInt(o.get(PackOptions.LIGHTS))) != null) ov.put("lights", Math.max(1, Math.min(100, v)));
         if ((v = PackOptions.asInt(o.get(PackOptions.SCAN))) != null) ov.put("scan", Math.max(1, Math.min(256, v)));
