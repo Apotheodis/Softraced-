@@ -16,7 +16,7 @@ void main() {
     tint = vaColor;
     texcoord = vec4(vaUV0, 0.0, 1.0).xy;
     lightmap = clamp(vec4(vaUV2, 0.0, 1.0).xy * (1.0 / 240.0), 0.0, 1.0);
-    flatNormal = normalize(normalMatrix * vaNormal);
+    flatNormal = normalize(srNormalMatrix * vaNormal);
     viewPos = modelViewMatrix * vec4(vaPosition + chunkOffset, 1.0);
     gl_Position = projectionMatrix * viewPos;
 
