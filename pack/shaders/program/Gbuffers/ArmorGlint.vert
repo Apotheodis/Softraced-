@@ -17,5 +17,5 @@ void main() {
     texcoord = mat2(textureMatrix) * vec4(vaUV0, 0.0, 1.0).xy + textureMatrix[3].xy;
     vec4 viewPos = modelViewMatrix * vec4(vaPosition + chunkOffset, 1.0);
     glintViewPos = viewPos.xyz;
-    glintViewNormal = normalize(srNormalMatrix * vaNormal);
+    glintViewNormal = normalize(srNormalMatrix() * vaNormal);
 }
