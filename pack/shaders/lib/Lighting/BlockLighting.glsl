@@ -9,7 +9,7 @@ float albedoLuminance = length(albedo);
 
 GetBlocklightFalloff(mcLightmap.r);
 
-#if EMISSION_MODE < 2
+#if (EMISSION_MODE < 2)
 	vec3 EmissionColor = vec3(0.0);
 
 	switch (materialID) {

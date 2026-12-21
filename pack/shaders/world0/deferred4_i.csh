@@ -1,10 +1,7 @@
-#version 450 compatibility
+#version 450 core
 
 #define IS_OVERWORLD
 #define SR_ATROUS_READ_SCRATCH
-#if SR_SVGF_PASSES == 2
-#define SR_ATROUS_COPY_ONLY
-#else
+#define SR_ATROUS_PASS 3
 #define SR_ATROUS_RADIUS 4
-#endif
 #include "/program/Softraced_atrous.comp"

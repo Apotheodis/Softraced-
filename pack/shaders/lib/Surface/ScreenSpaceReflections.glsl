@@ -61,7 +61,7 @@ bool ScreenSpaceRayTrace(in vec3 viewPos, in vec3 viewDir, in float dither, in u
 
     rayStep = screenDir * stepLength;
 
-    #if RAYTRACE_REFINEMENT == false
+    #ifdef RAYTRACE_REFINEMENT
         for (uint i = 0u; i < RAYTRACE_REFINEMENT_STEPS; ++i) {
             if (clamp(rayPos.xy, vec2(0.0), screenSize) != rayPos.xy) break;
 

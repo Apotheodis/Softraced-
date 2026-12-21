@@ -368,9 +368,9 @@ vec3 srTransmittance(vec3 a, vec3 b) {
             if (k == SR_KIND_TRANSLUCENT && !endpointVoxel) {
                 SrPalEntry p = srPalette[srBlockId(v) & 0xFFFu];
                 if (p.colorOpacity.a >= 0.0) {
-                    #if SR_TRANSPARENCY_MODE == 0
+                    #if !SR_TRANSPARENCY_MODE
                         return vec3(0.0);
-                    #elif SR_TRANSPARENCY_MODE == 1
+                    #elif !(SR_TRANSPARENCY_MODE - 1)
                         if (!translucentSeen) {
                             tint *= mix(vec3(1.0), p.colorOpacity.rgb, p.colorOpacity.a);
                             translucentSeen = true;
@@ -414,7 +414,7 @@ vec3 srTransmittance(vec3 a, vec3 b) {
             insideWater = waterStart;
         }
         if (waterStart || waterEnd) {
-            #if SR_TRANSPARENCY_MODE == 0
+            #if !SR_TRANSPARENCY_MODE
                 return vec3(0.0);
             #else
                 float segmentStart = t;

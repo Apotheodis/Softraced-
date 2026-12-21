@@ -1,3 +1,4 @@
+#include "/lib/Head/CoreAttributes.inc"
 
 uniform vec3 cameraPosition;
 uniform mat4 gbufferModelViewInverse;
@@ -26,10 +27,10 @@ flat out uint materialIDs;
 #include "/lib/Head/Common.inc"
 
 void main() {
-	tint = gl_Color;
-	// texcoord = mat2(gl_TextureMatrix[0]) * gl_MultiTexCoord0.xy + gl_TextureMatrix[0][3].xy;
+	tint = vaColor;
+	// texcoord = mat2(textureMatrix) * vec4(vaUV0, 0.0, 1.0).xy + textureMatrix[3].xy;
 
-	viewPos = gl_ModelViewMatrix * gl_Vertex;
+	viewPos = modelViewMatrix * vec4(vaPosition + chunkOffset, 1.0);
 	gl_Position = dhProjection * viewPos;
 
 	#ifdef TAA_ENABLED
@@ -38,11 +39,11 @@ void main() {
 
 	minecraftPos = transMAD(gbufferModelViewInverse, viewPos.xyz) + cameraPosition;
 
-    tbnMatrix[2] = normalize(gl_NormalMatrix * gl_Normal);
+    tbnMatrix[2] = normalize(normalMatrix * vaNormal);
     tbnMatrix[0] = normalize(gbufferModelView[0].xyz);
     tbnMatrix[1] = normalize(gbufferModelView[2].xyz);
 
-	vec2 rawLightmap = max(gl_MultiTexCoord1.xy, gl_MultiTexCoord2.xy);
+	vec2 rawLightmap = max(vec4(vaUV2, 0.0, 1.0).xy, vec4(vaUV2, 0.0, 1.0).xy);
 	lightmap = clamp(max(rawLightmap.x, rawLightmap.y) > 1.0 ? rawLightmap * (1.0 / 240.0) : rawLightmap, 0.0, 1.0);
 
 	materialIDs = dhMaterialId == DH_BLOCK_WATER ? 17u : 16u;

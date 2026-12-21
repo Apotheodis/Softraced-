@@ -11,6 +11,9 @@ const vec2 workGroupsRender = vec2(1.0, 1.0);
 // History images hold both ping-pong halves side by side (A: x in [0,W), B: x in [W,2W)); old Oculus/Iris allow only 16 images per pack.
 ivec2 srPA(ivec2 p) { return p; }
 ivec2 srPB(ivec2 p) { return p + ivec2(int(screenSize.x), 0); }
+// One image stores both vec4 reservoir records in four horizontal screen-width regions.
+ivec2 srPA1(ivec2 p) { return p + ivec2(int(screenSize.x * 2.0), 0); }
+ivec2 srPB1(ivec2 p) { return p + ivec2(int(screenSize.x * 3.0), 0); }
 
 #if defined SR_IN_USE && defined SR_RESTIR_GI && defined SR_GI_ENABLED
 
@@ -21,8 +24,7 @@ layout (rgba32f) uniform image2D sr_res_image;
 #else
 layout (rg16f) uniform image2D sr_gi_normal_image;
 #endif
-layout (rgba32f) uniform image2D sr_gres0_image;
-layout (rgba32f) uniform image2D sr_gres1_image;
+layout (rgba32f) uniform image2D sr_gres_image;
 uniform sampler2D depthtex1;
 uniform sampler2D colortex3;
 uniform mat4 gbufferProjectionInverse;
@@ -80,8 +82,8 @@ vec3 srGiGeometricNormal(ivec2 px, vec3 N) {
 }
 
 SrGiRes loadPrev(ivec2 q, bool even) {   // previous frame's parity
-	return even ? srGiResLoad(imageLoad(sr_gres0_image, srPB(q)), imageLoad(sr_gres1_image, srPB(q)))
-	            : srGiResLoad(imageLoad(sr_gres0_image, srPA(q)), imageLoad(sr_gres1_image, srPA(q)));
+	return even ? srGiResLoad(imageLoad(sr_gres_image, srPB(q)), imageLoad(sr_gres_image, srPB1(q)))
+	            : srGiResLoad(imageLoad(sr_gres_image, srPA(q)), imageLoad(sr_gres_image, srPA1(q)));
 }
 
 vec3 loadPrevReceiverNormal(ivec2 q, bool even, out bool valid) {
@@ -113,8 +115,8 @@ void main() {
 	vec3 Ng = srGiGeometricNormal(px, N);
 	srSeed(uvec2(px) + uvec2(211u, 7u), uint(frameCounter));
 
-	SrGiRes own = even ? srGiResLoad(imageLoad(sr_gres0_image, srPA(px)), imageLoad(sr_gres1_image, srPA(px)))
-	                   : srGiResLoad(imageLoad(sr_gres0_image, srPB(px)), imageLoad(sr_gres1_image, srPB(px)));
+	SrGiRes own = even ? srGiResLoad(imageLoad(sr_gres_image, srPA(px)), imageLoad(sr_gres_image, srPA1(px)))
+	                   : srGiResLoad(imageLoad(sr_gres_image, srPB(px)), imageLoad(sr_gres_image, srPB1(px)));
 	SrGiAcc acc;
 	acc.y = own;
 	// M=0 marks an invalid t=0 self-hit. It contributes no candidate samples;
@@ -214,8 +216,8 @@ void main() {
 			if (!srMaterialSignatureMatches(receiverMaterialSignature, srMaterialCurrent(q))) continue;
 			vec3 sourceWorld = l2 + vec3(srOrigin.xyz);
 			// For disocclusion we sample the *current* frame's neighbouring reservoirs (already written by pass A).
-			SrGiRes n = even ? srGiResLoad(imageLoad(sr_gres0_image, srPA(q)), imageLoad(sr_gres1_image, srPA(q)))
-			                 : srGiResLoad(imageLoad(sr_gres0_image, srPB(q)), imageLoad(sr_gres1_image, srPB(q)));
+			SrGiRes n = even ? srGiResLoad(imageLoad(sr_gres_image, srPA(q)), imageLoad(sr_gres_image, srPA1(q)))
+			                 : srGiResLoad(imageLoad(sr_gres_image, srPB(q)), imageLoad(sr_gres_image, srPB1(q)));
 			if (n.M <= 0.0 || n.W <= 0.0 || n.age >= SR_RESTIR_GI_MAX_AGE) continue;
 			float m = min(n.M, SR_RESTIR_GI_MCAP);
 			float J = srGiJacobian(n, sourceWorld, worldPos);
@@ -254,8 +256,8 @@ void main() {
 	float storedW = W;
 	acc.y.W = storedW;
 	float packedMeta = uintBitsToFloat(srGiPackMeta(mStore, acc.y.hitNormal, acc.y.age));
-	if (even) { imageStore(sr_gres0_image, srPA(px), vec4(acc.y.hit, storedW)); imageStore(sr_gres1_image, srPA(px), vec4(acc.y.Lo, packedMeta)); }
-	else      { imageStore(sr_gres0_image, srPB(px), vec4(acc.y.hit, storedW)); imageStore(sr_gres1_image, srPB(px), vec4(acc.y.Lo, packedMeta)); }
+	if (even) { imageStore(sr_gres_image, srPA(px), vec4(acc.y.hit, storedW)); imageStore(sr_gres_image, srPA1(px), vec4(acc.y.Lo, packedMeta)); }
+	else      { imageStore(sr_gres_image, srPB(px), vec4(acc.y.hit, storedW)); imageStore(sr_gres_image, srPB1(px), vec4(acc.y.Lo, packedMeta)); }
 	imageStore(sr_raw_gi_image, px, vec4(gi, dist));
 	srMaterialStore(px, even, true);
 }

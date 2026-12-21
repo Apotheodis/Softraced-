@@ -221,7 +221,7 @@ vec3 AcademyFit(in vec3 rgb) {
 		rgb = Contrast(rgb * BRIGHTNESS);
 		rgb = pow(rgb, vec3(rcp(GAMMA)));
 		rgb = ColorSaturation(rgb, SATURATION);
-		#if WHITE_BALANCE != 6500
+		#if ((WHITE_BALANCE < 6500) || WHITE_BALANCE > 6500)
 			rgb *= WhiteBalanceMatrix();
 		#endif
 	#endif
@@ -281,7 +281,7 @@ vec3 AcademyCustom(in vec3 rgb) {
 		rgb = Contrast(rgb * BRIGHTNESS);
 		rgb = pow(rgb, vec3(rcp(GAMMA)));
 		rgb = ColorSaturation(rgb, SATURATION);
-		#if WHITE_BALANCE != 6500
+		#if ((WHITE_BALANCE < 6500) || WHITE_BALANCE > 6500)
 			rgb *= WhiteBalanceMatrix();
 		#endif
 	#endif

@@ -1,4 +1,5 @@
-#version 450 compatibility
+#version 450 core
+#include "/lib/Head/CoreAttributes.inc"
 
 //out vec2 screenCoord;
 
@@ -57,9 +58,9 @@ uint triple32(uint x) {
 #define RandWeather(state) vec2(hash1(triple32(uint(state)) / float(0xffffffffu)))
 
 void main() {
-	gl_Position.xy = gl_Vertex.xy * vec2(skyCaptureRes + ivec2(1, skyCaptureRes.y)) * screenPixelSize;
+	gl_Position.xy = vaPosition.xy * vec2(skyCaptureRes + ivec2(1, skyCaptureRes.y)) * screenPixelSize;
 	gl_Position = vec4(gl_Position.xy * 2.0 - 1.0, 0.0, 1.0);
-	//screenCoord = gl_Vertex.xy;
+	//screenCoord = vaPosition.xy;
 
 	vec3 camera = vec3(0.0, planetRadius + eyeAltitude, 0.0);
 	// vec3 camera = vec3(0.0, planetRadius + 800.0, 0.0);

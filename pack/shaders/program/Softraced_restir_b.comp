@@ -12,9 +12,7 @@ ivec2 srPB(ivec2 p) { return p + ivec2(int(screenSize.x), 0); }
 
 #if defined SR_IN_USE && defined SR_RESTIR
 layout (rgba32f) uniform image2D sr_res_image;
-#if SR_RESTIR_SPATIAL_ROUNDS > 1
 layout (rgba32f) uniform image2D sr_spatial_res_image;
-#endif
 layout (rgba16f) uniform image2D sr_raw_dir_image;
 uniform sampler2D depthtex1;
 uniform sampler2D colortex3;
@@ -28,15 +26,15 @@ uniform int frameCounter;
 #include "/softraced/sr_material.glsl"
 
 SrReservoir srLoadSpatial(ivec2 p, bool even) {
-#if SR_RESTIR_SPATIAL_ROUND == 1 || SR_RESTIR_SPATIAL_ROUND == 3
+#if !(SR_RESTIR_SPATIAL_ROUND - 1) || !(SR_RESTIR_SPATIAL_ROUND - 3)
     return srResLoad(even ? imageLoad(sr_res_image, srPA(p)) : imageLoad(sr_res_image, srPB(p)));
 #else
     return srResLoad(imageLoad(sr_spatial_res_image, p));
 #endif
 }
 void srStoreSpatial(ivec2 p, bool even, SrReservoir r, vec3 N) {
-#if SR_RESTIR_SPATIAL_ROUND != SR_RESTIR_SPATIAL_ROUNDS
-    #if SR_RESTIR_SPATIAL_ROUND == 1
+#if (SR_RESTIR_SPATIAL_ROUND - SR_RESTIR_SPATIAL_ROUNDS)
+    #if !(SR_RESTIR_SPATIAL_ROUND - 1)
         imageStore(sr_spatial_res_image, p, srResStore(r, N));
     #else
         if (even) imageStore(sr_res_image, srPA(p), srResStore(r, N));
@@ -45,13 +43,14 @@ void srStoreSpatial(ivec2 p, bool even, SrReservoir r, vec3 N) {
 #endif
 }
 void srWriteInactive(ivec2 p, bool even, vec3 N, float marker) {
-#if SR_RESTIR_SPATIAL_ROUND == SR_RESTIR_SPATIAL_ROUNDS
+#if !(SR_RESTIR_SPATIAL_ROUND - SR_RESTIR_SPATIAL_ROUNDS)
     imageStore(sr_raw_dir_image, p, vec4(0.0, 0.0, 0.0, marker));
 #else
     srStoreSpatial(p, even, srResEmpty(), N);
 #endif
 }
 void main() {
+    if (SR_RESTIR_SPATIAL_ROUND > SR_RESTIR_SPATIAL_ROUNDS) return;
     ivec2 px = ivec2(gl_GlobalInvocationID.xy);
     ivec2 size = ivec2(screenSize);
     if (any(greaterThanEqual(px, size))) return;
@@ -85,7 +84,7 @@ void main() {
         if (!srMaterialSignatureMatches(receiverMaterialSignature, srMaterialCurrent(q))) continue;
         srResMerge(r, srLoadSpatial(q, even), local, N, hs, SR_RESTIR_MCAP);
     }
-#if SR_RESTIR_SPATIAL_ROUND == 1
+#if !(SR_RESTIR_SPATIAL_ROUND - 1)
 #if SR_RESTIR_DISOCC > 0
     // Wide-area repair is applied once; repeating it would multiply the candidate budget.
     if (own.M < 3.0) {
@@ -102,7 +101,7 @@ void main() {
 #endif
 #endif
     srResFinish(r, local, N, hs);
-#if SR_RESTIR_SPATIAL_ROUND == SR_RESTIR_SPATIAL_ROUNDS
+#if !(SR_RESTIR_SPATIAL_ROUND - SR_RESTIR_SPATIAL_ROUNDS)
     imageStore(sr_raw_dir_image, px, vec4(srResShade(r, local, N, hs, SR_LIGHT_SCALE), dist));
 #else
     srStoreSpatial(px, even, r, N);

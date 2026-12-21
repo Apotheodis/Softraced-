@@ -106,13 +106,13 @@ uniform float BiomeSandstorm, BiomeGreenShift, volFogDensity;
 uniform vec3 volFogWind;
 uniform float meWeight;
 
-#if FOG_TYPE == 0
+#if !FOG_TYPE
 	/* Low */
 	float CalculateFogDensity(in vec3 rayPosition) {
 		float fogDensity = exp2(min((SEA_LEVEL + 32.0 - rayPosition.y) * rcp(12.0), 0.2));
 		return fogDensity * 0.5;
 	}
-#elif FOG_TYPE == 1
+#elif !(FOG_TYPE - 1)
 	/* Medium */
 	float CalculateFogDensity(in vec3 rayPosition) {
 		float fogDensity = exp2(min((SEA_LEVEL + 28.0 - rayPosition.y) * 0.15, 0.2));
@@ -126,7 +126,7 @@ uniform float meWeight;
 		if (BiomeSandstorm < 5e-3) fogDensity = fogDensity * oneMinus(timeNoon) + timeNoon;
 		return fogDensity;
 	}
-#elif FOG_TYPE == 2
+#elif !(FOG_TYPE - 2)
 	/* High */
  	float CalculateFogDensity(in vec3 rayPosition) {
 		float falloff = expf(-abs(rayPosition.y - SEA_LEVEL) * 0.01);

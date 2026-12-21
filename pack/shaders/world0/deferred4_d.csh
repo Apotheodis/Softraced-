@@ -1,4 +1,4 @@
-#version 450 compatibility
+#version 450 core
 
 #define IS_OVERWORLD
 #define SR_RESTIR_SPATIAL_ROUND 2

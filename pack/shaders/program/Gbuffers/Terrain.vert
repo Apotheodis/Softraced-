@@ -1,3 +1,4 @@
+#include "/lib/Head/CoreAttributes.inc"
 
 uniform sampler2D noisetex;
 
@@ -41,26 +42,26 @@ out vec2 lightmap;
 #define PLANTS_TOUCH_EFFECTS
 
 void main() {
-	tint = gl_Color;
-	texcoord = gl_MultiTexCoord0.xy;
+	tint = vaColor;
+	texcoord = vec4(vaUV0, 0.0, 1.0).xy;
 
-	lightmap = saturate(gl_MultiTexCoord1.xy * rcp(240.0));
+	lightmap = saturate(vec4(vaUV2, 0.0, 1.0).xy * rcp(240.0));
 
 	#if defined PARALLAX || ANISOTROPIC_FILTER > 0
-		vec2 midCoord = (gl_TextureMatrix[0] * mc_midTexCoord).xy;
+		vec2 midCoord = (textureMatrix * mc_midTexCoord).xy;
 		vec2 minMidCoord = texcoord - midCoord;
 		tileOffset = min(texcoord, midCoord - minMidCoord);
 		tileScale = abs(minMidCoord) * 2.0;
 		tileCoord = sign(minMidCoord) * 0.5 + 0.5;
 	#endif
 
-	vec4 position = gbufferModelViewInverse * gl_ModelViewMatrix * gl_Vertex;
+	vec4 position = gbufferModelViewInverse * modelViewMatrix * vec4(vaPosition + chunkOffset, 1.0);
 
     tbnMatrix[0] = vec3(1.0, 0.0, 0.0);
     tbnMatrix[1] = vec3(0.0, 1.0, 0.0);
-    tbnMatrix[2] = normalize(gl_NormalMatrix * gl_Normal);
+    tbnMatrix[2] = normalize(normalMatrix * vaNormal);
 	#if defined MC_NORMAL_MAP || defined RAIN_SPLASH_EFFECT
-		tbnMatrix[0] = normalize(gl_NormalMatrix * at_tangent.xyz);
+		tbnMatrix[0] = normalize(normalMatrix * at_tangent.xyz);
 		tbnMatrix[1] = cross(tbnMatrix[0], tbnMatrix[2]) * sign(at_tangent.w);
 	#endif
 
@@ -92,7 +93,7 @@ void main() {
 	#ifdef PLANTS_WAVE_EFFECTS
 		float tick = frameTimeCounter * PI;
 
-		float grassWeight = step(gl_MultiTexCoord0.y, mc_midTexCoord.y);
+		float grassWeight = step(vec4(vaUV0, 0.0, 1.0).y, mc_midTexCoord.y);
 		const float lightWeight = pow4(saturate(lightmap.y * 1.5 - 0.5));
 
 		if (materialIDs == 5u) {
@@ -118,20 +119,20 @@ void main() {
 
 	if (materialIDs > 0u) { materialIDs = max(materialIDs, 6u); }
 	#ifdef GENERAL_GRASS_FIX
-	else if (abs(gl_Normal.x) > 0.01 && abs(gl_Normal.x) < 0.99 ||
-			 abs(gl_Normal.y) > 0.01 && abs(gl_Normal.y) < 0.99 ||
-			 abs(gl_Normal.z) > 0.01 && abs(gl_Normal.z) < 0.99
+	else if (abs(vaNormal.x) > 0.01 && abs(vaNormal.x) < 0.99 ||
+			 abs(vaNormal.y) > 0.01 && abs(vaNormal.y) < 0.99 ||
+			 abs(vaNormal.z) > 0.01 && abs(vaNormal.z) < 0.99
 			) materialIDs = 6u;
 	#endif
 
 	minecraftPos = position.xyz;
 
 	position.xyz -= cameraPosition;
-	gl_Position = gl_ProjectionMatrix * gbufferModelView * position;
+	gl_Position = projectionMatrix * gbufferModelView * position;
 	
 	#ifdef TAA_ENABLED
 		gl_Position.xy += taaOffset * gl_Position.w;
 	#endif
 
-	viewPos = mat3(gl_ModelViewMatrix) * gl_Vertex.xyz + gl_ModelViewMatrix[3].xyz;
+	viewPos = mat3(modelViewMatrix) * vec4(vaPosition + chunkOffset, 1.0).xyz + modelViewMatrix[3].xyz;
 }

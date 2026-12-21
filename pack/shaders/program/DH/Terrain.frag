@@ -73,10 +73,10 @@ void main() {
 	// 	}
 	// #endif
 
-	#if TEXTURE_FORMAT == 0
+	#if !TEXTURE_FORMAT
 		if (materialIDs == 6u) specularData.b = 0.45;
 		if (materialIDs == 7u || materialIDs == 59u) specularData.b = 0.7;
-	#elif SUBSERFACE_SCATTERING_MODE < 2
+	#elif (SUBSERFACE_SCATTERING_MODE < 2)
 		if (materialIDs == 6u) specularData.a = 0.45;
 		if (materialIDs == 7u || materialIDs == 59u) specularData.a = 0.7;
 	#endif

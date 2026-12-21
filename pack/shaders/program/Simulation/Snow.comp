@@ -88,7 +88,7 @@ void main() {
     float footSpacing = is_sneaking ? 0.105 : 0.13;
     float playerFootOffset = is_sneaking ? 1.27 : 1.62;
     float groundHeight = -playerFootOffset;
-#if SNOW_STYLE == 1
+#if !(SNOW_STYLE - 1)
     if (is_on_ground && movementDistance > 0.001) {
         for (int stepIndex = 0; stepIndex < 4; ++stepIndex) {
             if (stepIndex < stepCount) {

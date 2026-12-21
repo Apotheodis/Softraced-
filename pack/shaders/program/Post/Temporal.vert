@@ -1,3 +1,4 @@
+#include "/lib/Head/CoreAttributes.inc"
 
 flat out float exposure;
 
@@ -37,9 +38,9 @@ float CalculateAverageExposure() {
 
 //----// MAIN //----------------------------------------------------------------------------------//
 void main() {
-	gl_Position = vec4(gl_Vertex.xy * 2.0 - 1.0, 0.0, 1.0);
+	gl_Position = vec4(vec4(vaPosition + chunkOffset, 1.0).xy * 2.0 - 1.0, 0.0, 1.0);
 
-    #if defined IS_END && END_STYLE == 2
+    #if defined IS_END && !(END_STYLE - 2)
         exposure = exp2(END_TESSERACT_EXPOSURE - 1.0);
     #else
         #ifdef AUTO_EXPOSURE

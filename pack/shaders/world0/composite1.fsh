@@ -1,4 +1,4 @@
-#version 450 compatibility
+#version 450 core
 
 
 #define IS_OVERWORLD
@@ -314,7 +314,7 @@ void main() {
 
 		#ifdef BLOOMY_FOG
 			fogTransmittance = VFData.a;
-			#if FOG_TYPE == 3
+			#if !(FOG_TYPE - 3)
 				fogTransmittance = fogTransmittance * 0.3 + 0.7;
 			#endif
 		#endif
@@ -338,9 +338,9 @@ void main() {
 	#endif
 
 	if (any(isnan(sceneData)) || any(isinf(sceneData))) sceneData = texelFetch(colortex4, texel, 0).rgb;
-	#if DEBUG_NORMAL == 0
+	#if !DEBUG_NORMAL
 		sceneData = clamp16F(sceneData);
-	#elif DEBUG_NORMAL == 1
+	#elif !(DEBUG_NORMAL - 1)
 		sceneData = normal;
 	#else
 		sceneData = mat3(gbufferModelViewInverse) * normal;

@@ -10,7 +10,7 @@
 
 //------------------------------------------------------------------------------------------------//
 
-#if CIRRUS_CLOUDS == 1
+#if !(CIRRUS_CLOUDS - 1)
 	float GetCloudsNoise(vec2 position) { return texture(noisetex, position * 1e-2).a; }
 
 	vec4 PlanarSample0(in float dist, in vec2 worldPos, in float LdotV) {
@@ -68,7 +68,7 @@
 
 		return vec4(lightColor * bounceEstimate * noise, noise);
 	}
-#elif CIRRUS_CLOUDS == 2
+#elif !(CIRRUS_CLOUDS - 2)
 	vec4 PlanarSample0(in float dist, in vec2 worldPos, in float LdotV) {
 		//wind.xz *= 50.0;
     	worldPos /= 1.0 + distance(worldPos, cameraPosition.xz) * 5e-6;

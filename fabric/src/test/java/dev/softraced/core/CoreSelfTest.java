@@ -777,6 +777,10 @@ public final class CoreSelfTest {
                   && glsl.contains("binding = " + SrLayout.BUF_PALETTE) && glsl.contains("0x53520001u"), "sr_buffers.glsl matches SrLayout");
         } catch (java.io.IOException e) { check(false, "read sr_buffers.glsl: " + e); }
         // ---- bounded CPU task pool ----
+        boolean sharedPoolCloseRejected = false;
+        try { SrTaskPool.shared().close(); }
+        catch (UnsupportedOperationException expected) { sharedPoolCloseRejected = true; }
+        check(sharedPoolCloseRejected, "shared CPU pool cannot be shut down by an individual caller");
         try (SrTaskPool pool = new SrTaskPool(2)) {
             var ordered = pool.invokeAll(java.util.List.of(
                     () -> 17,
@@ -796,6 +800,74 @@ public final class CoreSelfTest {
                     && threadNames.get(1).startsWith("Softraced-CPU-"),
                     "CPU pool executes independent packing work on distinct background workers");
         }
+
+        String saturatedCallerThread = Thread.currentThread().getName();
+        try (SrTaskPool saturatedPool = new SrTaskPool(1, 1)) {
+            java.util.concurrent.CountDownLatch releaseSaturatedWorker = new java.util.concurrent.CountDownLatch(1);
+            java.util.List<String> saturatedResults = saturatedPool.invokeAll(java.util.List.<java.util.concurrent.Callable<String>>of(
+                    () -> {
+                        if (!releaseSaturatedWorker.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                            throw new IllegalStateException("saturated worker was not released");
+                        return Thread.currentThread().getName();
+                    },
+                    () -> Thread.currentThread().getName(),
+                    () -> {
+                        releaseSaturatedWorker.countDown();
+                        return Thread.currentThread().getName();
+                    }
+            ));
+            check(saturatedResults.get(0).startsWith("Softraced-CPU-")
+                    && saturatedResults.get(1).startsWith("Softraced-CPU-")
+                    && saturatedResults.get(2).equals(saturatedCallerThread),
+                    "bounded pool applies caller-runs backpressure under saturation without losing task results");
+        }
+
+        SrTaskPool closedPool = new SrTaskPool(1);
+        closedPool.close();
+        boolean shutdownSubmissionRejected = false;
+        try { closedPool.invokeAll(java.util.List.of(() -> 1)); }
+        catch (java.util.concurrent.RejectedExecutionException expected) { shutdownSubmissionRejected = true; }
+        check(shutdownSubmissionRejected,
+                "submissions after CPU pool shutdown fail fast instead of leaving invokeAll futures incomplete");
+
+        // ---- coordinator stop/restart lifecycle ----
+        SrWorker lifecycleWorker = new SrWorker(5L);
+        java.util.concurrent.CountDownLatch firstJobEntered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseFirstJob = new java.util.concurrent.CountDownLatch(1);
+        lifecycleWorker.start(() -> {
+            firstJobEntered.countDown();
+            boolean released = false;
+            while (!released) {
+                try { released = releaseFirstJob.await(10, java.util.concurrent.TimeUnit.MILLISECONDS); }
+                catch (InterruptedException ignored) { /* simulate a non-interruptible engine task */ }
+            }
+        });
+        boolean firstJobStarted = false;
+        try { firstJobStarted = firstJobEntered.await(2, java.util.concurrent.TimeUnit.SECONDS); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        check(firstJobStarted, "coordinator starts its first background job");
+        lifecycleWorker.stop(10L);
+        check(lifecycleWorker.isStopping(), "timed-out stop retains the live worker reference");
+        java.util.concurrent.atomic.AtomicInteger prematureRuns = new java.util.concurrent.atomic.AtomicInteger();
+        lifecycleWorker.start(prematureRuns::incrementAndGet);
+        check(prematureRuns.get() == 0 && lifecycleWorker.isStopping(),
+                "restart does not create a second coordinator while the previous job is unwinding");
+        releaseFirstJob.countDown();
+        long workerExitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+        while (lifecycleWorker.isStopping() && System.nanoTime() < workerExitDeadline) Thread.yield();
+        java.util.concurrent.CountDownLatch restartedJob = new java.util.concurrent.CountDownLatch(1);
+        lifecycleWorker.start(restartedJob::countDown);
+        boolean restarted = false;
+        try { restarted = restartedJob.await(2, java.util.concurrent.TimeUnit.SECONDS); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        check(restarted, "coordinator restarts after the prior worker has fully exited");
+        lifecycleWorker.stop();
+        lifecycleWorker.start(() -> { throw new IllegalStateException("worker regression probe"); });
+        long failureDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+        while (lifecycleWorker.lastFailure() == null && System.nanoTime() < failureDeadline) Thread.yield();
+        check(lifecycleWorker.lastFailure() instanceof IllegalStateException,
+                "coordinator exposes job failures instead of silently swallowing them");
+        lifecycleWorker.stop();
 
         java.nio.ByteBuffer[] packedBuffers = GpuPacker.packVoxelBuffers(g, new BlockPalette());
         check(packedBuffers.length == 6

@@ -1,4 +1,5 @@
-#version 450 compatibility
+#version 450 core
+#include "/lib/Head/CoreAttributes.inc"
 
 //out vec2 screenCoord;
 
@@ -15,8 +16,8 @@ flat out vec3 skyIlluminance;
 uniform sampler2D colortex5;
 
 void main() {
-	gl_Position = vec4(gl_Vertex.xy * (2.0 / TEMPORAL_UPSCALING) - 1.0, 0.0, 1.0);
-	//screenCoord = gl_Vertex.xy;
+	gl_Position = vec4(vec4(vaPosition + chunkOffset, 1.0).xy * (2.0 / TEMPORAL_UPSCALING) - 1.0, 0.0, 1.0);
+	//screenCoord = vec4(vaPosition + chunkOffset, 1.0).xy;
 
 	sunIlluminance = texelFetch(colortex5, ivec2(skyCaptureRes.x, 2), 0).rgb;
 	moonIlluminance = texelFetch(colortex5, ivec2(skyCaptureRes.x, 3), 0).rgb;

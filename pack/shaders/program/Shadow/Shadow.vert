@@ -1,3 +1,4 @@
+#include "/lib/Head/CoreAttributes.inc"
 
 #include "/lib/Head/Common.inc"
 
@@ -34,7 +35,7 @@ void main() {
 		return;
 	}
 
-    tbnMatrix[2] = normalize(gl_NormalMatrix * gl_Normal);
+    tbnMatrix[2] = normalize(normalMatrix * vaNormal);
 	#ifdef SHADOW_BACKFACE_CULLING
 		if (tbnMatrix[2].z < 0.0) {
 			gl_Position = vec4(-1.0);
@@ -42,22 +43,22 @@ void main() {
 		}
 	#endif
 
-	tint = gl_Color.rgb;
+	tint = vaColor.rgb;
 
 	isWater = 0.0;
 	if (int(mc_Entity.x) == 10017) {
-		tbnMatrix[0] = normalize(gl_NormalMatrix * at_tangent.xyz);
+		tbnMatrix[0] = normalize(normalMatrix * at_tangent.xyz);
 		tbnMatrix[1] = cross(tbnMatrix[0], tbnMatrix[2]) * sign(at_tangent.w);
 
 		isWater = 1.0;
 	}
 
-	lightmap = gl_MultiTexCoord1.xy * rcp(240.0);
-	texcoord = mat2(gl_TextureMatrix[0]) * gl_MultiTexCoord0.xy + gl_TextureMatrix[0][3].xy;
+	lightmap = vec4(vaUV2, 0.0, 1.0).xy * rcp(240.0);
+	texcoord = mat2(textureMatrix) * vec4(vaUV0, 0.0, 1.0).xy + textureMatrix[3].xy;
 
-	viewPos = transMAD(gl_ModelViewMatrix, gl_Vertex.xyz);
+	viewPos = transMAD(modelViewMatrix, vec4(vaPosition + chunkOffset, 1.0).xyz);
 	minecraftPos = transMAD(shadowModelViewInverse, viewPos) + cameraPosition;
 
-	gl_Position.xyz = DistortShadowSpace(projMAD(gl_ProjectionMatrix, viewPos));
+	gl_Position.xyz = DistortShadowSpace(projMAD(projectionMatrix, viewPos));
 	gl_Position.w = 1.0;
 }

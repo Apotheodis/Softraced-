@@ -23,10 +23,10 @@ float SelectionHue(vec3 worldPos) {
 void main() {
     if (tint.a < 0.01) discard;
 
-    #if SELECTION_STYLE == 0
+    #if !SELECTION_STYLE
         sceneColor = vec4(tint.rgb, tint.a);
         albedoData = tint.rgb;
-    #elif SELECTION_STYLE == 3
+    #elif !(SELECTION_STYLE - 3)
         sceneColor = vec4(0.0);
         albedoData = vec3(0.0);
     #else
@@ -34,7 +34,7 @@ void main() {
         albedoData = vec3(0.0);
     #endif
     colortex7Out = vec4(lightmap, 253.1 / 255.0, 1.0);
-    #if SELECTION_STYLE == 3
+    #if !(SELECTION_STYLE - 3)
         uint hueCode = uint(SelectionHue(selectionWorldPos) * 65535.0 + 0.5);
         colortex7Out.xy = vec2(float(hueCode >> 8u), float(hueCode & 255u)) / 255.0;
     #endif

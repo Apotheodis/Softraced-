@@ -53,7 +53,7 @@ void main() {
 		return;
 	}
 
-    #if FOCUS_MODE == 0
+    #if !FOCUS_MODE
         //float focus = centerDepthSmooth;
         float focusDist = texelFetch(colortex5, ivec2(1), 0).a;
     #else

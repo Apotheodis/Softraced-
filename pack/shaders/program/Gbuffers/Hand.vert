@@ -1,3 +1,4 @@
+#include "/lib/Head/CoreAttributes.inc"
 
 uniform vec2 taaOffset;
 
@@ -18,19 +19,19 @@ flat out mat3 tbnMatrix;
 #include "/Settings.glsl"
 
 void main() {
-	tint = gl_Color;
-	texcoord = gl_MultiTexCoord0.xy;
+	tint = vaColor;
+	texcoord = vec4(vaUV0, 0.0, 1.0).xy;
 
-	lightmap = clamp(gl_MultiTexCoord1.xy * (1.0 / 240.0), 0.0, 1.0);
+	lightmap = clamp(vec4(vaUV2, 0.0, 1.0).xy * (1.0 / 240.0), 0.0, 1.0);
 
-    tbnMatrix[2] = normalize(gl_NormalMatrix * gl_Normal);
+    tbnMatrix[2] = normalize(normalMatrix * vaNormal);
 	#ifdef MC_NORMAL_MAP
-		tbnMatrix[0] = normalize(gl_NormalMatrix * at_tangent.xyz);
+		tbnMatrix[0] = normalize(normalMatrix * at_tangent.xyz);
 		tbnMatrix[1] = cross(tbnMatrix[0], tbnMatrix[2]) * sign(at_tangent.w);
 	#endif
 
-	viewPos = gl_ModelViewMatrix * gl_Vertex;
-	gl_Position = gl_ProjectionMatrix * viewPos;
+	viewPos = modelViewMatrix * vec4(vaPosition + chunkOffset, 1.0);
+	gl_Position = projectionMatrix * viewPos;
 
 	#ifdef TAA_ENABLED
 		gl_Position.xy += taaOffset * gl_Position.w;

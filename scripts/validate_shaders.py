@@ -24,9 +24,43 @@ PASSES = (
     "Softraced_atrous.comp",
 )
 SOURCE_SUFFIXES = {".glsl", ".inc", ".comp", ".vert", ".frag"}
+IRIS_SHADER_SUFFIXES = SOURCE_SUFFIXES | {".fsh", ".vsh", ".csh", ".tes", ".tcs"}
 
 
+def validate_iris_preprocessor_conditions() -> None:
+    """Reject valueless option macros used as numeric #if expressions."""
+    source_roots = [SHADERS] + [
+        ROOT / module / "packkit" / "shaders"
+        for module in ("fabric", "forge", "neoforge", "vitrail")
+    ]
+    shader_files = [
+        shader
+        for source_root in source_roots if source_root.is_dir()
+        for shader in source_root.rglob("*")
+        if shader.is_file() and shader.suffix.lower() in IRIS_SHADER_SUFFIXES
+    ]
 
+    valueless_macros: set[str] = set()
+    for shader in shader_files:
+        for line in shader.read_text(encoding="utf-8").splitlines():
+            define = re.match(r"^\s*#\s*define\s+([A-Za-z_]\w*)(?:\s+(.*?))?\s*(?://.*)?$", line)
+            if define and not (define.group(2) or "").strip():
+                valueless_macros.add(define.group(1))
+
+    for shader in shader_files:
+        for line_number, line in enumerate(shader.read_text(encoding="utf-8").splitlines(), 1):
+            directive = re.match(r"^\s*#\s*(?:if|elif)\b(.*)$", line)
+            if not directive:
+                continue
+            expression = directive.group(1)
+            for macro in valueless_macros:
+                for match in re.finditer(rf"(?<![A-Za-z0-9_]){re.escape(macro)}(?![A-Za-z0-9_])", expression):
+                    prefix = expression[:match.start()]
+                    if re.search(r"\bdefined\s*\(?\s*$", prefix):
+                        continue
+                    raise SystemExit(
+                        f"{shader.relative_to(ROOT)}:{line_number} uses valueless macro {macro} as a numeric preprocessor expression; use #ifdef/#ifndef or defined()"
+                    )
 
 def validate_direct_reservoir_age_storage() -> None:
     """Mirror the direct reservoir's M + age/64 packing in rgba32f.z."""
@@ -156,6 +190,7 @@ def validate_shader_integration_contract() -> None:
 
 
 def main() -> None:
+    validate_iris_preprocessor_conditions()
     validate_shader_integration_contract()
     validate_gi_metadata_storage()
     validate_direct_reservoir_age_storage()
@@ -198,27 +233,29 @@ def main() -> None:
             raise SystemExit(f"{module} packkit direct reservoir age encoding differs from ABI v1")
         if "float age;" not in module_gi or "floatBitsToUint(b.w)" not in module_gi or "0x40000000u" not in module_gi:
             raise SystemExit(f"{module} packkit is missing lossless GI reservoir age metadata")
-    for macro in ("SR_ATROUS_READ_SCRATCH", "SR_ATROUS_WRITE_SCRATCH", "SR_ATROUS_COPY_ONLY"):
+    for macro in ("SR_ATROUS_READ_SCRATCH", "SR_ATROUS_WRITE_SCRATCH"):
         if macro not in atrous_source:
             raise SystemExit(f"SVGF ping-pong implementation is missing {macro}")
+    if "if (SR_ATROUS_PASS > SR_SVGF_PASSES) return;" not in atrous_source:
+        raise SystemExit("SVGF must skip passes beyond the configured iteration count")
+    if "bool copyOnly = (SR_SVGF_PASSES == 2 && SR_ATROUS_PASS == 3)" not in atrous_source or "(SR_SVGF_PASSES == 4 && SR_ATROUS_PASS == 5)" not in atrous_source:
+        raise SystemExit("SVGF must runtime-finalize even iteration counts without an extra filter")
     for dimension in ("world0", "world-1", "world1"):
-        expected = {"h": ("SR_ATROUS_WRITE_SCRATCH", "SR_ATROUS_RADIUS 2"),
-                    "i": ("SR_ATROUS_READ_SCRATCH", "SR_ATROUS_RADIUS 4"),
-                    "j": ("SR_ATROUS_WRITE_SCRATCH", "SR_ATROUS_RADIUS 8"),
-                    "k": ("SR_ATROUS_READ_SCRATCH", "SR_ATROUS_RADIUS 16")}
+        expected = {"h": ("SR_ATROUS_WRITE_SCRATCH", "SR_ATROUS_PASS 2", "SR_ATROUS_RADIUS 2"),
+                    "i": ("SR_ATROUS_READ_SCRATCH", "SR_ATROUS_PASS 3", "SR_ATROUS_RADIUS 4"),
+                    "j": ("SR_ATROUS_WRITE_SCRATCH", "SR_ATROUS_PASS 4", "SR_ATROUS_RADIUS 8"),
+                    "k": ("SR_ATROUS_READ_SCRATCH", "SR_ATROUS_PASS 5", "SR_ATROUS_RADIUS 16")}
         for suffix, tokens in expected.items():
             wrapper = (SHADERS / dimension / f"deferred4_{suffix}.csh").read_text(encoding="utf-8")
-            if any(token not in wrapper for token in tokens):
+            if any(token not in wrapper for token in tokens) or "SR_ATROUS_COPY_ONLY" in wrapper:
                 raise SystemExit(f"{dimension}/deferred4_{suffix}.csh has an invalid ping-pong stage")
-        for suffix in ("i", "k"):
-            wrapper = (SHADERS / dimension / f"deferred4_{suffix}.csh").read_text(encoding="utf-8")
-            if "#if SR_SVGF_PASSES ==" not in wrapper or "SR_ATROUS_COPY_ONLY" not in wrapper:
-                raise SystemExit(f"{dimension}/deferred4_{suffix}.csh lacks safe copy finalization")
     if "#define SR_SVGF_PASSES 3" not in settings_source or "[1 2 3 4 5]" not in settings_source:
         raise SystemExit("SVGF must preserve the three-pass default and expose 1-5 iterations")
     schedule = (SHADERS / "shaders.properties").read_text(encoding="utf-8")
-    if "#elif SR_SVGF_PASSES < 3" in schedule or schedule.count("program.world0/deferred4_i.enabled = false") != 1:
-        raise SystemExit("Two-iteration SVGF must keep deferred4_g enabled for its copy/finalize dispatch")
+    if re.search(r"(?m)^\s*#(?:if|elif)\b.*(?:SR_SVGF_PASSES|SR_RESTIR_SPATIAL_ROUNDS).*(?:<=|>=|<|>|==|!=)", schedule):
+        raise SystemExit("Shader properties must not compare Settings.glsl numeric options before those macros are included")
+    if "image.sr_spatial_res_image =" not in schedule:
+        raise SystemExit("ReSTIR spatial reservoir image must be allocated whenever ReSTIR is enabled")
     trace_source = (SHADERS / "program" / "Softraced_trace.comp").read_text(encoding="utf-8")
     if "return srCosineHemisphere(Ng);" not in lighting_source or "float gcos = dot(Ng, gRayDir);" not in trace_source:
         raise SystemExit("ReSTIR GI initial reservoir weight must match its geometric-normal cosine proposal PDF")
@@ -275,8 +312,18 @@ def main() -> None:
         raise SystemExit("Direct ReSTIR spatial and disocclusion searches must honor their configured radii and low-history gate")
     if "srResMerge(r, srLoadSpatial(q, even)" not in spatial_pass:
         raise SystemExit("Sequential direct ReSTIR neighbors must pass through the age-aware reservoir merge")
-    if "sr_spatial_res_image" not in spatial_pass or "SR_RESTIR_SPATIAL_ROUND == 3" not in spatial_pass:
+    final_round_guard = (
+        "2 - SR_RESTIR_SPATIAL_ROUND" in spatial_pass
+        or "!(SR_RESTIR_SPATIAL_ROUND - 3)" in spatial_pass
+        or "SR_RESTIR_SPATIAL_ROUND == 3" in spatial_pass
+        or "SR_RESTIR_SPATIAL_ROUND >= 3 && !(SR_RESTIR_SPATIAL_ROUND > 3)" in spatial_pass
+    )
+    if "sr_spatial_res_image" not in spatial_pass or not final_round_guard:
         raise SystemExit("Direct ReSTIR rounds must ping-pong through an intermediate reservoir image")
+    if "if (SR_RESTIR_SPATIAL_ROUND > SR_RESTIR_SPATIAL_ROUNDS) return;" not in spatial_pass:
+        raise SystemExit("Optional ReSTIR spatial dispatches must skip rounds beyond the configured count")
+    if "layout (rgba32f) uniform image2D sr_spatial_res_image;" not in spatial_pass:
+        raise SystemExit("ReSTIR spatial reservoir storage must be declared for optional dispatches")
     if "ownSelected" not in spatial_pass or "r.age = own.age" not in spatial_pass:
         raise SystemExit("Direct ReSTIR spatial reuse must preserve the selected reservoir's temporal age")
     if "#define SR_RESTIR_SPATIAL_ROUNDS 1" not in settings_source or "[1 2 3]" not in settings_source:
@@ -284,7 +331,7 @@ def main() -> None:
     if "[4 8 10 12 16 20 24]" not in settings_source:
         raise SystemExit("Direct ReSTIR spatial radius options must include the Photonics 10-pixel radius")
     spatial_schedule = (SHADERS / "shaders.properties").read_text(encoding="utf-8")
-    if "#if SR_RESTIR_SPATIAL_ROUNDS > 1\nimage.sr_spatial_res_image" not in spatial_schedule or "deferred4_d.enabled" not in spatial_schedule or "deferred4_e.enabled" not in spatial_schedule:
+    if "image.sr_spatial_res_image =" not in spatial_schedule or "deferred4_d.enabled" not in spatial_schedule or "deferred4_e.enabled" not in spatial_schedule:
         raise SystemExit("Direct ReSTIR intermediate image and optional spatial dispatches must be declared")
 
     buffers_source = (SHADERS / "softraced" / "sr_buffers.glsl").read_text(encoding="utf-8")
@@ -316,11 +363,10 @@ def main() -> None:
             variants = [("", "")]
             if shader == "Softraced_atrous.comp":
                 variants = [
-                    ("_history_to_scratch_r2", "#define SR_ATROUS_WRITE_SCRATCH\n#define SR_ATROUS_RADIUS 2\n"),
-                    ("_scratch_to_history_r4", "#define SR_ATROUS_READ_SCRATCH\n#define SR_ATROUS_RADIUS 4\n"),
-                    ("_history_to_scratch_r8", "#define SR_ATROUS_WRITE_SCRATCH\n#define SR_ATROUS_RADIUS 8\n"),
-                    ("_scratch_to_history_r16", "#define SR_ATROUS_READ_SCRATCH\n#define SR_ATROUS_RADIUS 16\n"),
-                    ("_copy_scratch_to_history", "#define SR_ATROUS_READ_SCRATCH\n#define SR_ATROUS_COPY_ONLY\n"),
+                    ("_history_to_scratch_r2", "#define SR_ATROUS_WRITE_SCRATCH\n#define SR_ATROUS_PASS 2\n#define SR_ATROUS_RADIUS 2\n"),
+                    ("_scratch_to_history_r4", "#define SR_ATROUS_READ_SCRATCH\n#define SR_ATROUS_PASS 3\n#define SR_ATROUS_RADIUS 4\n"),
+                    ("_history_to_scratch_r8", "#define SR_ATROUS_WRITE_SCRATCH\n#define SR_ATROUS_PASS 4\n#define SR_ATROUS_RADIUS 8\n"),
+                    ("_scratch_to_history_r16", "#define SR_ATROUS_READ_SCRATCH\n#define SR_ATROUS_PASS 5\n#define SR_ATROUS_RADIUS 16\n"),
                 ]
             if shader == "Softraced_restir_b.comp":
                 variants = [
@@ -383,6 +429,8 @@ def main() -> None:
         for stage, source in (("vert", "ArmorGlint.vert"), ("frag", "ArmorGlint.frag")):
             wrapper = include_root / ("__ci_armor_glint." + stage)
             shader_source = (include_root / "program" / "Gbuffers" / source).read_text(encoding="utf-8")
+            core_attributes_source = (include_root / "lib" / "Head" / "CoreAttributes.inc").read_text(encoding="utf-8")
+            shader_source = shader_source.replace('#include "lib/Head/CoreAttributes.inc"', core_attributes_source)
             settings_source_for_glint = (include_root / "Settings.glsl").read_text(encoding="utf-8")
             lighting_source_for_glint = (include_root / "softraced" / "sr_lighting.glsl").read_text(encoding="utf-8")
             trace_source_for_glint = (include_root / "softraced" / "sr_trace.glsl").read_text(encoding="utf-8")

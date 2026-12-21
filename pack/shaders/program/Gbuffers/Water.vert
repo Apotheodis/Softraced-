@@ -1,3 +1,4 @@
+#include "/lib/Head/CoreAttributes.inc"
 
 uniform vec3 cameraPosition;
 uniform mat4 gbufferModelViewInverse;
@@ -32,33 +33,33 @@ flat out uint materialIDs;
 
 
 void main() {
-	tint = gl_Color;
-	texcoord = mat2(gl_TextureMatrix[0]) * gl_MultiTexCoord0.xy + gl_TextureMatrix[0][3].xy;
+	tint = vaColor;
+	texcoord = mat2(textureMatrix) * vec4(vaUV0, 0.0, 1.0).xy + textureMatrix[3].xy;
 
 	
-		viewPos = gl_ModelViewMatrix * gl_Vertex;
+		viewPos = modelViewMatrix * vec4(vaPosition + chunkOffset, 1.0);
 
 	#ifdef WATER_PHYSICS
-		if (int(mc_Entity.x) == 10017 && abs(gl_Normal.y) > 0.5) {
+		if (int(mc_Entity.x) == 10017 && abs(vaNormal.y) > 0.5) {
 			vec3 worldPosition = mat3(gbufferModelViewInverse) * viewPos.xyz + gbufferModelViewInverse[3].xyz + cameraPosition;
 			float surfaceOffset = clamp(WaterStateSample(worldPosition.xz, cameraPosition.xz, frameCounter) * WATER_DISPLACEMENT, -0.25, 0.25);
 			viewPos.xyz += vec3(gbufferModelViewInverse[0].y, gbufferModelViewInverse[1].y, gbufferModelViewInverse[2].y) * surfaceOffset;
 		}
 	#endif
 
-	gl_Position = gl_ProjectionMatrix * viewPos;
+	gl_Position = projectionMatrix * viewPos;
 
 	minecraftPos = mat3(gbufferModelViewInverse) * viewPos.xyz + gbufferModelViewInverse[3].xyz + cameraPosition;
 
-    tbnMatrix[2] = normalize(gl_NormalMatrix * gl_Normal);
-    tbnMatrix[0] = normalize(gl_NormalMatrix * at_tangent.xyz);
+    tbnMatrix[2] = normalize(normalMatrix * vaNormal);
+    tbnMatrix[0] = normalize(normalMatrix * at_tangent.xyz);
     tbnMatrix[1] = cross(tbnMatrix[0], tbnMatrix[2]) * sign(at_tangent.w);
 
 	#ifdef TAA_ENABLED
 		gl_Position.xy += taaOffset * gl_Position.w;
 	#endif
 
-	lightmap = clamp(gl_MultiTexCoord1.xy * (1.0 / 240.0), 0.0, 1.0);
+	lightmap = clamp(vec4(vaUV2, 0.0, 1.0).xy * (1.0 / 240.0), 0.0, 1.0);
 
 	materialIDs = max(uint(mc_Entity.x - 1e4), 16u);
 }

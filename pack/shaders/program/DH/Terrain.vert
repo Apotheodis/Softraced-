@@ -1,3 +1,4 @@
+#include "/lib/Head/CoreAttributes.inc"
 
 uniform vec2 taaOffset;
 uniform mat4 gbufferModelViewInverse;
@@ -20,14 +21,14 @@ out vec2 lightmap;
 #include "/lib/Head/Common.inc"
 
 void main() {
-	tint = gl_Color.rgb;
+	tint = vaColor.rgb;
 
-	vec2 rawLightmap = max(gl_MultiTexCoord1.xy, gl_MultiTexCoord2.xy);
+	vec2 rawLightmap = max(vec4(vaUV2, 0.0, 1.0).xy, vec4(vaUV2, 0.0, 1.0).xy);
 	lightmap = clamp(max(rawLightmap.x, rawLightmap.y) > 1.0 ? rawLightmap * (1.0 / 240.0) : rawLightmap, 0.0, 1.0);
 
-	flatNormal = normalize(gl_NormalMatrix * gl_Normal);
+	flatNormal = normalize(normalMatrix * vaNormal);
 
-	vec4 viewPos = gl_ModelViewMatrix * gl_Vertex;
+	vec4 viewPos = modelViewMatrix * vec4(vaPosition + chunkOffset, 1.0);
 	gl_Position = dhProjection * viewPos;
 
 	worldPos = transMAD(gbufferModelViewInverse, viewPos.xyz);

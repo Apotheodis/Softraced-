@@ -1,4 +1,4 @@
-#version 450 compatibility
+#version 450 core
 
 
 #include "/lib/Head/Common.inc"
@@ -125,7 +125,7 @@ void main() {
 	CommonFog(sceneData, fogDist);
 
 	#ifdef BLOOMY_FOG
-		#if END_STYLE == 2
+		#if !(END_STYLE - 2)
 			fogTransmittance = 1.0;
 		#else
 			fogTransmittance = saturate(VFData.a * 0.5 + 0.5);
@@ -143,9 +143,9 @@ void main() {
 	if (textMaterial) fogTransmittance = 1.0;
 	#endif
 
-	#if DEBUG_NORMAL == 0
+	#if !DEBUG_NORMAL
 		sceneData = clamp16F(sceneData);
-	#elif DEBUG_NORMAL == 1
+	#elif !(DEBUG_NORMAL - 1)
 		sceneData = normal;
 	#else
 		sceneData = mat3(gbufferModelViewInverse) * normal;

@@ -1,0 +1,29 @@
+// Force Maven Central-compatible artifacts through independent mirrors before Gradle's
+// project/plugin repositories are configured. This avoids a single 429-limited endpoint.
+def centralMirrors = [
+    [name: "SoftracedGoogleMavenCentral", url: "https://maven-central.storage-download.googleapis.com/maven2/"],
+    [name: "SoftracedRepo1MavenCentral", url: "https://repo1.maven.org/maven2/"]
+]
+
+def addCentralMirrors = { handler, suffix ->
+    centralMirrors.eachWithIndex { mirror, index ->
+        handler.maven {
+            name = mirror.name + suffix
+            url = mirror.url
+        }
+    }
+}
+
+gradle.beforeSettings { settings ->
+    addCentralMirrors(settings.pluginManagement.repositories, "Plugin")
+    try {
+        addCentralMirrors(settings.dependencyResolutionManagement.repositories, "Dependency")
+    } catch (MissingPropertyException ignored) {
+        // Older settings models may not expose centralized dependency repositories.
+    }
+}
+
+gradle.beforeProject { project ->
+    addCentralMirrors(project.buildscript.repositories, "Buildscript")
+    addCentralMirrors(project.repositories, "Project")
+}

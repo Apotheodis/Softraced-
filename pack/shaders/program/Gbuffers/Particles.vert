@@ -1,3 +1,4 @@
+#include "/lib/Head/CoreAttributes.inc"
 uniform vec2 taaOffset;
 
 #include "/Settings.glsl"
@@ -8,15 +9,15 @@ out vec2 lightmap;
 out vec3 flatNormal;
 
 void main() {
-    tint = gl_Color;
-    texcoord = mat2(gl_TextureMatrix[0]) * gl_MultiTexCoord0.xy + gl_TextureMatrix[0][3].xy;
-    lightmap = clamp(gl_MultiTexCoord1.xy * (1.0 / 240.0), 0.0, 1.0);
+    tint = vaColor;
+    texcoord = mat2(textureMatrix) * vec4(vaUV0, 0.0, 1.0).xy + textureMatrix[3].xy;
+    lightmap = clamp(vec4(vaUV2, 0.0, 1.0).xy * (1.0 / 240.0), 0.0, 1.0);
 
-    vec3 viewNormal = gl_NormalMatrix * gl_Normal;
+    vec3 viewNormal = normalMatrix * vaNormal;
     flatNormal = dot(viewNormal, viewNormal) > 1e-8 ? normalize(viewNormal) : vec3(0.0, 0.0, 1.0);
 
-    vec4 viewPos = gl_ModelViewMatrix * gl_Vertex;
-    gl_Position = gl_ProjectionMatrix * viewPos;
+    vec4 viewPos = modelViewMatrix * vec4(vaPosition + chunkOffset, 1.0);
+    gl_Position = projectionMatrix * viewPos;
 
     #ifdef TAA_ENABLED
         gl_Position.xy += taaOffset * gl_Position.w;

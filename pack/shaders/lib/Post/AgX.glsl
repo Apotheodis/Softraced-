@@ -62,7 +62,7 @@ vec3 AgX_Minimal(vec3 value) {
     encoded = Contrast(encoded * BRIGHTNESS);
     encoded = pow(max(encoded, vec3(0.0)), vec3(rcp(GAMMA)));
     encoded = ColorSaturation(encoded, SATURATION);
-#if WHITE_BALANCE != 6500
+#if ((WHITE_BALANCE < 6500) || WHITE_BALANCE > 6500)
     encoded *= WhiteBalanceMatrix();
 #endif
 #endif
@@ -89,7 +89,7 @@ vec3 AgX_Full(vec3 value) {
     value = Contrast(value * BRIGHTNESS);
     value = pow(max(value, vec3(0.0)), vec3(rcp(GAMMA)));
     value = ColorSaturation(value, SATURATION);
-#if WHITE_BALANCE != 6500
+#if ((WHITE_BALANCE < 6500) || WHITE_BALANCE > 6500)
     value *= WhiteBalanceMatrix();
 #endif
 #endif

@@ -1,4 +1,4 @@
-#version 450 compatibility
+#version 450 core
 
 #define IS_NETHER
 #define SR_RESTIR_SPATIAL_ROUND 3

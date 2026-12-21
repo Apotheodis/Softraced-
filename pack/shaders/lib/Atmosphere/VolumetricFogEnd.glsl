@@ -40,7 +40,7 @@ float EndFogAltitudeMask(in float altitude) {
 }
 
 float CalculateFogDensity(in vec3 rayPosition) {
-    #if END_STYLE == 2
+    #if !(END_STYLE - 2)
     return 0.0;
     #elif !defined(END_FOG)
     return 0.0;
@@ -79,7 +79,7 @@ const int shadowMapResolution = 2048;
 const float realShadowMapRes = shadowMapResolution * MC_SHADOW_QUALITY;
 
 vec4 CalculateVolumetricFog(in vec3 worldPos, in vec3 worldDir, in float dither) {
-#if END_STYLE == 2
+#if !(END_STYLE - 2)
     return vec4(0.0, 0.0, 0.0, 1.0);
 #else
     float rayLength = min(1e3, length(worldPos));

@@ -10,7 +10,7 @@ in vec3 glintViewNormal;
 
 #include "/Settings.glsl"
 
-#if SR_MOD_GLINT_LIGHTING != 0
+#if (SR_MOD_GLINT_LIGHTING < 0 || SR_MOD_GLINT_LIGHTING > 0)
     #include "/softraced/sr_lighting.glsl"
 
     vec3 srGlintDynamicLight(vec3 pos, vec3 N) {
@@ -32,13 +32,15 @@ in vec3 glintViewNormal;
     }
 #endif
 
+uniform mat4 modelViewMatrixInverse;
+
 void main() {
     vec3 glint = texture(tex, texcoord).rgb;
 
-    #if SR_MOD_GLINT_LIGHTING != 0
+    #if (SR_MOD_GLINT_LIGHTING < 0 || SR_MOD_GLINT_LIGHTING > 0)
         if (srActive()) {
-            vec3 worldPos = (gl_ModelViewMatrixInverse * vec4(glintViewPos, 1.0)).xyz;
-            vec3 worldNormal = normalize(mat3(gl_ModelViewMatrixInverse) * glintViewNormal);
+            vec3 worldPos = (modelViewMatrixInverse * vec4(glintViewPos, 1.0)).xyz;
+            vec3 worldNormal = normalize(mat3(modelViewMatrixInverse) * glintViewNormal);
             vec3 localPos = worldPos - vec3(srOrigin.xyz);
             srSeed(uvec2(gl_FragCoord.xy), srHeader.z);
             vec3 dynamicLight = srGlintDynamicLight(localPos, worldNormal);

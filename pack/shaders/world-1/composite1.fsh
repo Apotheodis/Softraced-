@@ -1,4 +1,4 @@
-#version 450 compatibility
+#version 450 core
 
 
 #define IS_NETHER
@@ -137,9 +137,9 @@ void main() {
 	if (textMaterial) fogTransmittance = 1.0;
 	#endif
 
-	#if DEBUG_NORMAL == 0
+	#if !DEBUG_NORMAL
 		sceneData = clamp16F(sceneData);
-	#elif DEBUG_NORMAL == 1
+	#elif !(DEBUG_NORMAL - 1)
 		sceneData = normal;
 	#else
 		sceneData = mat3(gbufferModelViewInverse) * normal;

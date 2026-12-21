@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -16,14 +17,18 @@ import java.util.concurrent.atomic.AtomicInteger;
  * It must never be used for Minecraft world access or graphics API calls.
  */
 public final class SrTaskPool implements AutoCloseable {
-    private static final SrTaskPool SHARED = new SrTaskPool(defaultWorkerCount(), 32);
+    private static final SrTaskPool SHARED = new SrTaskPool(defaultWorkerCount(), 32, false);
     private final ThreadPoolExecutor executor;
+    private final boolean closeable;
 
     public static SrTaskPool shared() { return SHARED; }
 
-    public SrTaskPool(int workers) { this(workers, 32); }
+    public SrTaskPool(int workers) { this(workers, 32, true); }
 
-    SrTaskPool(int workers, int queueCapacity) {
+    SrTaskPool(int workers, int queueCapacity) { this(workers, queueCapacity, true); }
+
+    private SrTaskPool(int workers, int queueCapacity, boolean closeable) {
+        this.closeable = closeable;
         int count = Math.max(1, Math.min(8, workers));
         AtomicInteger sequence = new AtomicInteger();
         ThreadFactory factory = task -> {
@@ -34,7 +39,12 @@ public final class SrTaskPool implements AutoCloseable {
         };
         executor = new ThreadPoolExecutor(count, count, 30L, TimeUnit.SECONDS,
                 new ArrayBlockingQueue<>(Math.max(1, queueCapacity)), factory,
-                new ThreadPoolExecutor.CallerRunsPolicy());
+                (task, pool) -> {
+                    if (pool.isShutdown()) {
+                        throw new RejectedExecutionException("Softraced CPU task pool is shut down");
+                    }
+                    task.run();
+                });
         executor.allowCoreThreadTimeOut(true);
     }
 
@@ -74,6 +84,9 @@ public final class SrTaskPool implements AutoCloseable {
     public int queuedTaskCount() { return executor.getQueue().size(); }
 
     @Override public void close() {
+        if (!closeable) {
+            throw new UnsupportedOperationException("The shared Softraced CPU task pool is process-scoped");
+        }
         executor.shutdownNow();
         try {
             if (!executor.awaitTermination(2, TimeUnit.SECONDS))

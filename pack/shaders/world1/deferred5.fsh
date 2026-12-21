@@ -1,4 +1,4 @@
-#version 450 compatibility
+#version 450 core
 
 
 #define IS_END
@@ -310,7 +310,7 @@ void main() {
 	int materialID = int(gbuffer7.z * 255.0);
 
 	if (depth >= 1.0 && materialID != 36) {
-		#if END_STYLE == 2
+		#if !(END_STYLE - 2)
 			sceneData = RenderEndSpace(worldDir);
 		#else
 			sceneData = mix(vec3(0.396, 0.352, 0.108), vec3(0.04, 0.02, 0.05), float(darkEnd) * 0.9) * exp2(-max0(worldDir.y) * 1.5);
@@ -394,7 +394,7 @@ void main() {
 		vec2 blockerSearch = BlockerSearch(shadowProjPos, dither);
 
 
-		#if TEXTURE_FORMAT == 0 && defined MC_SPECULAR_MAP
+		#if !TEXTURE_FORMAT && defined MC_SPECULAR_MAP
 			float hasSSScattering = step(64.5 / 255.0, specTex.b);
 			float sssAmount = oneMinus(distanceFade) * remap(64.0 / 255.0, 1.0, specTex.b * hasSSScattering) * SUBSERFACE_SCATTERING_STRENTGH;
 		#else
@@ -430,7 +430,7 @@ void main() {
 			}
 		}
 
-		#if END_STYLE == 2
+		#if !(END_STYLE - 2)
 			vec3 tesseractLightDir = normalize(vec3(0.1, 0.23, 1.0));
 			float tesseractFacing = max0(dot(worldNormal, tesseractLightDir));
 			vec3 tesseractLightColor = vec3(1.0, 0.76, 0.87);

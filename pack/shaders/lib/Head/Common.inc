@@ -57,7 +57,7 @@ float remap(float a, float b, float x) { return saturate((x - a) / (b - a)); }
 void DecodeNormalTex(inout vec3 normalTex) {
     if (maxOf(abs(normalTex)) < 0.003) return;
     normalTex = normalTex * 2.0 - (254.0 / 255.0);
-#if TEXTURE_FORMAT == 0
+#if !TEXTURE_FORMAT
     normalTex.z = sqrt(saturate(1.0 - dot(normalTex.xy, normalTex.xy)));
 #else
     normalTex = normalize(normalTex);

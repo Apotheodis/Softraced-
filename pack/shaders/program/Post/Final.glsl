@@ -250,7 +250,7 @@ vec3 ApplyChromaticAberration(vec2 uv, vec3 color) {
 	return color;
 }
 
-#if SELECTION_STYLE == 2 || SELECTION_STYLE == 3
+#if (SELECTION_STYLE > 1 && SELECTION_STYLE < 4)
 vec3 SelectionRainbowColor(float hue) {
 	vec3 rainbow = 0.5 + 0.5 * cos(6.2831853 * (hue + vec3(0.0, 0.3333333, 0.6666667)));
 	return clamp((rainbow - 0.5) * 1.25 + 0.5, 0.0, 1.0);
@@ -260,7 +260,7 @@ vec4 SelectionSample(vec2 fragCoord, vec2 offset) {
 	ivec2 coord = clamp(ivec2((fragCoord + offset) * MC_RENDER_QUALITY), ivec2(0), ivec2(screenSize) - 1);
 	vec3 data = texelFetch(colortex7, coord, 0).xyz * 255.0 + 0.5;
 	if (int(data.z) != 253) return vec4(0.0);
-	#if SELECTION_STYLE == 2
+	#if !(SELECTION_STYLE - 2)
 		float hue = fract(frameTimeCounter * RAINBOW_SELECT_OUTLINE_SPEED);
 		vec3 p = abs(fract(hue + vec3(0.0, 0.6666667, 0.3333333)) * 6.0 - 3.0);
 		return vec4(clamp(p - 1.0, 0.0, 1.0), 1.0);
@@ -328,7 +328,7 @@ void main() {
 	if (abs(MC_RENDER_QUALITY - 1.0) < 1e-2) {
     	finalData = CASFilter(texel);
 	} else {
-#if UPSCALE_FILTER == 0
+#if !UPSCALE_FILTER
 		finalData = textureCatmullRomFast(colortex3, texel * MC_RENDER_QUALITY, 0.6);
 #else
 		finalData = UpscaleSpatial(texel);
@@ -343,18 +343,18 @@ void main() {
 			if (rainStrength < 0.3) finalData = mix(finalData, vec3(1.0), LensFlare(gl_FragCoord.xy * screenPixelSize));
 		#endif
 	#endif
-	#if SELECTION_STYLE == 2 || SELECTION_STYLE == 3
+	#if (SELECTION_STYLE > 1 && SELECTION_STYLE < 4)
 		finalData = SelectionRainbowGlow(finalData, gl_FragCoord.xy);
 		finalData += (bayer16(gl_FragCoord.xy) - 0.5) * rcp(255.0);
 		return;
 	#endif
 	ivec2 outlineTexel = clamp(ivec2(gl_FragCoord.xy * MC_RENDER_QUALITY), ivec2(0), ivec2(screenSize) - 1);
 	if (int(texelFetch(colortex7, outlineTexel, 0).z * 255.0 + 0.5) == 253) {
-		#if SELECTION_STYLE == 2
+		#if !(SELECTION_STYLE - 2)
 			float hue = fract(frameTimeCounter * RAINBOW_SELECT_OUTLINE_SPEED);
 			vec3 p = abs(fract(hue + vec3(0.0, 0.6666667, 0.3333333)) * 6.0 - 3.0);
 			finalData = clamp(p - 1.0, 0.0, 1.0);
-		#elif SELECTION_STYLE == 1
+		#elif !(SELECTION_STYLE - 1)
 			finalData = vec3(0.0);
 		#else
 			finalData = vec3(1.0);

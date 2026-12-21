@@ -107,17 +107,17 @@ void main() {
         }
     #endif
 
-    #if TEXTURE_FORMAT == 0 && defined MC_SPECULAR_MAP
+    #if !TEXTURE_FORMAT && defined MC_SPECULAR_MAP
         if (materialIDs == 13) {
             specularData.rg = vec2(1.0, 0.04);
 
-            #if SUBSERFACE_SCATTERING_MODE == 1
+            #if !(SUBSERFACE_SCATTERING_MODE - 1)
                 specularData.b = max(0.65, specularData.b);
-            #elif SUBSERFACE_SCATTERING_MODE == 0
+            #elif !SUBSERFACE_SCATTERING_MODE
                 specularData.b = 0.65;
             #endif
         }
-    #elif SUBSERFACE_SCATTERING_MODE < 2
+    #elif (SUBSERFACE_SCATTERING_MODE < 2)
         specularData.a = 0.0;
         if (materialIDs == 13) specularData = vec4(1.0, 0.04, 0.0, 0.65);
     #endif

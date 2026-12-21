@@ -17,7 +17,7 @@ Material GetMaterialData(in vec4 specTex) {
 	//material.smoothness = specTex.r;
 	material.roughness = sqr(1.0 - specTex.r);
 	#if defined MC_SPECULAR_MAP
-		#if TEXTURE_FORMAT == 0
+		#if !TEXTURE_FORMAT
 			if (specTex.g > (229.5 / 255.0)) {
 				material.isMetal = 1.0;
 				material.f0 = 0.91;
@@ -50,7 +50,7 @@ Material GetMaterialData(in vec2 specTex) {
 
 	material.roughness = specTex.r;
 	#if defined MC_SPECULAR_MAP
-		#if TEXTURE_FORMAT == 0
+		#if !TEXTURE_FORMAT
 			if (specTex.g > (229.5 / 255.0)) {
 				material.isMetal = 1.0;
 				material.f0 = 0.91;

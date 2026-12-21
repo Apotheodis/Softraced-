@@ -19,26 +19,7 @@ void CommonFog(inout vec3 color, in float dist) {
 	}
 }
 
-/*
-#ifdef IS_END
-	void EndFog(inout vec3 color, in vec3 viewPos, MaterialMask mask)
-	{
-		float dist = length(viewPos);
 
-		float fogDensity = 0.02;
-	#if MC_VERSION >= 11700
-		fogDensity -= mask.sky * 0.018;
-	#else
-		fogDensity -= mask.sky * 0.015;
-	#endif
-		float fogFactor = sqr(1.0 - expf(-dist * fogDensity));
-
-		vec3 fogColor = vec3(0.1, 0.03, 0.13) * 0.2;
-
-		color = mix(color, fogColor, vec3(fogFactor));
-	}
-#endif
-*/
 
 #if defined IS_NETHER
 	//uniform vec3 fogColor;

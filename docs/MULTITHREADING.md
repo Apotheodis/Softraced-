@@ -20,6 +20,8 @@ This moves the expensive pure engine work after world capture off the client/ren
 - Snapshot queue: bounded at 16 columns.
 - Snapshot descriptions are copied and deduplicated on the client thread. Worker jobs only receive Softraced-owned immutable values and opaque local tokens.
 - A shared engine lock serializes snapshot capture, engine mutation, worker processing, and packing.
+- A stop request retains ownership of an active coordinator until its current job exits; restart requests during that interval do not create a second coordinator. A queued job is skipped if stop was requested before the worker acquires the engine lock.
+- Coordinator job failures are retained for diagnostics; fatal JVM `Error`s still terminate the worker and release its lifecycle state.
 - Results from a previous window/world generation are discarded.
 - Task result order is deterministic; failed packing tasks fail the batch rather than publishing partial SSBO data.
 
@@ -40,7 +42,22 @@ No worker task may call Minecraft world APIs, resource managers, OpenGL, Vulkan,
 
 Core self-tests validate snapshot token isolation, deep copies of mutable geometry/material arrays, halo dimensions, generation tags, bounded task-pool construction, concurrent worker execution, deterministic result order, packed-buffer layouts, and full-versus-incremental dirty-packing behavior across Fabric, Forge, NeoForge, and Vitrail.
 
-The Fabric test source set provides `./gradlew benchmarkColumnSnapshots`, a synthetic-world microbenchmark that compares compact 8×8 capture with the 9×9 halo layout. All four loader cores also emit rolling 120-tick snapshot-pipeline telemetry: per-tick client-thread capture-work p50/p95/p99, per-tick CPU snapshot-processing p50/p95/p99, average processed snapshots per tick, and the maximum pending-queue depth observed in the window. Capture and processing counters use atomic accumulation because capture and worker processing may run on different threads. The runtime values must be collected in actual scenes before making performance claims. The synthetic benchmark reports capture p50/p95, world-state reads, captured cells, and the exact primitive payload of the per-cell `int[]` and `float[]` arrays. The byte count excludes JVM headers, object references, copied `BlockData`, and allocator effects; synthetic timings are not representative of Minecraft frame time.
+The Fabric test source set provides `./gradlew benchmarkColumnSnapshots`, a synthetic-world microbenchmark that compares compact 8×8 capture with the 9×9 halo layout. All four loader cores also emit rolling 120-tick snapshot-pipeline telemetry: per-tick client-thread capture-work p50/p95/p99, per-tick CPU snapshot-processing p50/p95/p99, average processed snapshots per tick, and the maximum pending-queue depth observed in the window. Capture and processing counters use atomic accumulation because capture and worker processing may run on different threads. The runtime values must be collected in actual scenes before making performance claims.
+
+### CI dirty-SSBO packing benchmark
+
+The Fabric 26.3 synthetic direct-buffer benchmark (benchmarkVoxelUploads, 6,144 slots, 15 iterations; [workflow run #878](https://github.com/DissipateIn/Softraced/actions/runs/50562757647)) measured these packing results:
+
+| Changed slots | Dirty bytes saved vs full | Full pack p50 | Dirty pack p50 |
+| ---: | ---: | ---: | ---: |
+| 1% | 99.0% | 2.413 ms | 0.065 ms |
+| 5% | 95.0% | 2.415 ms | 0.146 ms |
+| 10% | 90.1% | 2.363 ms | 0.293 ms |
+| 25% | 75.2% | 2.350 ms | 0.595 ms |
+| 50% | 0.8% | 2.392 ms | 2.402 ms |
+| 100% | 0.7% | 2.331 ms | 2.336 ms |
+
+This confirms that dirty-range packing is especially effective for sparse updates. At high change density, fragmented ranges approach the full-buffer byte count and the CPU packing advantage disappears. These are synthetic CPU/direct-buffer measurements, not GPU timings or in-game frame-time results. Next performance work should compare aggregate dirty-byte fallback thresholds against real scene telemetry before changing the current policy. The synthetic benchmark reports capture p50/p95, world-state reads, captured cells, and the exact primitive payload of the per-cell `int[]` and `float[]` arrays. The byte count excludes JVM headers, object references, copied `BlockData`, and allocator effects; synthetic timings are not representative of Minecraft frame time.
 
 All five uploader source sets (Fabric, Fabric 1.21.11, Forge, NeoForge, and Vitrail) also report a rolling 120-upload publication-to-render-upload queue-delay p50/p95/p99 and average. When pending batches are merged, the oldest publication timestamp is retained so the metric includes the wait experienced by the oldest carried update. This is CPU-side handoff latency ending when the render thread begins upload submission; it does not measure GPU execution or fence completion. The full snapshot pipeline's real-scene performance still needs measurement. They additionally report a rolling 120-sample oldest-snapshot-capture-to-render-upload-submission latency p50/p95/p99 and mean. The engine timestamps the first capture in a pending snapshot batch, carries that timestamp through completed worker processing and throttled packing, and preserves the oldest timestamp when packed updates are coalesced. This end-to-end metric includes snapshot processing, worker/packing delay, pending-upload wait, and CPU-side upload submission start; it does not measure GPU execution, GPU completion, or presentation latency. The capture timestamp is consumed only when a packed update is produced, so throttled/no-op preparation does not discard it. Capture time remains on the client thread; classification, shape rasterization, grid mutation, and packing move to workers. Record client-thread capture p50/p95/p99, worker processing p50/p95/p99, queue depth, frame-time p50/p95/p99, and end-to-end scan-to-upload latency on identical in-game scenes.
 

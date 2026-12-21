@@ -1,4 +1,5 @@
-#version 450 compatibility
+#version 450 core
+#include "/lib/Head/CoreAttributes.inc"
 
 
 out vec2 screenCoord;
@@ -14,8 +15,8 @@ flat out vec3 skyIlluminance;
 
 
 void main() {
-	gl_Position = vec4(gl_Vertex.xy * 2.0 - 1.0, 0.0, 1.0);
-	screenCoord = gl_MultiTexCoord0.xy;
+	gl_Position = vec4(vec4(vaPosition + chunkOffset, 1.0).xy * 2.0 - 1.0, 0.0, 1.0);
+	screenCoord = vec4(vaUV0, 0.0, 1.0).xy;
 
 	directIlluminance = texelFetch(colortex5, ivec2(skyCaptureRes.x, 0), 0).rgb;
 	//colorMistlight = CumulusSunlightColor();

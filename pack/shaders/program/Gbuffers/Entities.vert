@@ -1,3 +1,4 @@
+#include "/lib/Head/CoreAttributes.inc"
 uniform int entityId;
 uniform vec2 taaOffset;
 
@@ -12,12 +13,12 @@ flat out int playerEntity;
 #include "/Settings.glsl"
 
 void main() {
-    tint = gl_Color;
-    texcoord = gl_MultiTexCoord0.xy;
-    lightmap = clamp(gl_MultiTexCoord1.xy * (1.0 / 240.0), 0.0, 1.0);
-    flatNormal = normalize(gl_NormalMatrix * gl_Normal);
-    viewPos = gl_ModelViewMatrix * gl_Vertex;
-    gl_Position = gl_ProjectionMatrix * viewPos;
+    tint = vaColor;
+    texcoord = vec4(vaUV0, 0.0, 1.0).xy;
+    lightmap = clamp(vec4(vaUV2, 0.0, 1.0).xy * (1.0 / 240.0), 0.0, 1.0);
+    flatNormal = normalize(normalMatrix * vaNormal);
+    viewPos = modelViewMatrix * vec4(vaPosition + chunkOffset, 1.0);
+    gl_Position = projectionMatrix * viewPos;
 
     #ifdef TAA_ENABLED
         gl_Position.xy += taaOffset * gl_Position.w;

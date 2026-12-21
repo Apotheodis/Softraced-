@@ -1,3 +1,4 @@
+#include "/lib/Head/CoreAttributes.inc"
 
 #include "/Settings.glsl"
 
@@ -14,7 +15,7 @@ out vec2 lightmap;
 out vec3 selectionWorldPos;
 
 void main() {
-	vec4 modelViewPosition = gl_ModelViewMatrix * gl_Vertex;
+	vec4 modelViewPosition = modelViewMatrix * vec4(vaPosition + chunkOffset, 1.0);
 	selectionWorldPos = (gbufferModelViewInverse * modelViewPosition).xyz + cameraPosition;
 	int isOutline = renderStage == MC_RENDER_STAGE_OUTLINE ? 1 : 0;
 	#ifdef LINES
@@ -23,8 +24,8 @@ void main() {
 
 	#ifdef LINES
 		const float viewShrink = 1.0 - 1.0 / 256.0;
-		vec4 startClip = gl_ProjectionMatrix * vec4((gl_ModelViewMatrix * gl_Vertex).xyz * viewShrink, 1.0);
-		vec4 endClip = gl_ProjectionMatrix * vec4((gl_ModelViewMatrix * vec4(gl_Vertex.xyz + gl_Normal, 1.0)).xyz * viewShrink, 1.0);
+		vec4 startClip = projectionMatrix * vec4((modelViewMatrix * vec4(vaPosition + chunkOffset, 1.0)).xyz * viewShrink, 1.0);
+		vec4 endClip = projectionMatrix * vec4((modelViewMatrix * vec4(vec4(vaPosition + chunkOffset, 1.0).xyz + vaNormal, 1.0)).xyz * viewShrink, 1.0);
 		vec3 startNdc = startClip.xyz / startClip.w;
 		vec3 endNdc = endClip.xyz / endClip.w;
 		vec2 screenSize = vec2(viewWidth, viewHeight);
@@ -34,7 +35,7 @@ void main() {
 		float lineSide = (gl_VertexID & 1) == 0 ? 1.0 : -1.0;
 		gl_Position = vec4((startNdc + vec3(lineOffset * lineSide, 0.0)) * startClip.w, startClip.w);
 	#else
-		gl_Position = ftransform();
+		gl_Position = projectionMatrix * modelViewMatrix * vec4(vaPosition + chunkOffset, 1.0);
 	#endif
 
 	#ifdef TAA_ENABLED
@@ -42,12 +43,12 @@ void main() {
 		if (isOutline == 0) gl_Position.xy += taaOffset * gl_Position.w;
 	#endif
 
-	tint = gl_Color;
+	tint = vaColor;
 	outlinePass = isOutline;
 	if (outlinePass == 1) {
 		tint = vec4(1.0);
 		lightmap = vec2(0.0);
 	}
 
-	if (outlinePass == 0) lightmap = clamp((gl_MultiTexCoord1.xy - 8.0) / 232.0, 0.0, 1.0);
+	if (outlinePass == 0) lightmap = clamp((vec4(vaUV2, 0.0, 1.0).xy - 8.0) / 232.0, 0.0, 1.0);
 }

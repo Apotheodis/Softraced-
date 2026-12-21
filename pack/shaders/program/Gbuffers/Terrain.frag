@@ -249,15 +249,15 @@ void main() {
 		}
 	#endif
 
-	#if TEXTURE_FORMAT == 0 && defined MC_SPECULAR_MAP
-		#if SUBSERFACE_SCATTERING_MODE == 1
+	#if !TEXTURE_FORMAT && defined MC_SPECULAR_MAP
+		#if !(SUBSERFACE_SCATTERING_MODE - 1)
 			if (materialIDs == 6u) specularData.b = max(0.45, specularData.b);
 			if (materialIDs == 7u || materialIDs == 10u || materialIDs == 11u || materialIDs == 12u || materialIDs == 13u) specularData.b = max(0.7, specularData.b);
-		#elif SUBSERFACE_SCATTERING_MODE == 0
+		#elif !SUBSERFACE_SCATTERING_MODE
 			if (materialIDs == 6u) specularData.b = 0.45;
 			if (materialIDs == 7u || materialIDs == 10u || materialIDs == 11u || materialIDs == 12u || materialIDs == 13u) specularData.b = 0.7;
 		#endif
-	#elif SUBSERFACE_SCATTERING_MODE < 2
+	#elif (SUBSERFACE_SCATTERING_MODE < 2)
 		specularData.a = 0.0;
 		if (materialIDs == 6u) specularData.a = 0.45;
 		if (materialIDs == 7u || materialIDs == 10u || materialIDs == 11u || materialIDs == 12u || materialIDs == 13u) specularData.a = 0.7;
@@ -291,7 +291,7 @@ void main() {
             normalData = normalize(mix(normalData, snowNoiseNormal, snowCoverage));
             albedo.rgb *= 1.0 + noiseCenter * 0.025 * SNOW_SURFACE_NOISE_INTENSITY * snowCoverage;
         #endif
-        #if TEXTURE_FORMAT == 0
+        #if !TEXTURE_FORMAT
             specularData.r = mix(specularData.r, 0.0, saturate(snowCoverage * 0.9));
         #else
             specularData.r = mix(specularData.r, 1.0, saturate(snowCoverage * 0.9));

@@ -180,7 +180,7 @@ void CalculateBloomFog(inout vec3 color, in ivec2 texel) {
 
 	float bloomAmount = BLOOM_AMOUNT * 0.15;
 
-	#if defined IS_END && END_STYLE == 2
+	#if defined IS_END && !(END_STYLE - 2)
 		bloomAmount *= 1.0 - step(0.99999, texelFetch(depthtex0, texel, 0).x);
 	#endif
 
@@ -225,7 +225,7 @@ const mat3 xyzToRgb = mat3(
 	}
 #endif
 
-#if defined COLOR_GRADING && WHITE_BALANCE != 6500
+#if defined COLOR_GRADING && ((WHITE_BALANCE < 6500) || WHITE_BALANCE > 6500)
 	mat3 ChromaticAdaptationMatrix(vec3 srcXyz, vec3 dstXyz) {
 		const mat3 bradfordConeResponse = mat3(
 			0.89510, -0.75020,  0.03890,

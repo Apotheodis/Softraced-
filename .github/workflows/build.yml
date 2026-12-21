@@ -6,10 +6,10 @@ on:
   push:
     branches: [main]
 
-# Serialize build-and-release runs so concurrent pushes/manual runs cannot race on the same draft.
+# Keep main release/manual runs serialized; cancel stale PR validation when a newer commit arrives.
 concurrency:
   group: softraced-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   forge:
@@ -20,10 +20,10 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - name: Self-tests
         working-directory: forge
-        run: ./gradlew selfTest --no-daemon
+        run: bash ../scripts/gradle-retry.sh selfTest --no-daemon
       - name: Build Forge 1.20.1
         working-directory: forge
-        run: ./gradlew build --no-daemon
+        run: bash ../scripts/gradle-retry.sh build --no-daemon
       - uses: actions/upload-artifact@v4
         with: { name: softraced-forge-1.20.1-jar, path: forge/build/libs/*.jar }
   neoforge:
@@ -34,10 +34,10 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - name: Self-tests
         working-directory: neoforge
-        run: ./gradlew selfTest --no-daemon
+        run: bash ../scripts/gradle-retry.sh selfTest --no-daemon
       - name: Build NeoForge 1.21.1
         working-directory: neoforge
-        run: ./gradlew build --no-daemon
+        run: bash ../scripts/gradle-retry.sh build --no-daemon
       - uses: actions/upload-artifact@v4
         with: { name: softraced-neoforge-1.21.1-jar, path: neoforge/build/libs/*.jar }
   fabric:
@@ -67,15 +67,15 @@ jobs:
           jar tf libs/modmenu-21.0.3.jar >/dev/null
       - name: Self-tests
         working-directory: fabric
-        run: ./gradlew selfTest --no-daemon
+        run: bash ../scripts/gradle-retry.sh selfTest --no-daemon
       - name: Compare full and dirty-range voxel SSBO uploads
         working-directory: fabric
-        run: ./gradlew benchmarkVoxelUploads --no-daemon
+        run: bash ../scripts/gradle-retry.sh benchmarkVoxelUploads --no-daemon
       - uses: actions/upload-artifact@v4
         with: { name: voxel-ssbo-upload-benchmark, path: fabric/build/reports/voxel-upload-benchmark.csv }
       - name: Build Fabric 26.3
         working-directory: fabric
-        run: ./gradlew build --no-daemon
+        run: bash ../scripts/gradle-retry.sh build --no-daemon
       - uses: actions/upload-artifact@v4
         with: { name: softraced-fabric-26.3-jar, path: fabric/build/libs/*.jar }
   fabric_12111:
@@ -131,10 +131,10 @@ jobs:
           cat libs/compile-only/module-versions.properties
       - name: Self-tests (Fabric 1.21.11 profile)
         working-directory: fabric
-        run: ./gradlew selfTest --no-daemon -Ptarget12111=true --stacktrace --info
+        run: bash ../scripts/gradle-retry.sh selfTest --no-daemon -Ptarget12111=true --stacktrace --info
       - name: Build Fabric 1.21.11
         working-directory: fabric
-        run: ./gradlew build --no-daemon -Ptarget12111=true
+        run: bash ../scripts/gradle-retry.sh build --no-daemon -Ptarget12111=true
       - uses: actions/upload-artifact@v4
         with: { name: softraced-fabric-1.21.11-jar, path: fabric/build/libs/*.jar }
   runtime_test_12111:
@@ -229,10 +229,10 @@ jobs:
           fi
       - name: Self-tests
         working-directory: vitrail
-        run: ./gradlew selfTest --no-daemon -Pfabric_api_version=${{ steps.api.outputs.version }}
+        run: bash ../scripts/gradle-retry.sh selfTest --no-daemon -Pfabric_api_version=${{ steps.api.outputs.version }}
       - name: Build Vitrail 26.2
         working-directory: vitrail
-        run: ./gradlew build --no-daemon -Pfabric_api_version=${{ steps.api.outputs.version }}
+        run: bash ../scripts/gradle-retry.sh build --no-daemon -Pfabric_api_version=${{ steps.api.outputs.version }}
       - uses: actions/upload-artifact@v4
         with: { name: softraced-vitrail-26.2-jar, path: vitrail/build/libs/*.jar }
   shaders:
@@ -245,6 +245,8 @@ jobs:
           sudo apt-get install -y glslang-tools
       - name: Test offline benchmark and image comparison tools
         run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+      - name: Validate Iris image budget and ReSTIR GI reservoir packing
+        run: python3 scripts/validate_shaderpack_bindings.py
       - name: Compile Softraced compute shaders
         run: python3 scripts/validate_shaders.py
   shaderpack_runtime_test_12111:
@@ -305,6 +307,9 @@ jobs:
           cat run/shaderpacks/Softraced.zip.txt
       - name: Run Minecraft 1.21.11 with Softraced shaderpack enabled
         uses: headlesshq/mc-runtime-test@5.0.0
+        # Mesa llvmpipe's NVX free-VRAM query is transient; disable it so Iris uses its 4 GiB fallback.
+        env:
+          MESA_EXTENSION_OVERRIDE: "-GL_NVX_gpu_memory_info"
         with:
           mc: 1.21.11
           modloader: fabric
@@ -324,7 +329,7 @@ jobs:
           grep -F "Softraced Minecraft 1.21.11 foundation initialized" "$LOG"
           grep -F "Using shaderpack: Softraced.zip" "$LOG"
           grep -F "shaderPack=Softraced.zip" run/config/iris.properties
-          if grep -Ei "Failed to load the shaderpack|Falling back to normal rendering without shaders|Failed to compile shaders|Error while reloading Shaders for Iris|ShaderCompileException" "$LOG"; then
+          if grep -Ei "Failed to load the shaderpack|Falling back to normal rendering without shaders|Failed to compile shaders|Error while reloading Shaders for Iris|ShaderCompileException|OutOfVideoMemoryError|Only up to 16 images|Bad token in expression|compatibility profile is not supported|Failed to create shader rendering pipeline" "$LOG"; then
             echo "Iris failed to load or compile the Softraced shaderpack"
             exit 1
           fi

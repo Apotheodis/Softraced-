@@ -1,4 +1,4 @@
-#version 450 compatibility
+#version 450 core
 
 #define IS_OVERWORLD
 
@@ -295,7 +295,7 @@ void main() {
 		vec2 blockerSearch = BlockerSearch(shadowProjPos, dither);
 
 
-		#if TEXTURE_FORMAT == 0 && defined MC_SPECULAR_MAP
+		#if !TEXTURE_FORMAT && defined MC_SPECULAR_MAP
 			float hasSSScattering = step(64.5 / 255.0, specTex.b);
 			float sssAmount = oneMinus(distanceFade) * remap(64.0 / 255.0, 1.0, specTex.b * hasSSScattering) * SUBSERFACE_SCATTERING_STRENTGH;
 		#else

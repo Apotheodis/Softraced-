@@ -1,4 +1,5 @@
-#version 450 compatibility
+#version 450 core
+#include "/lib/Head/CoreAttributes.inc"
 
 
 flat out vec3 directIlluminance;
@@ -12,7 +13,7 @@ flat out vec3 skyIlluminance;
 #endif
 
 void main() {
-	gl_Position = vec4(gl_Vertex.xy * 2.0 - 1.0, 0.0, 1.0);
+	gl_Position = vec4(vec4(vaPosition + chunkOffset, 1.0).xy * 2.0 - 1.0, 0.0, 1.0);
 
 	directIlluminance = texelFetch(colortex5, ivec2(skyCaptureRes.x, 0), 0).rgb;
 	skyIlluminance = texelFetch(colortex5, ivec2(skyCaptureRes.x, 1), 0).rgb;

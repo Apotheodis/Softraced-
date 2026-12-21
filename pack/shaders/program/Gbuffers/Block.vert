@@ -1,3 +1,4 @@
+#include "/lib/Head/CoreAttributes.inc"
 
 uniform vec2 taaOffset;
 uniform int blockEntityId;
@@ -24,26 +25,26 @@ flat out int materialIDs;
 #include "/Settings.glsl"
 
 void main() {
-	texcoord = gl_MultiTexCoord0.xy;
+	texcoord = vec4(vaUV0, 0.0, 1.0).xy;
 
-	lightmap = clamp(gl_MultiTexCoord1.xy * (1.0 / 240.0), 0.0, 1.0);
+	lightmap = clamp(vec4(vaUV2, 0.0, 1.0).xy * (1.0 / 240.0), 0.0, 1.0);
 
-    //tbnMatrix[2] = normalize(gl_NormalMatrix * gl_Normal);
+    //tbnMatrix[2] = normalize(normalMatrix * vaNormal);
 	//#if defined MC_NORMAL_MAP || defined RAIN_SPLASH_EFFECT
-	//	tbnMatrix[0] = normalize(gl_NormalMatrix * at_tangent.xyz);
+	//	tbnMatrix[0] = normalize(normalMatrix * at_tangent.xyz);
 	//	tbnMatrix[1] = cross(tbnMatrix[0], tbnMatrix[2]) * sign(at_tangent.w);
 	//#endif
 
-	viewPos = gl_ModelViewMatrix * gl_Vertex;
+	viewPos = modelViewMatrix * vec4(vaPosition + chunkOffset, 1.0);
 	minecraftPos = mat3(gbufferModelViewInverse) * viewPos.xyz + gbufferModelViewInverse[3].xyz + cameraPosition;
 
-	gl_Position = gl_ProjectionMatrix * viewPos;
+	gl_Position = projectionMatrix * viewPos;
 
 	#ifdef TAA_ENABLED
 		gl_Position.xy += taaOffset * gl_Position.w;
 	#endif
 
-	tint = gl_Color;
+	tint = vaColor;
 
 	materialIDs = max(blockEntityId - 10000, 0);
 }

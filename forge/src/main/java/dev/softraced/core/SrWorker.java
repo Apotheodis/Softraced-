@@ -13,6 +13,7 @@ public final class SrWorker {
     private volatile Thread thread;
     private volatile boolean running;
     private volatile Runnable job;
+    private volatile Throwable lastFailure;
     private final long periodMs;
 
     public SrWorker(long periodMs) { this.periodMs = periodMs; }
@@ -23,10 +24,27 @@ public final class SrWorker {
 
     public boolean isRunning() { return running && thread != null && thread.isAlive(); }
 
+    /** True while a stopped worker is still finishing an uninterruptible job. */
+    public boolean isStopping() {
+        Thread current = thread;
+        return !running && current != null && current.isAlive();
+    }
+
+    /** Most recent unchecked failure reported by the coordinator, or null. */
+    public Throwable lastFailure() { return lastFailure; }
+
+    public void clearFailure() { lastFailure = null; }
+
     /** Starts the thread if needed and sets the job to run (every period). */
     public synchronized void start(Runnable job) {
+        Thread current = thread;
+        if (current != null && current.isAlive()) {
+            // Update a running worker's job, but never resurrect or duplicate a worker
+            // that stop() has asked to exit and that is still unwinding its current job.
+            if (running) this.job = job;
+            return;
+        }
         this.job = job;
-        if (isRunning()) return;
         running = true;
         Thread t = new Thread(this::loop, "Softraced-worker");
         t.setDaemon(true);
@@ -35,25 +53,60 @@ public final class SrWorker {
         t.start();
     }
 
-    /** Stops the thread; returns after the current iteration (the engine lock is then free). */
-    public synchronized void stop() {
-        running = false;
-        Thread t = thread;
-        thread = null;
-        if (t != null && t != Thread.currentThread()) {
-            t.interrupt();
-            try { t.join(2000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    /** Stops the thread; a still-running job retains ownership until it really exits. */
+    public void stop() { stop(2000L); }
+
+    /** Package-private timeout overload keeps shutdown-race regression tests fast. */
+    void stop(long timeoutMs) {
+        Thread current;
+        synchronized (this) {
+            running = false;
+            current = thread;
+        }
+        if (current == null || current == Thread.currentThread()) return;
+        current.interrupt();
+        try {
+            current.join(Math.max(1L, timeoutMs));
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        if (!current.isAlive()) {
+            synchronized (this) {
+                if (thread == current) thread = null;
+            }
         }
     }
 
     private void loop() {
-        while (running) {
-            Runnable j = job;
-            if (j != null) {
-                lock.lock();
-                try { j.run(); } catch (Throwable t) { /* the job reports its own failures */ } finally { lock.unlock(); }
+        Thread self = Thread.currentThread();
+        try {
+            while (running) {
+                Runnable currentJob = job;
+                if (currentJob != null) {
+                    lock.lock();
+                    try {
+                        if (running) currentJob.run();
+                    } catch (Throwable failure) {
+                        lastFailure = failure;
+                        if (failure instanceof Error error) throw error;
+                    } finally {
+                        lock.unlock();
+                    }
+                }
+                try {
+                    Thread.sleep(Math.max(5L, periodMs));
+                } catch (InterruptedException interrupted) {
+                    if (!running) return;
+                }
             }
-            try { Thread.sleep(Math.max(5L, periodMs)); } catch (InterruptedException e) { if (!running) return; }
+        } finally {
+            synchronized (this) {
+                if (thread == self) {
+                    thread = null;
+                    running = false;
+                }
+            }
         }
     }
 }
