@@ -159,20 +159,19 @@ public final class SoftracedClient implements ClientModInitializer {
             } else if (++optsTimer % 40 == 0) { refreshPackOptions(false); refreshNativeVoxModels(); }
             int lightingMode = engine.config.lightingMode();
             if (lightingMode != lastLightingMode) {
-                if (lightingMode == 0) engine.resetWorld();
+                if (lightingMode == 0) { engine.resetWorld(); uploader.invalidate(); }
                 lastLightingMode = lightingMode;
             }
             engine.scene.enabled = lightingMode != 0;
             engine.setAsyncSnapshotProcessing(lightingMode != 0);
-            if (lightingMode != 0) engine.tick(new Level(level), view);
-            else uploader.publish(uploader.prepare(engine)); // one inactive-scene publication; no recurring CPU work.
+            if (lightingMode != 0) engine.tick(new Level(level), view); // one inactive-scene publication; no recurring CPU work.
         } finally {
             worker.unlock();
         }
         if (engine.config.lightingMode() != 0) {
             worker.start(() -> { if (!guiActive && engine.config.lightingMode() != 0) engine.processPendingSnapshots(); uploader.publish(uploader.prepare(engine)); });
+            uploader.tick(engine);
         } else if (worker.isRunning()) worker.stop();
-        uploader.tick(engine);
     }
 
     // Serializes engine mutations with commands and settings; never runs world access on a worker.
