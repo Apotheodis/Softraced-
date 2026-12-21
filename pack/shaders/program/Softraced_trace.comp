@@ -124,6 +124,8 @@ void main() {
 	#endif
 	#ifdef SR_RESTIR
 		vec3 direct = vec3(0.0);                          // ReSTIR passes (deferred4_b / _c) write sr_raw_dir's colour
+	#elif SR_LIGHTING_MODE == 1
+		vec3 direct = srDirectBasic(local, N, SR_DIRECT_SAMPLES, SR_LIGHT_SCALE, handheld);
 	#else
 		vec3 direct = srDirect(local, N, SR_DIRECT_SAMPLES, SR_LIGHT_SCALE, handheld);
 	#endif
