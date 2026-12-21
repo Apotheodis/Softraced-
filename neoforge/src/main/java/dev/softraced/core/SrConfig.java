@@ -6,7 +6,7 @@ import java.io.Reader;
 /** config/softraced.json - user settings (shader-pack options like GI distance live in the pack's settings menu). */
 public final class SrConfig {
     public static final int PERF_OFF = 0, PERF_BALANCED = 1, PERF_LOW_LATENCY = 2;
-    public static final String[] PERF_NAMES = {"Off (full quality)", "Balanced", "Low latency"};
+    public static final String[] PERF_NAMES = {"Full quality", "Balanced", "Low latency"};
     /** Schema version used to migrate older, excessively expensive saved settings. */
     public int configVersion = 2;
     /** Test/profiling-only override; transient so it is never written to softraced.json. */
