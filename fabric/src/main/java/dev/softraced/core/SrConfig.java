@@ -34,7 +34,8 @@ public final class SrConfig {
     /** Use per-face colours and PBR data (LabPBR _s textures) from the active resource pack's block textures. */
     public boolean textureColors = false;
     /** Legacy JSON setting retained for compatibility; forced off until an immutable world-snapshot pipeline is available. */
-    public boolean multiThread = false;
+    /** Legacy config key; the bounded internal pool is automatic and lighting-mode gated. */
+    @Deprecated public boolean multiThread = false;
     /** Radius (blocks) used by the /softraced export command. */
     public int exportRadius = 32;
     /** Extra native Softraced light definitions that override the shader pack's definitions. */
@@ -95,7 +96,7 @@ public final class SrConfig {
         perfMode = Math.max(PERF_OFF, Math.min(PERF_LOW_LATENCY, perfMode));
         settingsKey = Math.max(0, settingsKey);
         // ClientLevel and resource-manager access are client-thread-only.
-        multiThread = false;
+        multiThread = false; // Ignore the legacy user toggle; worker-pool scheduling is automatic.
     }
 
     // ---- values actually used by the engine/uploaders (performance mode applied)
