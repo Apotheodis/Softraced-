@@ -53,8 +53,6 @@ public final class SrConfig {
     public int scan() { return overlay.getOrDefault("scan", scanColumnsPerTick); }
     /** Active shaderpack mode: 0 = off, 1 = lightweight direct tracing, 2 = ReSTIR + GI. */
     public int lightingMode() { return Math.max(0, Math.min(2, overlay.getOrDefault("lightingMode", 2))); }
-    /** Active shaderpack Softraced mode: 0 = off, 1 = lightweight direct tracing, 2 = ReSTIR + GI. */
-    public int lightingMode() { return Math.max(0, Math.min(2, overlay.getOrDefault("lightingMode", 2))); }
 
     public static SrConfig parse(Reader r) {
         SrConfig c = new SrConfig();
