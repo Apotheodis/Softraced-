@@ -24,6 +24,8 @@ public final class SrTaskPool implements AutoCloseable {
     private final AtomicInteger activeTasks = new AtomicInteger();
     private final AtomicInteger peakConcurrentTasks = new AtomicInteger();
     private final AtomicLong completedTasks = new AtomicLong();
+    private final AtomicLong completedBatches = new AtomicLong();
+    private static final System.Logger PERF_LOG = System.getLogger("Softraced/cpu-pool");
 
     public static SrTaskPool shared() { return SHARED; }
 
@@ -87,6 +89,12 @@ public final class SrTaskPool implements AutoCloseable {
                 if (cause instanceof Error error) throw error;
                 throw new IllegalStateException("Softraced CPU task failed", cause);
             }
+        }
+        long batches = completedBatches.incrementAndGet();
+        if (batches % 120L == 0L) {
+            PERF_LOG.log(System.Logger.Level.INFO,
+                    "CPU preparation pool: workers={0}, peakConcurrentTasks={1}, completedTasks={2}, queuedTasks={3}",
+                    workerCount(), peakConcurrentTaskCount(), completedTaskCount(), queuedTaskCount());
         }
         return results;
     }
