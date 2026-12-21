@@ -51,6 +51,8 @@ public final class SrConfig {
     public boolean tintFoliage() { return overlay.containsKey("tint") ? overlay.get("tint") != 0 : tintFoliage; }
     public boolean textureColors() { return overlay.containsKey("tex") ? overlay.get("tex") != 0 : textureColors; }
     public int scan() { return overlay.getOrDefault("scan", scanColumnsPerTick); }
+    /** Active shaderpack mode: 0 = off, 1 = lightweight direct tracing, 2 = ReSTIR + GI. */
+    public int lightingMode() { return Math.max(0, Math.min(2, overlay.getOrDefault("lightingMode", 2))); }
     /** Active shaderpack Softraced mode: 0 = off, 1 = lightweight direct tracing, 2 = ReSTIR + GI. */
     public int lightingMode() { return Math.max(0, Math.min(2, overlay.getOrDefault("lightingMode", 2))); }
 
