@@ -48,7 +48,7 @@ public final class PackFiles {
                 if (key.equals("pack")) name = val;
                 else if (key.equals("enabled")) enabled = !val.equalsIgnoreCase("false");
             }
-            return enabled && !name.equalsIgnoreCase("none") ? dev.softraced.core.PackOptions.normalizePackName(name) : null;
+            return enabled && name != null && !name.equalsIgnoreCase("none") ? dev.softraced.core.PackOptions.normalizePackName(name) : null;
         } catch (IOException | RuntimeException e) { return null; }
     }
 
