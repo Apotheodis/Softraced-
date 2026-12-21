@@ -39,7 +39,7 @@ void main() {
 
 	minecraftPos = transMAD(gbufferModelViewInverse, viewPos.xyz) + cameraPosition;
 
-    tbnMatrix[2] = normalize(normalMatrix * vaNormal);
+    tbnMatrix[2] = normalize(srNormalMatrix * vaNormal);
     tbnMatrix[0] = normalize(gbufferModelView[0].xyz);
     tbnMatrix[1] = normalize(gbufferModelView[2].xyz);
 
