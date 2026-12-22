@@ -16,7 +16,12 @@ public final class GpuPacker {
      * Result order: faces, shapes, brick index, occupancy, block IDs, palette.
      */
     public static ByteBuffer[] packVoxelBuffers(VoxelGrid grid, BlockPalette palette) {
-        java.util.List<ByteBuffer> packed = SrTaskPool.shared().invokeAll(java.util.List.of(
+        return packVoxelBuffers(grid, palette, SrTaskPool.shared());
+    }
+
+    /** Explicit pool overload used by deterministic serial/parallel benchmarks. */
+    static ByteBuffer[] packVoxelBuffers(VoxelGrid grid, BlockPalette palette, SrTaskPool pool) {
+        java.util.List<ByteBuffer> packed = pool.invokeAll(java.util.List.of(
                 () -> faces(palette),
                 () -> shapes(grid.shapes),
                 () -> brickIndex(grid),

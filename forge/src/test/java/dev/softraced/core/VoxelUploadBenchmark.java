@@ -70,6 +70,8 @@ public final class VoxelUploadBenchmark {
             results.add(runScenario(percent, warmup, iterations));
         }
 
+        benchmarkCpuPacking(warmup, iterations);
+
         StringBuilder csv = new StringBuilder("changed_percent,changed_slots,full_bytes,partial_bytes,bytes_saved_percent,full_ops,partial_ops,full_pack_p50_ms,partial_pack_p50_ms,full_submit_p50_ms,partial_submit_p50_ms,full_total_p50_ms,partial_total_p50_ms,full_total_p95_ms,partial_total_p95_ms,full_mib_s,partial_mib_s\n");
         System.out.println();
         System.out.println("| Changed slots | Full bytes | Partial bytes | Saved | Full ops | Partial ops | Pack p50 full/partial (ms) | Copy p50 full/partial (ms) | Total p50 full/partial (ms) |");
@@ -100,6 +102,85 @@ public final class VoxelUploadBenchmark {
         System.out.println();
         System.out.println("CSV report: " + report);
         System.out.println("NOTE: 'copy/submit' is a host-side direct-buffer copy simulation. It is not GL/Vulkan driver time or GPU execution time.");
+    }
+
+    private record CpuPackSample(long serialNanos, long parallelNanos) {}
+
+    /** Measures the six independent CPU SSBO serializers with one thread versus the bounded worker pool. */
+    private static void benchmarkCpuPacking(int warmup, int iterations) throws IOException {
+        VoxelGrid grid = populatedGrid();
+        BlockPalette palette = new BlockPalette();
+        int benchmarkWorkers = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors()));
+        try (SrTaskPool benchmarkPool = new SrTaskPool(benchmarkWorkers)) {
+            for (int i = 0; i < warmup; i++) {
+                ByteBuffer[] serial = packSerial(grid, palette);
+                ByteBuffer[] parallel = packParallel(grid, palette, benchmarkPool);
+                if (!samePackedBuffers(serial, parallel))
+                    throw new IllegalStateException("serial and parallel SSBO packers produced different bytes");
+            }
+            List<CpuPackSample> samples = new ArrayList<>(iterations);
+            for (int i = 0; i < iterations; i++) {
+                long serialNanos, parallelNanos;
+                if ((i & 1) == 0) {
+                    long start = System.nanoTime();
+                    ByteBuffer[] serial = packSerial(grid, palette);
+                    serialNanos = System.nanoTime() - start;
+                    start = System.nanoTime();
+                    ByteBuffer[] parallel = packParallel(grid, palette, benchmarkPool);
+                    parallelNanos = System.nanoTime() - start;
+                    if (!samePackedBuffers(serial, parallel))
+                        throw new IllegalStateException("serial and parallel SSBO packers produced different bytes");
+                } else {
+                    long start = System.nanoTime();
+                    ByteBuffer[] parallel = packParallel(grid, palette, benchmarkPool);
+                    parallelNanos = System.nanoTime() - start;
+                    start = System.nanoTime();
+                    ByteBuffer[] serial = packSerial(grid, palette);
+                    serialNanos = System.nanoTime() - start;
+                    if (!samePackedBuffers(serial, parallel))
+                        throw new IllegalStateException("serial and parallel SSBO packers produced different bytes");
+                }
+                samples.add(new CpuPackSample(serialNanos, parallelNanos));
+            }
+            long[] serial = samples.stream().mapToLong(CpuPackSample::serialNanos).toArray();
+            long[] parallel = samples.stream().mapToLong(CpuPackSample::parallelNanos).toArray();
+            long serialP50 = percentile(serial, 0.50), parallelP50 = percentile(parallel, 0.50);
+            long serialP95 = percentile(serial, 0.95), parallelP95 = percentile(parallel, 0.95);
+            double speedup = parallelP50 <= 0 ? 0.0 : (double) serialP50 / parallelP50;
+            System.out.printf(Locale.ROOT,
+                    "CPU SSBO packing (serial vs parallel): workers=%d, peakConcurrentTasks=%d, p50=%.3f/%.3f ms, p95=%.3f/%.3f ms, p50 speedup=%.2fx%n",
+                    benchmarkPool.workerCount(), benchmarkPool.peakConcurrentTaskCount(),
+                    ms(serialP50), ms(parallelP50), ms(serialP95), ms(parallelP95), speedup);
+            Path parallelReport = Path.of("build/reports/voxel-packing-parallelism.csv");
+            Files.createDirectories(parallelReport.getParent());
+            Files.writeString(parallelReport,
+                    "workers,peak_concurrent_tasks,serial_p50_ms,parallel_p50_ms,serial_p95_ms,parallel_p95_ms,p50_speedup\\n"
+                            + String.format(Locale.ROOT, "%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f%n",
+                                    benchmarkPool.workerCount(), benchmarkPool.peakConcurrentTaskCount(),
+                                    ms(serialP50), ms(parallelP50), ms(serialP95), ms(parallelP95), speedup));
+        }
+    }
+
+    private static ByteBuffer[] packParallel(VoxelGrid grid, BlockPalette palette, SrTaskPool pool) {
+        return GpuPacker.packVoxelBuffers(grid, palette, pool);
+    }
+
+    private static ByteBuffer[] packSerial(VoxelGrid grid, BlockPalette palette) {
+        return new ByteBuffer[] {
+                GpuPacker.faces(palette), GpuPacker.shapes(grid.shapes), GpuPacker.brickIndex(grid),
+                GpuPacker.occupancy(grid), GpuPacker.blockIds(grid), GpuPacker.palette(palette)
+        };
+    }
+
+    private static boolean samePackedBuffers(ByteBuffer[] a, ByteBuffer[] b) {
+        if (a.length != b.length) return false;
+        for (int n = 0; n < a.length; n++) {
+            if (a[n].remaining() != b[n].remaining()) return false;
+            int offsetA = a[n].position(), offsetB = b[n].position();
+            for (int i = 0; i < a[n].remaining(); i++)
+                if (a[n].get(offsetA + i) != b[n].get(offsetB + i)) return false;
+        }
+        return true;
     }
 
     private static Result runScenario(int percent, int warmup, int iterations) {

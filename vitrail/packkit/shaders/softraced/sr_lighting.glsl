@@ -203,6 +203,36 @@ vec3 srDirect(vec3 pos, vec3 N, int samples, float lightScale, float handheldSca
 	return result * lightScale;
 }
 
+
+/**
+ * BASIC mode: one global-CDF light sample and one software voxel visibility ray.
+ * The scene-wide proposal is O(log(lightCount)) to sample and avoids srDirect's
+ * receiver-aware full-light scans. The inverse PDF keeps the single-sample
+ * estimator unbiased; temporal filtering trades noise for a much lower cost.
+ */
+vec3 srDirectBasic(vec3 pos, vec3 N, int samples, float lightScale, float handheldScale) {
+    int count = min(int(srHeader.y), SR_MAX_LIGHTS);
+    if (count <= 0 || samples <= 0) return vec3(0.0);
+    vec3 result = vec3(0.0);
+    for (int sampleIndex = 0; sampleIndex < samples; sampleIndex++) {
+        float pdf;
+        int pick = srSampleLight(pdf);
+        if (pick < 0 || pdf <= 0.0) continue;
+        SrLight light = srLights[pick];
+        vec3 dir; float dist;
+        vec3 irradiance = srLightIrradiance(light, pos, dir, dist);
+        float ndl = max(dot(N, dir), 0.0);
+        if (ndl <= 0.0 || max(irradiance.r, max(irradiance.g, irradiance.b)) <= 0.0) continue;
+        float handheld = light.flags.x > 0.5 ? handheldScale : 1.0;
+        vec3 jitter = (vec3(srRand(), srRand(), srRand()) - 0.5) * min(light.posRadius.w, 1.0);
+        vec3 visibility = srLightCastsShadow(pick, light)
+            ? srTransmittance(pos + N * 0.02, light.posRadius.xyz + jitter)
+            : vec3(1.0);
+        result += irradiance * ndl * handheld * visibility / pdf / float(samples);
+    }
+    return result * lightScale;
+}
+
 // ---- GI ----
 struct SrSky { vec3 sunDir; vec3 sunRadiance; vec3 skyRadiance; };
 
@@ -261,7 +291,7 @@ vec3 srShadeHit(SrHit h, vec3 hitPos, SrSky sky, float lightScale) {
 			// RIS estimate: f(sel) * sum(pHat) / (candidateCount * pHat(sel)); pHat = target / proposalPdf.
 			float w = sumP / (float(cand) * selP);
 			vec3 blockVis = srLightCastsShadow(sel, l) ? srTransmittance(P, l.posRadius.xyz) : vec3(1.0);
-			rad += albedo * e * blockVis * w * lightScale;
+            rad += albedo * e * blockVis * w * lightScale;
 		}
 	}
 	#endif

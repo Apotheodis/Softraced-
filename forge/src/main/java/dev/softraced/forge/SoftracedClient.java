@@ -124,8 +124,18 @@ final class SoftracedClient {
             return;
         }
         ensureConfig();
-        engine.setAsyncSnapshotProcessing(true);
-        worker.start(() -> { engine.scene.enabled = !guiActive; engine.processPendingSnapshots(); uploader.publish(uploader.prepare(engine)); });
+        String activePack = OculusBridge.currentPackName();
+        if (activePack == null) {
+            guiActive = true;
+            if (worker.isRunning()) worker.stop();
+            engine.setAsyncSnapshotProcessing(false);
+            if (lastPackName != null) {
+                worker.lock();
+                try { lastPackName = null; engine.applyPackOptions(Map.of()); engine.scene.enabled = false; engine.resetWorld(); uploader.invalidate(); }
+                finally { worker.unlock(); }
+            }
+            return; // No active shader pack: no background scanning or buffer preparation.
+        }
         // Menus still render the 3D world behind their UI. Stop Softraced's compute passes
         // explicitly; skipping scans/uploads alone leaves the previous scene SSBO active.
         if (mc.screen != null) {
@@ -133,7 +143,7 @@ final class SoftracedClient {
             if (worker.tryLock()) {
                 try { engine.scene.enabled = false; } finally { worker.unlock(); }
             }
-            uploader.tick(engine); // publish the inactive flag in the scene SSBO
+            if (engine.config.lightingMode() != 0) uploader.tick(engine); // OFF must perform no uploader/SSBO work
             return;
         }
         guiActive = false;
@@ -143,13 +153,12 @@ final class SoftracedClient {
                 heldBlock(player.getMainHandItem()), heldBlock(player.getOffhandItem()),
                 player.getMainHandItem().hasFoil(), player.getOffhandItem().hasFoil());
         if (!worker.tryLock()) {
-            uploader.tick(engine); // keep render-thread uploads flowing; skip this scan tick instead of blocking the frame
+            if (engine.config.lightingMode() != 0) uploader.tick(engine); // no OFF-mode uploader work
             return;
         }
         try {
-            engine.scene.enabled = true;
             if (level != lastLevel) { lastLevel = level; engine.onWorldChanged(); uploader.invalidate(); }
-            String pack = OculusBridge.currentPackName();
+            String pack = activePack;
             if (!Objects.equals(pack, lastPackName)) {
                 lastPackName = pack;
                 engine.loadPack(PackFiles.read("shaders/softraced_lights.json").orElse(null), readConfigFile("softraced_lights.json"));
@@ -157,15 +166,26 @@ final class SoftracedClient {
                 uploader.invalidate();
                 refreshPackOptions(true);
             } else if (++optsTimer % 40 == 0) { refreshPackOptions(false); refreshNativeVoxModels(); }
-            engine.tick(new Level(level), view);
+            int lightingMode = engine.config.lightingMode();
+            if (lightingMode != lastLightingMode) {
+                if (lightingMode == 0) { engine.resetWorld(); uploader.invalidate(); }
+                lastLightingMode = lightingMode;
+            }
+            engine.scene.enabled = lightingMode != 0;
+            engine.setAsyncSnapshotProcessing(lightingMode != 0);
+            if (lightingMode != 0) engine.tick(new Level(level), view); // one inactive-scene publication; no recurring CPU work.
         } finally {
             worker.unlock();
         }
-        uploader.tick(engine);
+        if (engine.config.lightingMode() != 0) {
+            worker.start(() -> { if (!guiActive && engine.config.lightingMode() != 0) { engine.processPendingSnapshots(); uploader.publish(uploader.prepare(engine)); } });
+            uploader.tick(engine);
+        } else if (worker.isRunning()) worker.stop();
     }
 
     // Serializes engine mutations with commands and settings; never runs world access on a worker.
     private volatile boolean guiActive;
+    private int lastLightingMode = -1;
     private final SrWorker worker = new SrWorker(50);
 
 
@@ -210,6 +230,8 @@ final class SoftracedClient {
             var ov = st != 0 ? new HashMap<>(PackOptions.parseOverrides(Files.readString(f, StandardCharsets.UTF_8))) : new HashMap<String, String>();
             // Shaderpack defaults must not override the user's migrated Softraced performance settings.
             ov.keySet().retainAll(defs.keySet());
+            // Use the shaderpack-declared default mode until the player saves an override.
+            if (defs.containsKey(PackOptions.LIGHTING_MODE) && !ov.containsKey(PackOptions.LIGHTING_MODE)) ov.put(PackOptions.LIGHTING_MODE, defs.get(PackOptions.LIGHTING_MODE));
             int n = engine.applyPackOptions(ov);
             if (force && n > 0) SoftracedForge.LOGGER.info("Shader pack controls {} Softraced settings in its own menu", n);
         } catch (IOException | RuntimeException e) { /* keep the previous values */ }

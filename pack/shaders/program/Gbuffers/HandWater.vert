@@ -26,9 +26,9 @@ void main() {
 	viewPos = modelViewMatrix * vec4(vaPosition + chunkOffset, 1.0);
 	gl_Position = projectionMatrix * viewPos;
 
-    tbnMatrix[2] = normalize(normalMatrix * vaNormal);
+    tbnMatrix[2] = normalize(srGetNormalTransform() * vaNormal);
 	#ifdef MC_NORMAL_MAP
-		tbnMatrix[0] = normalize(normalMatrix * at_tangent.xyz);
+		tbnMatrix[0] = normalize(srGetNormalTransform() * at_tangent.xyz);
 		tbnMatrix[1] = cross(tbnMatrix[0], tbnMatrix[2]) * sign(at_tangent.w);
 	#endif
 

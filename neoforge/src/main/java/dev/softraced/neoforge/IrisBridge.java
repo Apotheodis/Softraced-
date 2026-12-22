@@ -81,7 +81,10 @@ final class IrisBridge {
 
     static String currentPackName() {
         resolve();
-        try { return available ? (String) getCurrentPackName.invoke(null) : null; } catch (Throwable t) { return null; }
+        try {
+            String name = available ? (String) getCurrentPackName.invoke(null) : null;
+            return dev.softraced.core.PackOptions.normalizePackName(name);
+        } catch (Throwable t) { return null; }
     }
 
     static Path shaderpacksDirectory() {

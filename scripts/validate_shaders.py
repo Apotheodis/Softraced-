@@ -138,6 +138,8 @@ def validate_shader_integration_contract() -> None:
         if {int(value) for value in declared} != expected_sizes:
             raise SystemExit(f"Shader pack bufferObject.{index} sizes do not match the versioned manifest")
     settings_for_contract = (SHADERS / "Settings.glsl").read_text(encoding="utf-8")
+    if "#define SR_LIGHTING_MODE 1" not in settings_for_contract or "#undef SOFTRACED_ENABLED" not in settings_for_contract or "#if SR_LIGHTING_MODE == 0" not in settings_for_contract or "#elif SR_LIGHTING_MODE == 1" not in settings_for_contract:
+        raise SystemExit("The OFF/BASIC/RESTIR selector must own Softraced activation and compile-time feature gates")
     restir_for_contract = (SHADERS / "softraced" / "sr_restir.glsl").read_text(encoding="utf-8")
     def option_max(name: str) -> int:
         match = re.search(r"^#define " + name + r" [^\n]*\[([^]]+)\]", settings_for_contract, re.MULTILINE)
@@ -202,6 +204,11 @@ def main() -> None:
     lighting_source = (SHADERS / "softraced" / "sr_lighting.glsl").read_text(encoding="utf-8")
     reservoir_source = (SHADERS / "softraced" / "sr_restir_gi.glsl").read_text(encoding="utf-8")
     settings_source = (SHADERS / "Settings.glsl").read_text(encoding="utf-8")
+    core_attributes = (SHADERS / "lib/Head/CoreAttributes.inc").read_text(encoding="utf-8")
+    if not re.search(r"(?m)^\s*mat3\s+srGetNormalTransform\s*\(\s*\)\s*\{\s*return\s+mat3\(modelViewMatrix\);", core_attributes):
+        raise SystemExit("Iris core-profile attributes must provide the srGetNormalTransform helper")
+    if re.search(r"\bnormalMatrix\b", core_attributes, re.IGNORECASE):
+        raise SystemExit("Iris-reserved normalMatrix identifier must not be redeclared")
     atrous_source = (SHADERS / "program" / "Softraced_atrous.comp").read_text(encoding="utf-8")
     if "#define SR_RESTIR_GI_MCAP 20" not in settings_source or "#define SR_RESTIR_GI_MAX_AGE 32" not in settings_source or "#define SR_SVGF_PASSES 3" not in settings_source:
         raise SystemExit("ReSTIR GI history cap and SVGF pass count must have documented shader-pack defaults")
@@ -211,6 +218,23 @@ def main() -> None:
     restir_direct = (SHADERS / "softraced" / "sr_restir.glsl").read_text(encoding="utf-8")
     glint_source = (SHADERS / "program" / "Gbuffers" / "ArmorGlint.frag").read_text(encoding="utf-8")
     glint_vertex = (SHADERS / "program" / "Gbuffers" / "ArmorGlint.vert").read_text(encoding="utf-8")
+    trace_source = (SHADERS / "program" / "Softraced_trace.comp").read_text(encoding="utf-8")
+    if "vec3 srDirectBasic(" not in lighting_source or "int pick = srSampleLight(pdf)" not in lighting_source:
+        raise SystemExit("BASIC must use the one-sample scene-CDF software tracer, not the full-light ReSTIR scan")
+    if "#if SR_LIGHTING_MODE == 0" not in trace_source or "vec3 direct = vec3(0.0); // OFF: no software ray tracing." not in trace_source:
+        raise SystemExit("OFF mode must not execute a Softraced direct ray")
+    if "#elif SR_LIGHTING_MODE == 1" not in trace_source or "srDirectBasic(local, N, 1, SR_LIGHT_SCALE, handheld)" not in trace_source:
+        raise SystemExit("BASIC must dispatch the independent one-sample software voxel tracer")
+    if "#elif SR_LIGHTING_MODE == 2" not in trace_source or "srDirect(local, N, SR_DIRECT_SAMPLES" not in trace_source:
+        raise SystemExit("RESTIR mode must retain its higher-quality direct-light path")
+    mode2_gate = settings_source.split("#if SR_LIGHTING_MODE == 2", 1)[1].split("#endif", 1)[0]
+    for macro in ("SR_GI_ENABLED", "SR_REPLACE_GI", "SR_RESTIR", "SR_RESTIR_GI"):
+        if f"#define {macro}" not in mode2_gate:
+            raise SystemExit(f"RESTIR mode must enable {macro}")
+        if re.search(rf"(?m)^#define {macro}(?:\s|$)", settings_source.split("#if SR_LIGHTING_MODE == 2", 1)[0]):
+            raise SystemExit(f"{macro} must not be enabled outside RESTIR mode")
+    if "srDirectBasic(local, N, 1," not in trace_source:
+        raise SystemExit("BASIC sample count must remain fixed at one for mobile-friendly cost")
     if "bool srLightCastsShadow(int slot, SrLight l)" not in lighting_source:
         raise SystemExit("Handheld shadow policy must distinguish stable main/offhand slots")
     if "srLightCastsShadow(pick, l)" not in lighting_source or "srLightCastsShadow(sel, l)" not in lighting_source:
@@ -223,6 +247,8 @@ def main() -> None:
         raise SystemExit("Armor glint vertex shader must provide position and normal for lighting")
     for module in ("fabric", "forge", "neoforge", "vitrail"):
         module_lighting = (ROOT / module / "packkit" / "shaders" / "softraced" / "sr_lighting.glsl").read_text(encoding="utf-8")
+        if "vec3 srDirectBasic(" not in module_lighting:
+            raise SystemExit(f"{module} packkit is missing the independent BASIC software tracer")
         module_restir = (ROOT / module / "packkit" / "shaders" / "softraced" / "sr_restir.glsl").read_text(encoding="utf-8")
         module_gi = (ROOT / module / "packkit" / "shaders" / "softraced" / "sr_restir_gi.glsl").read_text(encoding="utf-8")
         if "bool srLightCastsShadow(int slot, SrLight l)" not in module_lighting or "srLightCastsShadow(int(r.y), l)" not in module_restir:
@@ -359,71 +385,81 @@ def main() -> None:
 
         settings_copy = include_root / "Settings.glsl"
         settings_original = settings_copy.read_text(encoding="utf-8")
-        for shader in PASSES:
-            variants = [("", "")]
-            if shader == "Softraced_atrous.comp":
-                variants = [
-                    ("_history_to_scratch_r2", "#define SR_ATROUS_WRITE_SCRATCH\n#define SR_ATROUS_PASS 2\n#define SR_ATROUS_RADIUS 2\n"),
-                    ("_scratch_to_history_r4", "#define SR_ATROUS_READ_SCRATCH\n#define SR_ATROUS_PASS 3\n#define SR_ATROUS_RADIUS 4\n"),
-                    ("_history_to_scratch_r8", "#define SR_ATROUS_WRITE_SCRATCH\n#define SR_ATROUS_PASS 4\n#define SR_ATROUS_RADIUS 8\n"),
-                    ("_scratch_to_history_r16", "#define SR_ATROUS_READ_SCRATCH\n#define SR_ATROUS_PASS 5\n#define SR_ATROUS_RADIUS 16\n"),
-                ]
-            if shader == "Softraced_restir_b.comp":
-                variants = [
-                    (f"_round{round_index}_of_{round_count}",
-                     f"#define SR_RESTIR_SPATIAL_ROUND {round_index}\n", round_count)
-                    for round_count in (1, 2, 3)
-                    for round_index in range(1, round_count + 1)
-                ]
-            else:
-                variants = [(suffix, defines, None) for suffix, defines in variants]
-            resolution_variants = (
-                [(100, ""), (75, "_scale75"), (50, "_scale50")]
-                if shader in ("Softraced_trace.comp", "Softraced_restir_gi.comp", "Softraced_filter.comp")
-                else [(100, "")]
+        for lighting_mode in (0, 1, 2):
+            settings_mode, mode_replacements = re.subn(
+                r"(?m)^#define SR_LIGHTING_MODE \d+",
+                f"#define SR_LIGHTING_MODE {lighting_mode}",
+                settings_original,
+                count=1,
             )
-            for suffix, defines, round_count in variants:
-                for gi_scale, scale_suffix in resolution_variants:
-                    scaled_settings, replacements = re.subn(
-                        r"(?m)^#define SR_GI_RENDER_SCALE \d+",
-                        f"#define SR_GI_RENDER_SCALE {gi_scale}",
-                        settings_original,
-                        count=1,
-                    )
-                    if replacements != 1:
-                        raise SystemExit("Shader validation requires the SR_GI_RENDER_SCALE setting")
-                    if round_count is not None:
+            if mode_replacements != 1:
+                raise SystemExit("Shader validation requires the SR_LIGHTING_MODE selector")
+            for shader in PASSES:
+                variants = [("", "")]
+                if shader == "Softraced_atrous.comp":
+                    variants = [
+                        ("_history_to_scratch_r2", "#define SR_ATROUS_WRITE_SCRATCH\n#define SR_ATROUS_PASS 2\n#define SR_ATROUS_RADIUS 2\n"),
+                        ("_scratch_to_history_r4", "#define SR_ATROUS_READ_SCRATCH\n#define SR_ATROUS_PASS 3\n#define SR_ATROUS_RADIUS 4\n"),
+                        ("_history_to_scratch_r8", "#define SR_ATROUS_WRITE_SCRATCH\n#define SR_ATROUS_PASS 4\n#define SR_ATROUS_RADIUS 8\n"),
+                        ("_scratch_to_history_r16", "#define SR_ATROUS_READ_SCRATCH\n#define SR_ATROUS_PASS 5\n#define SR_ATROUS_RADIUS 16\n"),
+                    ]
+                if shader == "Softraced_restir_b.comp":
+                    variants = [
+                        (f"_round{round_index}_of_{round_count}",
+                         f"#define SR_RESTIR_SPATIAL_ROUND {round_index}\n", round_count)
+                        for round_count in (1, 2, 3)
+                        for round_index in range(1, round_count + 1)
+                    ]
+                else:
+                    variants = [(suffix, defines, None) for suffix, defines in variants]
+                resolution_variants = (
+                    [(100, ""), (75, "_scale75"), (50, "_scale50")]
+                    if shader in ("Softraced_trace.comp", "Softraced_restir_gi.comp", "Softraced_filter.comp")
+                    else [(100, "")]
+                )
+                for suffix, defines, round_count in variants:
+                    for gi_scale, scale_suffix in resolution_variants:
                         scaled_settings, replacements = re.subn(
-                            r"(?m)^#define SR_RESTIR_SPATIAL_ROUNDS \d+",
-                            f"#define SR_RESTIR_SPATIAL_ROUNDS {round_count}",
-                            scaled_settings,
+                            r"(?m)^#define SR_GI_RENDER_SCALE \d+",
+                            f"#define SR_GI_RENDER_SCALE {gi_scale}",
+                            settings_mode,
                             count=1,
                         )
                         if replacements != 1:
-                            raise SystemExit("Shader validation requires the SR_RESTIR_SPATIAL_ROUNDS setting")
-                    settings_copy.write_text(scaled_settings, encoding="utf-8")
-                    wrapper = include_root / "program" / f"__ci_{shader}{suffix}{scale_suffix}"
-                    wrapper.write_text(
-                        "#version 430 core\n"
-                        "#extension GL_GOOGLE_include_directive : require\n"
-                        "#define SOFTRACED_ENABLED\n"
-                        "#define IS_OVERWORLD\n"
-                        "#define TAA_ENABLED\n"
-                        + defines
-                        + f'#include "program/{shader}"\n',
-                        encoding="utf-8",
-                    )
-                    output = wrapper.with_suffix(".spv")
-                    print(f"Compiling {shader}{suffix}{scale_suffix}", flush=True)
-                    subprocess.run(
-                        [
-                            compiler, "-G", "-S", "comp", f"-I{include_root}",
-                            "--auto-map-bindings", "--auto-map-locations",
-                            "-o", str(output), str(wrapper),
-                        ],
-                        check=True,
-                        cwd=ROOT,
-                    )
+                            raise SystemExit("Shader validation requires the SR_GI_RENDER_SCALE setting")
+                        if round_count is not None:
+                            scaled_settings, replacements = re.subn(
+                                r"(?m)^#define SR_RESTIR_SPATIAL_ROUNDS \d+",
+                                f"#define SR_RESTIR_SPATIAL_ROUNDS {round_count}",
+                                scaled_settings,
+                                count=1,
+                            )
+                            if replacements != 1:
+                                raise SystemExit("Shader validation requires the SR_RESTIR_SPATIAL_ROUNDS setting")
+                        settings_copy.write_text(scaled_settings, encoding="utf-8")
+                        wrapper = include_root / "program" / f"__ci_mode{lighting_mode}_{shader}{suffix}{scale_suffix}"
+                        wrapper.write_text(
+                            "#version 430 core\n"
+                            "#extension GL_GOOGLE_include_directive : require\n"
+                            "#define SOFTRACED_ENABLED\n"
+                            "#define IS_OVERWORLD\n"
+                            "#define TAA_ENABLED\n"
+                            + defines
+                            + f'#include "program/{shader}"\n',
+                            encoding="utf-8",
+                        )
+                        output = wrapper.with_suffix(".spv")
+                        print(f"mode {lighting_mode}: compiling {shader}{suffix}{scale_suffix}", flush=True)
+                        subprocess.run(
+                            [
+                                compiler, "-G", "-S", "comp", f"-I{include_root}",
+                                "--auto-map-bindings", "--auto-map-locations",
+                                "-o", str(output), str(wrapper),
+                            ],
+                            check=True,
+                            cwd=ROOT,
+                        )
+    
         settings_copy.write_text(settings_original, encoding="utf-8")
         # Compile the armor-glint shaders too: they share the voxel tracer and SSBO lighting path.
         for stage, source in (("vert", "ArmorGlint.vert"), ("frag", "ArmorGlint.frag")):

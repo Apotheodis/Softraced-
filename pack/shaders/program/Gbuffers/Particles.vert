@@ -13,7 +13,7 @@ void main() {
     texcoord = mat2(textureMatrix) * vec4(vaUV0, 0.0, 1.0).xy + textureMatrix[3].xy;
     lightmap = clamp(vec4(vaUV2, 0.0, 1.0).xy * (1.0 / 240.0), 0.0, 1.0);
 
-    vec3 viewNormal = normalMatrix * vaNormal;
+    vec3 viewNormal = srGetNormalTransform() * vaNormal;
     flatNormal = dot(viewNormal, viewNormal) > 1e-8 ? normalize(viewNormal) : vec3(0.0, 0.0, 1.0);
 
     vec4 viewPos = modelViewMatrix * vec4(vaPosition + chunkOffset, 1.0);

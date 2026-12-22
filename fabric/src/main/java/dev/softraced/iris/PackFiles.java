@@ -13,10 +13,12 @@ import java.util.Optional;
 public final class PackFiles {
     private PackFiles() {}
 
-    public static String currentPackName() { return Iris.getCurrentPackName(); }
+    public static String currentPackName() {
+        return dev.softraced.core.PackOptions.normalizePackName(Iris.getCurrentPackName());
+    }
 
     public static Optional<String> read(String relativePath) {
-        String name = Iris.getCurrentPackName();
+        String name = currentPackName();
         if (name == null) return bundled(relativePath);
         Path pack = Iris.getShaderpacksDirectory().resolve(name);
         try {
@@ -51,7 +53,7 @@ public final class PackFiles {
 
     /** Iris/Oculus store the player's option choices for a pack in shaderpacks/&lt;pack name&gt;.txt. Null if unknown. */
     public static Path optionsFile() {
-        String name = Iris.getCurrentPackName();
+        String name = currentPackName();
         Path dir = Iris.getShaderpacksDirectory();
         return name == null || dir == null ? null : dir.resolve(name + ".txt");
     }

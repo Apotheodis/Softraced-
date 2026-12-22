@@ -6,7 +6,7 @@ import java.io.Reader;
 /** config/softraced.json - user settings (shader-pack options like GI distance live in the pack's settings menu). */
 public final class SrConfig {
     public static final int PERF_OFF = 0, PERF_BALANCED = 1, PERF_LOW_LATENCY = 2;
-    public static final String[] PERF_NAMES = {"Off (full quality)", "Balanced", "Low latency"};
+    public static final String[] PERF_NAMES = {"Full quality", "Balanced", "Low latency"};
     /** Schema version used to migrate older, excessively expensive saved settings. */
     public int configVersion = 2;
     /** Test/profiling-only override; transient so it is never written to softraced.json. */
@@ -34,7 +34,8 @@ public final class SrConfig {
     /** Use per-face colours and PBR data (LabPBR _s textures) from the active resource pack's block textures. */
     public boolean textureColors = false;
     /** Legacy JSON setting retained for compatibility; forced off until an immutable world-snapshot pipeline is available. */
-    public boolean multiThread = false;
+    /** Legacy config key; the bounded internal pool is automatic and lighting-mode gated. */
+    @Deprecated public boolean multiThread = false;
     /** Radius (blocks) used by the /softraced export command. */
     public int exportRadius = 32;
     /** Extra native Softraced light definitions that override the shader pack's. */
@@ -51,6 +52,8 @@ public final class SrConfig {
     public boolean tintFoliage() { return overlay.containsKey("tint") ? overlay.get("tint") != 0 : tintFoliage; }
     public boolean textureColors() { return overlay.containsKey("tex") ? overlay.get("tex") != 0 : textureColors; }
     public int scan() { return overlay.getOrDefault("scan", scanColumnsPerTick); }
+    /** Active shaderpack mode: 0 = off, 1 = lightweight direct tracing, 2 = ReSTIR + GI. */
+    public int lightingMode() { return Math.max(0, Math.min(2, overlay.getOrDefault("lightingMode", 2))); }
 
     public static SrConfig parse(Reader r) {
         SrConfig c = new SrConfig();
@@ -93,7 +96,7 @@ public final class SrConfig {
         perfMode = Math.max(PERF_OFF, Math.min(PERF_LOW_LATENCY, perfMode));
         settingsKey = Math.max(0, settingsKey);
         // ClientLevel and resource-manager access are client-thread-only.
-        multiThread = false;
+        multiThread = false; // Ignore the legacy user toggle; worker-pool scheduling is automatic.
     }
 
     // ---- values actually used by the engine/uploaders (performance mode applied)

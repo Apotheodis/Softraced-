@@ -6,14 +6,22 @@ import java.util.regex.*;
 /**
  * Softraced settings that a shader pack exposes in ITS OWN settings menu. A Softraced-compatible pack declares options named SR_MOD_*
  * (in its Settings.glsl and a screen in shaders.properties); the mod uses those declarations to validate keys, but only applies
- * values explicitly saved by the player in shaderpacks/&lt;pack&gt;.txt. Pack defaults never override Softraced's own safe configuration.
+ * values explicitly saved by the player in shaderpacks/&lt;pack&gt;.txt. The declared SR_LIGHTING_MODE default initializes the three-state selector only when no saved override exists; SR_MOD_* values remain opt-in.
  */
 public final class PackOptions {
     private PackOptions() {}
-    public static final String PERF = "SR_MOD_PERF_MODE", TRACE = "SR_MOD_TRACE_RADIUS", LIGHTS = "SR_MOD_LIGHTS_PER_CHUNK",
-            HANDHELD = "SR_MOD_HANDHELD_LIGHTS", SCAN = "SR_MOD_BLOCK_UPDATE_SPEED", TINT = "SR_MOD_FOLIAGE_TINT", TEXTURES = "SR_MOD_TEXTURE_COLORS";
 
-    private static final Pattern DEFINE = Pattern.compile("^\\s*(//)?\\s*#define\\s+(SR_MOD_[A-Z_]+)\\s*([^\\s/]*)");
+    /** Returns null for Iris' internal/no-shaderpack sentinels. */
+    public static String normalizePackName(String name) {
+        if (name == null || name.isBlank() || name.equalsIgnoreCase("(internal)") || name.equalsIgnoreCase("OFF"))
+            return null;
+        return name;
+    }
+
+    public static final String PERF = "SR_MOD_PERF_MODE", TRACE = "SR_MOD_TRACE_RADIUS", LIGHTS = "SR_MOD_LIGHTS_PER_CHUNK",
+            HANDHELD = "SR_MOD_HANDHELD_LIGHTS", SCAN = "SR_MOD_BLOCK_UPDATE_SPEED", TINT = "SR_MOD_FOLIAGE_TINT", TEXTURES = "SR_MOD_TEXTURE_COLORS", LIGHTING_MODE = "SR_LIGHTING_MODE";
+
+    private static final Pattern DEFINE = Pattern.compile("^\\s*(//)?\\s*#define\\s+(SR_MOD_[A-Z_]+|SR_LIGHTING_MODE)\\s*([^\\s/]*)");
 
     /** Default values declared in the pack's Settings.glsl ("#define X" = true, "//#define X" = false, "#define X 3" = 3). */
     public static Map<String, String> parseDefaults(String glsl) {
@@ -37,7 +45,7 @@ public final class PackOptions {
             int i = line.indexOf('=');
             if (i <= 0) continue;
             String k = line.substring(0, i).trim();
-            if (k.startsWith("SR_MOD_")) m.put(k, line.substring(i + 1).trim());
+            if (k.startsWith("SR_MOD_") || k.equals(LIGHTING_MODE)) m.put(k, line.substring(i + 1).trim());
         }
         return m;
     }

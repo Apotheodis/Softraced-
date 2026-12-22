@@ -11,15 +11,21 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Bounded CPU task pool for engine-data serialization while the caller holds the engine lock.
  * It must never be used for Minecraft world access or graphics API calls.
  */
 public final class SrTaskPool implements AutoCloseable {
-    private static final SrTaskPool SHARED = new SrTaskPool(defaultWorkerCount(), 32, false);
+    private static final SrTaskPool SHARED = new SrTaskPool(defaultWorkerCount(), 128, false);
     private final ThreadPoolExecutor executor;
     private final boolean closeable;
+    private final AtomicInteger activeTasks = new AtomicInteger();
+    private final AtomicInteger peakConcurrentTasks = new AtomicInteger();
+    private final AtomicLong completedTasks = new AtomicLong();
+    private final AtomicLong completedBatches = new AtomicLong();
+    private static final System.Logger PERF_LOG = System.getLogger("Softraced/cpu-pool");
 
     public static SrTaskPool shared() { return SHARED; }
 
@@ -49,15 +55,22 @@ public final class SrTaskPool implements AutoCloseable {
     }
 
     private static int defaultWorkerCount() {
-        return Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 1));
+        return Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
     }
 
     /** Runs independent CPU tasks and returns results in submission order. */
     public <T> List<T> invokeAll(List<? extends Callable<T>> tasks) {
         if (tasks == null || tasks.isEmpty()) return List.of();
+        List<Callable<T>> measuredTasks = new ArrayList<>(tasks.size());
+        for (Callable<T> task : tasks) measuredTasks.add(() -> {
+            int active = activeTasks.incrementAndGet();
+            peakConcurrentTasks.accumulateAndGet(active, Math::max);
+            try { return task.call(); }
+            finally { activeTasks.decrementAndGet(); completedTasks.incrementAndGet(); }
+        });
         final List<Future<T>> futures;
         try {
-            futures = executor.invokeAll(tasks);
+            futures = executor.invokeAll(measuredTasks);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while waiting for Softraced CPU tasks", interrupted);
@@ -77,11 +90,21 @@ public final class SrTaskPool implements AutoCloseable {
                 throw new IllegalStateException("Softraced CPU task failed", cause);
             }
         }
+        long batches = completedBatches.incrementAndGet();
+        if (batches % 120L == 0L) {
+            PERF_LOG.log(System.Logger.Level.INFO,
+                    "CPU preparation pool: workers={0}, peakConcurrentTasks={1}, completedTasks={2}, queuedTasks={3}",
+                    workerCount(), peakConcurrentTaskCount(), completedTaskCount(), queuedTaskCount());
+        }
         return results;
     }
 
     public int workerCount() { return executor.getCorePoolSize(); }
     public int queuedTaskCount() { return executor.getQueue().size(); }
+    /** Highest number of independent CPU tasks observed executing concurrently. */
+    public int peakConcurrentTaskCount() { return peakConcurrentTasks.get(); }
+    public int activeTaskCount() { return activeTasks.get(); }
+    public long completedTaskCount() { return completedTasks.get(); }
 
     @Override public void close() {
         if (!closeable) {

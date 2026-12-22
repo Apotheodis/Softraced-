@@ -40,6 +40,7 @@ public final class SoftracedClient implements ClientModInitializer {
     private final SrEngine engine = new SrEngine();
     private final GpuUploader uploader = new GpuUploader();
     private volatile boolean guiActive;
+    private int lastLightingMode = -1;
     private final SrWorker worker = new SrWorker(50);
     private String lastPackName;
     private Object lastLevel;
@@ -124,13 +125,24 @@ public final class SoftracedClient implements ClientModInitializer {
         ClientLevel level = mc.level;
         var player = mc.player;
         if (level == null || player == null) {
-            worker.start(() -> {});
+            if (worker.isRunning()) worker.stop();
+            engine.setAsyncSnapshotProcessing(false);
             if (lastLevel != null) { lastLevel = null; uploader.invalidate(); }
             return;
         }
         ensureConfig();
-        engine.setAsyncSnapshotProcessing(true);
-        worker.start(() -> { engine.scene.enabled = !guiActive; engine.processPendingSnapshots(); uploader.publish(uploader.prepare(engine)); });
+        String activePack = PackFiles.currentPackName();
+        if (activePack == null) {
+            guiActive = true;
+            if (worker.isRunning()) worker.stop();
+            engine.setAsyncSnapshotProcessing(false);
+            if (lastPackName != null) {
+                worker.lock();
+                try { lastPackName = null; engine.applyPackOptions(Map.of()); engine.scene.enabled = false; engine.resetWorld(); uploader.invalidate(); }
+                finally { worker.unlock(); }
+            }
+            return; // No shader pack: leave Softraced's CPU and upload pipeline idle.
+        }
         // Menus still render the 3D world behind their UI. Stop Softraced's compute passes
         // explicitly; skipping scans/uploads alone leaves the previous scene SSBO active.
         if (mc.screen != null) {
@@ -138,7 +150,7 @@ public final class SoftracedClient implements ClientModInitializer {
             if (worker.tryLock()) {
                 try { engine.scene.enabled = false; } finally { worker.unlock(); }
             }
-            uploader.tick(engine); // publish the inactive flag in the scene SSBO
+            if (engine.config.lightingMode() != 0) uploader.tick(engine); // OFF must perform no uploader/SSBO work
             return;
         }
         guiActive = false;
@@ -148,13 +160,12 @@ public final class SoftracedClient implements ClientModInitializer {
                 held(player.getMainHandItem()), held(player.getOffhandItem()),
                 player.getMainHandItem().hasFoil(), player.getOffhandItem().hasFoil());
         if (!worker.tryLock()) {
-            uploader.tick(engine); // keep render-thread uploads flowing; skip this scan tick instead of blocking the frame
+            if (engine.config.lightingMode() != 0) uploader.tick(engine); // no OFF-mode uploader work
             return;
         }
         try {
-            engine.scene.enabled = true;
             if (level != lastLevel) { lastLevel = level; engine.onWorldChanged(); uploader.invalidate(); }
-            String pack = PackFiles.currentPackName();
+            String pack = activePack;
             if (!Objects.equals(pack, lastPackName)) {
                 lastPackName = pack;
                 engine.loadPack(PackFiles.read("shaders/softraced_lights.json").orElse(null), readConfigFile("softraced_lights.json"));
@@ -162,11 +173,21 @@ public final class SoftracedClient implements ClientModInitializer {
                 uploader.invalidate();
                 refreshPackOptions(true);
             } else if (++optsTimer % 40 == 0) refreshPackOptions(false);
-            engine.tick(new Level(level), view);
+            int lightingMode = engine.config.lightingMode();
+            if (lightingMode != lastLightingMode) {
+                if (lightingMode == 0) { engine.resetWorld(); uploader.invalidate(); }
+                lastLightingMode = lightingMode;
+            }
+            engine.scene.enabled = lightingMode != 0;
+            engine.setAsyncSnapshotProcessing(lightingMode != 0);
+            if (lightingMode != 0) engine.tick(new Level(level), view);
         } finally {
             worker.unlock();
         }
-        uploader.tick(engine);
+        if (engine.config.lightingMode() != 0) {
+            worker.start(() -> { if (!guiActive && engine.config.lightingMode() != 0) { engine.processPendingSnapshots(); uploader.publish(uploader.prepare(engine)); } });
+            uploader.tick(engine);
+        } else if (worker.isRunning()) worker.stop();
     }
 
     private void ensureConfig() {
@@ -244,6 +265,7 @@ public final class SoftracedClient implements ClientModInitializer {
             var overrides = stamp != 0 ? new HashMap<>(PackOptions.parseOverrides(Files.readString(file, StandardCharsets.UTF_8))) : new HashMap<String, String>();
             // Shaderpack defaults must not override the user's migrated Softraced performance settings.
             overrides.keySet().retainAll(defaults.keySet());
+            if (defaults.containsKey(PackOptions.LIGHTING_MODE) && !overrides.containsKey(PackOptions.LIGHTING_MODE)) overrides.put(PackOptions.LIGHTING_MODE, defaults.get(PackOptions.LIGHTING_MODE));
             engine.applyPackOptions(overrides);
         } catch (IOException | RuntimeException ignored) { }
     }

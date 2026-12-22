@@ -27,7 +27,7 @@ public final class PackFiles {
     /** The active pack's file name, or null when shaders are off / no pack is chosen. Re-read at most once a second. */
     public static synchronized String currentPackName() {
         long now = System.nanoTime();
-        if (cachedAt != Long.MIN_VALUE && now - cachedAt < 1_000_000_000L) return cachedName;
+        if (cachedAt != Long.MIN_VALUE && now - cachedAt < 250_000_000L) return cachedName;
         cachedAt = now;
         cachedName = readPackName();
         return cachedName;
@@ -48,7 +48,7 @@ public final class PackFiles {
                 if (key.equals("pack")) name = val;
                 else if (key.equals("enabled")) enabled = !val.equalsIgnoreCase("false");
             }
-            return enabled && name != null && !name.isEmpty() && !name.equalsIgnoreCase("none") ? name : null;
+            return enabled && name != null && !name.equalsIgnoreCase("none") ? dev.softraced.core.PackOptions.normalizePackName(name) : null;
         } catch (IOException | RuntimeException e) { return null; }
     }
 

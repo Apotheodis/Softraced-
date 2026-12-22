@@ -29,9 +29,9 @@ void main() {
 
 	lightmap = clamp(vec4(vaUV2, 0.0, 1.0).xy * (1.0 / 240.0), 0.0, 1.0);
 
-    //tbnMatrix[2] = normalize(normalMatrix * vaNormal);
+    //tbnMatrix[2] = normalize(srGetNormalTransform() * vaNormal);
 	//#if defined MC_NORMAL_MAP || defined RAIN_SPLASH_EFFECT
-	//	tbnMatrix[0] = normalize(normalMatrix * at_tangent.xyz);
+	//	tbnMatrix[0] = normalize(srGetNormalTransform() * at_tangent.xyz);
 	//	tbnMatrix[1] = cross(tbnMatrix[0], tbnMatrix[2]) * sign(at_tangent.w);
 	//#endif
 

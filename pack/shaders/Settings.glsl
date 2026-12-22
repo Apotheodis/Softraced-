@@ -215,17 +215,20 @@ const ivec2 skyCaptureRes = ivec2(255, 256);
 
 //--// Softraced (mod) //----------------------------------------------------//
 
-#define SOFTRACED_ENABLED // Use the Softraced mod's voxel ray tracing for block lights, tinted shadows and global illumination (needs the Softraced mod + Iris, otherwise the normal lighting is used).
+#define SR_LIGHTING_MODE 1 // 0 = OFF, 1 = BASIC software voxel ray tracing (mobile-friendly), 2 = RESTIR software ray tracing + GI. [0 1 2]
 #define SR_LIGHT_SCALE 1.0 // Scales Softraced's ray-traced block light. [0.25 0.5 0.75 1.0 1.5 2.0 3.0 4.0 6.0 8.0 12.0 16.0]
-#define SR_DIRECT_SAMPLES 2 // Shadow rays per pixel for block light. More = less noise, slower. [1 2 3 4]
+#define SR_DIRECT_SAMPLES 1 // Shadow rays per pixel for BASIC block lighting. BASIC is intentionally capped at one sample. [1 2 3 4]
 #define SR_TRANSPARENCY_MODE 2 // 0 = opaque (fastest), 1 = first translucent boundary, 2 = accumulate all translucent voxels. [0 1 2]
-#define SR_GI_ENABLED // Path-traced one-bounce global illumination.
+#if SR_LIGHTING_MODE == 2
+#define SR_GI_ENABLED // ReSTIR-only path-traced one-bounce global illumination.
+#define SR_REPLACE_GI // Disable Derivative shadow-map GI while Softraced RESTIR is active.
+#define SR_RESTIR // ReSTIR direct-light reservoir resampling, RESTIR mode only.
+#define SR_RESTIR_GI // ReSTIR global illumination, RESTIR mode only.
+#endif
 #define SR_GI_RENDER_SCALE 100 // Active ReSTIR GI receiver density as a percentage of screen. Full resolution is safest; lower values require edge-aware reconstruction. [50 75 100]
 #define SR_GI_DISTANCE 64 // Maximum GI ray length in blocks. [16 32 48 64 96 128]
 #define SR_GI_BRIGHTNESS 1.0 // Brightness of Softraced's indirect light. [0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0 1.2 1.5 2.0 3.0 4.0 5.0]
 #define SR_AMBIENT_KEEP 0.25 // How much of Derivative's flat sky ambient stays when Softraced GI is active. [0.0 0.1 0.2 0.25 0.3 0.4 0.5 0.6 0.8 1.0]
-#define SR_REPLACE_GI // Turn off Derivative's shadow-map GI while Softraced is active.
-#define SR_RESTIR // ReSTIR direct lighting: handles hundreds of lights cheaply (reservoir resampling + temporal/spatial reuse). Off = simple importance sampling of up to 128 lights.
 #define SR_RESTIR_CANDIDATES 4 // Light candidates per pixel per frame for ReSTIR. 32 matches Photonics' high-quality candidate budget; higher values cost more GPU time. [1 2 3 4 6 8 12 16 24 32]
 #define SR_RESTIR_ADAPTIVE_CANDIDATES // Reduce fresh candidates only when validated temporal history is mature; disable for fixed-budget A/B tests.
 #define SR_RESTIR_SPATIAL_ROUNDS 1 // Sequential direct-reservoir spatial reuse rounds. Three matches Photonics' multi-round quality path; each round adds a dispatch. [1 2 3]
@@ -235,7 +238,6 @@ const ivec2 skyCaptureRes = ivec2(255, 256);
 #define SR_RESTIR_GI_MCAP 20.0 // Maximum represented temporal GI history samples. [8.0 12.0 16.0 20.0 24.0 28.0 31.0]
 #define SR_RESTIR_GI_MAX_AGE 32 // Maximum consecutive frames a GI reservoir may be reused. [8 16 24 32 48 63]
 #define SR_SVGF_PASSES 3 // SVGF à-trous iterations (1 = fastest, 5 = widest denoising footprint; more passes can soften detail and cost GPU time). [1 2 3 4 5]
-#define SR_RESTIR_GI // ReSTIR global illumination: reuses indirect-light samples over time/space (cleaner GI; needs ~130 MB more video memory at 1080p).
 #define SR_RESTIR_GI_SPATIAL 2 // Neighbour GI samples reused per pixel. [0 1 2 3 4]
 #define SR_RESTIR_GI_RADIUS_SCALE 1.0 // Scale the adaptive GI spatial-reuse radius. [0.5 0.75 1.0 1.25 1.5]
 #define SR_RESTIR_DISOCC 2 // Extra wide-area reservoir samples for freshly uncovered pixels (cuts ReSTIR noise while moving). [0 1 2 3 4 6]
@@ -297,6 +299,30 @@ const ivec2 skyCaptureRes = ivec2(255, 256);
 
 
 #define DEBUG_NORMAL 0 // [0 1 2]
+
+//--// Softraced lighting-mode contract --------------------------------------//
+
+// The three public modes are mutually exclusive. BASIC is a real, non-ReSTIR
+// software voxel-tracing path: direct light sampling + voxel visibility only.
+// RESTIR retains the temporal/spatial direct-light and GI reservoir pipeline.
+#if SR_LIGHTING_MODE == 0
+	#undef SR_GI_ENABLED
+	#undef SR_RESTIR
+	#undef SR_RESTIR_GI
+#elif SR_LIGHTING_MODE == 1
+	#undef SR_GI_ENABLED
+	#undef SR_RESTIR
+	#undef SR_RESTIR_GI
+	#undef SR_DIRECT_SAMPLES
+	#define SR_DIRECT_SAMPLES 1
+	#undef SR_TRANSPARENCY_MODE
+	#define SR_TRANSPARENCY_MODE 1
+#endif
+
+#undef SOFTRACED_ENABLED
+#if SR_LIGHTING_MODE > 0
+	#define SOFTRACED_ENABLED
+#endif
 
 //--// Softraced detection //-------------------------------------------------//
 
