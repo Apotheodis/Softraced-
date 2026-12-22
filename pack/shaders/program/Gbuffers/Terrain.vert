@@ -59,9 +59,9 @@ void main() {
 
     tbnMatrix[0] = vec3(1.0, 0.0, 0.0);
     tbnMatrix[1] = vec3(0.0, 1.0, 0.0);
-    tbnMatrix[2] = normalize(srNormalMatrix() * vaNormal);
+    tbnMatrix[2] = normalize(srGetNormalTransform() * vaNormal);
 	#if defined MC_NORMAL_MAP || defined RAIN_SPLASH_EFFECT
-		tbnMatrix[0] = normalize(srNormalMatrix() * at_tangent.xyz);
+		tbnMatrix[0] = normalize(srGetNormalTransform() * at_tangent.xyz);
 		tbnMatrix[1] = cross(tbnMatrix[0], tbnMatrix[2]) * sign(at_tangent.w);
 	#endif
 
