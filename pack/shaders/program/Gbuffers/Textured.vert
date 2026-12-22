@@ -23,7 +23,7 @@ void main() {
 	#endif
 
 	tint = vaColor;
-	flatNormal = normalize(srNormalMatrix() * vaNormal);
+	flatNormal = normalize(srGetNormalTransform() * vaNormal);
 
 	materialIDs = 35;
 	if (lightmap.x > 0.99) materialIDs = 36;
