@@ -134,7 +134,7 @@ public final class SoftracedClient implements ClientModInitializer {
             if (worker.tryLock()) {
                 try { engine.scene.enabled = false; } finally { worker.unlock(); }
             }
-            uploader.tick(engine); // publish the inactive flag in the scene SSBO
+            if (engine.config.lightingMode() != 0) uploader.tick(engine); // OFF must perform no uploader/SSBO work
             return;
         }
         guiActive = false;
@@ -144,7 +144,7 @@ public final class SoftracedClient implements ClientModInitializer {
                 held(Compat.mainHand(player)), held(Compat.offHand(player)),
                 Compat.hasEnchantmentGlint(Compat.mainHand(player)), Compat.hasEnchantmentGlint(Compat.offHand(player)));
         if (!worker.tryLock()) {
-            uploader.tick(engine); // keep render-thread uploads flowing; skip this scan tick instead of blocking the frame
+            if (engine.config.lightingMode() != 0) uploader.tick(engine); // no OFF-mode uploader work
             return;
         }
         try {
