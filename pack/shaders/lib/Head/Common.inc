@@ -16,7 +16,7 @@ const float rLOG2 = 1.44269504088896340736;
 #define max0(x) max((x), 0.0)
 #define saturate(x) clamp((x), 0.0, 1.0)
 #define clamp16F(x) clamp((x), 0.0, 65535.0)
-#define transMAD(m, v) (mat3(m) * (v) + (m)[3].xyz)
+#define transMAD(m, v) ((m)[0].xyz * (v).x + (m)[1].xyz * (v).y + (m)[2].xyz * (v).z + (m)[3].xyz)
 #define diagonal2(m) vec2((m)[0].x, (m)[1].y)
 #define diagonal3(m) vec3((m)[0].x, (m)[1].y, (m)[2].z)
 #define diagonal4(m) vec4(diagonal3(m), (m)[2].w)

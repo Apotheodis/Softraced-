@@ -35,7 +35,7 @@ void main() {
 		return;
 	}
 
-    tbnMatrix[2] = normalize(srGetNormalTransform() * vaNormal);
+    tbnMatrix[2] = normalize(srTransformNormal(vaNormal));
 	#ifdef SHADOW_BACKFACE_CULLING
 		if (tbnMatrix[2].z < 0.0) {
 			gl_Position = vec4(-1.0);
@@ -47,7 +47,7 @@ void main() {
 
 	isWater = 0.0;
 	if (int(mc_Entity.x) == 10017) {
-		tbnMatrix[0] = normalize(srGetNormalTransform() * at_tangent.xyz);
+		tbnMatrix[0] = normalize(srTransformNormal(at_tangent.xyz));
 		tbnMatrix[1] = cross(tbnMatrix[0], tbnMatrix[2]) * sign(at_tangent.w);
 
 		isWater = 1.0;
@@ -56,7 +56,7 @@ void main() {
 	lightmap = vec4(vaUV2, 0.0, 1.0).xy * rcp(240.0);
 	texcoord = mat2(textureMatrix) * vec4(vaUV0, 0.0, 1.0).xy + textureMatrix[3].xy;
 
-	viewPos = transMAD(modelViewMatrix, vec4(vaPosition + chunkOffset, 1.0).xyz);
+	viewPos = (modelViewMatrix * vec4(vaPosition + chunkOffset, 1.0)).xyz;
 	minecraftPos = transMAD(shadowModelViewInverse, viewPos) + cameraPosition;
 
 	gl_Position.xyz = DistortShadowSpace(projMAD(projectionMatrix, viewPos));

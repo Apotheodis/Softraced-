@@ -205,8 +205,11 @@ def main() -> None:
     reservoir_source = (SHADERS / "softraced" / "sr_restir_gi.glsl").read_text(encoding="utf-8")
     settings_source = (SHADERS / "Settings.glsl").read_text(encoding="utf-8")
     core_attributes = (SHADERS / "lib/Head/CoreAttributes.inc").read_text(encoding="utf-8")
-    if not re.search(r"(?m)^\s*mat3\s+srGetNormalTransform\s*\(\s*\)\s*\{\s*return\s+mat3\(modelViewMatrix\);", core_attributes):
-        raise SystemExit("Iris core-profile attributes must provide the srGetNormalTransform helper")
+    if not re.search(r"(?m)^\s*vec3\s+srTransformNormal\s*\(\s*vec3\s+n\s*\)\s*\{\s*return\s+modelViewMatrix\[0\]\.xyz\s*\*\s*n\.x\s*\+\s*modelViewMatrix\[1\]\.xyz\s*\*\s*n\.y\s*\+\s*modelViewMatrix\[2\]\.xyz\s*\*\s*n\.z;", core_attributes):
+        raise SystemExit("Iris core-profile attributes must provide the explicit column-based normal transform")
+    common_source = (SHADERS / "lib/Head/Common.inc").read_text(encoding="utf-8")
+    if "mat3(modelViewMatrix)" in core_attributes or "mat3(m)" in common_source:
+        raise SystemExit("Iris shadow transforms must not construct mat3 from a transformed uniform expression")
     if re.search(r"\bnormalMatrix\b", core_attributes, re.IGNORECASE):
         raise SystemExit("Iris-reserved normalMatrix identifier must not be redeclared")
     atrous_source = (SHADERS / "program" / "Softraced_atrous.comp").read_text(encoding="utf-8")

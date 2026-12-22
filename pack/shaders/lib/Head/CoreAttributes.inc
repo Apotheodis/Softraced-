@@ -9,7 +9,8 @@ uniform mat4 modelViewMatrix;
 uniform mat4 modelViewMatrixInverse;
 uniform mat4 projectionMatrix;
 uniform mat4 projectionMatrixInverse;
-mat3 srGetNormalTransform() { return mat3(modelViewMatrix); }
+vec3 srTransformNormal(vec3 n) { return modelViewMatrix[0].xyz * n.x + modelViewMatrix[1].xyz * n.y + modelViewMatrix[2].xyz * n.z; }
+mat3 srGetNormalTransform() { return mat3(modelViewMatrix[0].xyz, modelViewMatrix[1].xyz, modelViewMatrix[2].xyz); }
 uniform mat4 textureMatrix;
 uniform vec3 chunkOffset;
 const mat4 TEXTURE_MATRIX_2 = mat4(
