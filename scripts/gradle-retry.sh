@@ -16,7 +16,7 @@ fi
 log_file="$(mktemp)"
 trap 'rm -f "$log_file"' EXIT
 
-for attempt in 1 2 3; do
+for attempt in 1 2 3 4 5; do
   : >"$log_file"
   set +e
   timeout --signal=TERM --kill-after=30s 20m ./gradlew --init-script "$mirror_init" --max-workers=1 "$@" 2>&1 | tee "$log_file"
@@ -36,12 +36,12 @@ for attempt in 1 2 3; do
     exit "$status"
   fi
 
-  if [[ "$attempt" -eq 3 ]]; then
-    echo "Gradle still received HTTP 429 after three attempts." >&2
+  if [[ "$attempt" -eq 5 ]]; then
+    echo "Gradle still received HTTP 429 after five attempts." >&2
     exit "$status"
   fi
 
-  delay=$((attempt * 20))
+  delay=$((30 * (2 ** (attempt - 1))))
   echo "Maven returned HTTP 429; retrying Gradle attempt $((attempt + 1))/3 in ${delay}s."
   sleep "$delay"
 done
