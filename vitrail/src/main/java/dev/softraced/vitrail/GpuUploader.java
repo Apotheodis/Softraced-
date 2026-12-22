@@ -216,6 +216,7 @@ public final class GpuUploader {
         long startedNanos = System.nanoTime();
         long bytes = 0L;
         int buffers = 0;
+        boolean firstUpload = !everUploaded;
         try {
             for (int i = 0; i < p.data.length; i++) {
                 if (p.data[i] != null) {
@@ -229,7 +230,10 @@ public final class GpuUploader {
                     VitrailBridge.writeRange(lastHolder, i, update.offset(), update.data());
                 }
             }
-            everUploaded = true;
+            if (buffers > 0) {
+                everUploaded = true;
+                if (firstUpload) LOG.info("Softraced SSBO upload submitted ({} buffers, {} bytes)", buffers, bytes);
+            }
         } catch (Throwable t) {
             disableOnce("upload failed: " + t);
         } finally {
@@ -251,7 +255,7 @@ public final class GpuUploader {
             if (got < 0) { LOG.info("Active shader pack does not declare SSBO {} - Softraced idle (pack is not Softraced-enabled).", idx[i]); return false; }
             if (got != want[i]) { LOG.warn("SSBO {} is {} bytes in the pack, Softraced needs {} - pack/mod version mismatch (check that the pack option \"Wide Voxel Window\" matches wideWindow in config/softraced.json), Softraced idle.", idx[i], got, want[i]); return false; }
         }
-        LOG.info("Softraced-enabled shader pack detected; uploading voxel data.");
+        LOG.info("Softraced shaderpack integration detected.");
         return true;
     }
 
