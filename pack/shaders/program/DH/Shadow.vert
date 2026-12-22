@@ -26,7 +26,7 @@ uniform mat4 shadowProjection;
 
 //----// MAIN //----------------------------------------------------------------------------------//
 void main() {
-    tbnMatrix[2] = normalize(srNormalMatrix() * vaNormal);
+    tbnMatrix[2] = normalize(srGetNormalTransform() * vaNormal);
 	#ifdef SHADOW_BACKFACE_CULLING
 		if (tbnMatrix[2].z < 0.0) {
 			gl_Position = vec4(-1.0);
@@ -38,7 +38,7 @@ void main() {
 
 	isWater = 0.0;
 	if (dhMaterialId == DH_BLOCK_WATER) {
-		tbnMatrix[0] = normalize(srNormalMatrix() * at_tangent.xyz);
+		tbnMatrix[0] = normalize(srGetNormalTransform() * at_tangent.xyz);
 		tbnMatrix[1] = cross(tbnMatrix[0], tbnMatrix[2]) * sign(at_tangent.w);
 
 		isWater = 1.0;
