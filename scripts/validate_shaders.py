@@ -221,13 +221,20 @@ def main() -> None:
     trace_source = (SHADERS / "program" / "Softraced_trace.comp").read_text(encoding="utf-8")
     if "vec3 srDirectBasic(" not in lighting_source or "int pick = srSampleLight(pdf)" not in lighting_source:
         raise SystemExit("BASIC must use the one-sample scene-CDF software tracer, not the full-light ReSTIR scan")
-    if "#elif SR_LIGHTING_MODE == 1" not in trace_source or "srDirectBasic(local, N, SR_DIRECT_SAMPLES" not in trace_source:
-        raise SystemExit("BASIC mode must dispatch the independent lightweight direct tracer")
-    basic_gate = settings_source.split("#elif SR_LIGHTING_MODE == 1", 1)[1].split("#endif", 1)[0]
-    if "#undef SR_RESTIR" not in basic_gate or "#undef SR_RESTIR_GI" not in basic_gate or "#undef SR_GI_ENABLED" not in basic_gate:
-        raise SystemExit("BASIC mode must compile out ReSTIR direct, ReSTIR GI, and Softraced GI")
-    if "#define SR_DIRECT_SAMPLES 1" not in basic_gate or "#define SR_TRANSPARENCY_MODE 1" not in basic_gate:
-        raise SystemExit("BASIC mode must keep its one-sample and first-translucent-boundary budgets")
+    if "#if SR_LIGHTING_MODE == 0" not in trace_source or "vec3 direct = vec3(0.0); // OFF: no software ray tracing." not in trace_source:
+        raise SystemExit("OFF mode must not execute a Softraced direct ray")
+    if "#elif SR_LIGHTING_MODE == 1" not in trace_source or "srDirectBasic(local, N, 1, SR_LIGHT_SCALE, handheld)" not in trace_source:
+        raise SystemExit("BASIC must dispatch the independent one-sample software voxel tracer")
+    if "#elif SR_LIGHTING_MODE == 2" not in trace_source or "srDirect(local, N, SR_DIRECT_SAMPLES" not in trace_source:
+        raise SystemExit("RESTIR mode must retain its higher-quality direct-light path")
+    mode2_gate = settings_source.split("#if SR_LIGHTING_MODE == 2", 1)[1].split("#endif", 1)[0]
+    for macro in ("SR_GI_ENABLED", "SR_REPLACE_GI", "SR_RESTIR", "SR_RESTIR_GI"):
+        if f"#define {macro}" not in mode2_gate:
+            raise SystemExit(f"RESTIR mode must enable {macro}")
+        if re.search(rf"(?m)^#define {macro}(?:\\s|$)", settings_source.split("#if SR_LIGHTING_MODE == 2", 1)[0]):
+            raise SystemExit(f"{macro} must not be enabled outside RESTIR mode")
+    if "srDirectBasic(local, N, 1," not in trace_source:
+        raise SystemExit("BASIC sample count must remain fixed at one for mobile-friendly cost")
     if "bool srLightCastsShadow(int slot, SrLight l)" not in lighting_source:
         raise SystemExit("Handheld shadow policy must distinguish stable main/offhand slots")
     if "srLightCastsShadow(pick, l)" not in lighting_source or "srLightCastsShadow(sel, l)" not in lighting_source:
