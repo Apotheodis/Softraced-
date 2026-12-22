@@ -231,7 +231,7 @@ def main() -> None:
     for macro in ("SR_GI_ENABLED", "SR_REPLACE_GI", "SR_RESTIR", "SR_RESTIR_GI"):
         if f"#define {macro}" not in mode2_gate:
             raise SystemExit(f"RESTIR mode must enable {macro}")
-        if re.search(rf"(?m)^#define {macro}(?:\\s|$)", settings_source.split("#if SR_LIGHTING_MODE == 2", 1)[0]):
+        if re.search(rf"(?m)^#define {macro}(?:\s|$)", settings_source.split("#if SR_LIGHTING_MODE == 2", 1)[0]):
             raise SystemExit(f"{macro} must not be enabled outside RESTIR mode")
     if "srDirectBasic(local, N, 1," not in trace_source:
         raise SystemExit("BASIC sample count must remain fixed at one for mobile-friendly cost")
