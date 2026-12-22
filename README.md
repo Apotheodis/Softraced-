@@ -28,6 +28,9 @@ The project is an independent implementation. It is not affiliated with, or deri
 - Custom `.vox` block models and `.vox` world exports
 - A settings screen and pack-controlled settings
 - Optional background world scanning and GPU packing
+- Three exclusive shaderpack lighting modes: **OFF** (no Softraced ray tracing or SSBO uploads), **BASIC** (one-sample direct software voxel ray tracing, no ReSTIR/GI), and **RESTIR** (temporal/spatial ReSTIR direct lighting and GI)
+- A bounded CPU worker pool parallelizes immutable geometry preparation and dirty SSBO buffer packing; Minecraft world access and graphics uploads remain on their owning threads
+- Software ray tracing runs through the shaderpack's GLSL compute pipeline and SSBOs; no hardware ray-tracing units or vendor RT extensions are required
 
 The implementation also includes an included shader pack integration under `pack/shaders/` and may be adapted to other packs that provide the required buffer contract.
 
