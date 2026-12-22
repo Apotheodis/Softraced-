@@ -51,8 +51,8 @@ void main() {
 
 	minecraftPos = mat3(gbufferModelViewInverse) * viewPos.xyz + gbufferModelViewInverse[3].xyz + cameraPosition;
 
-    tbnMatrix[2] = normalize(srNormalMatrix() * vaNormal);
-    tbnMatrix[0] = normalize(srNormalMatrix() * at_tangent.xyz);
+    tbnMatrix[2] = normalize(srGetNormalTransform() * vaNormal);
+    tbnMatrix[0] = normalize(srGetNormalTransform() * at_tangent.xyz);
     tbnMatrix[1] = cross(tbnMatrix[0], tbnMatrix[2]) * sign(at_tangent.w);
 
 	#ifdef TAA_ENABLED
