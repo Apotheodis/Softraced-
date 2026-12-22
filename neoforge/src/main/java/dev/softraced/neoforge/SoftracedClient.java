@@ -141,7 +141,7 @@ final class SoftracedClient {
             if (worker.tryLock()) {
                 try { engine.scene.enabled = false; } finally { worker.unlock(); }
             }
-            uploader.tick(engine); // publish the inactive flag in the scene SSBO
+            if (engine.config.lightingMode() != 0) uploader.tick(engine); // OFF must perform no uploader/SSBO work
             return;
         }
         guiActive = false;
@@ -151,7 +151,7 @@ final class SoftracedClient {
                 heldBlock(player.getMainHandItem()), heldBlock(player.getOffhandItem()),
                 player.getMainHandItem().hasFoil(), player.getOffhandItem().hasFoil());
         if (!worker.tryLock()) {
-            uploader.tick(engine); // keep render-thread uploads flowing; skip this scan tick instead of blocking the frame
+            if (engine.config.lightingMode() != 0) uploader.tick(engine); // no OFF-mode uploader work
             return;
         }
         try {
