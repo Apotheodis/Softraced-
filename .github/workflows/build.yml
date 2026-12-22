@@ -326,7 +326,7 @@ jobs:
           test -s "$LOG"
           grep -F "Softraced Minecraft 1.21.11 foundation initialized" "$LOG"
           grep -F "Using shaderpack: Softraced.zip" "$LOG"
-          grep -F "Softraced-enabled shader pack detected; uploading voxel data." "$LOG"
+          grep -F "Softraced shaderpack integration detected." "$LOG"
           IRIS_CONFIG="$(find . -path '*/config/iris.properties' -type f -print -quit)"
           test -s "$IRIS_CONFIG"
           grep -F "shaderPack=Softraced.zip" "$IRIS_CONFIG"
@@ -425,7 +425,7 @@ jobs:
           test -s "$LOG"
           grep -F "Softraced Minecraft 1.21.11 foundation initialized" "$LOG"
           grep -F "Using shaderpack: Softraced.zip" "$LOG"
-          grep -F "Softraced-enabled shader pack detected; uploading voxel data." "$LOG"
+          grep -F "Softraced shaderpack integration detected." "$LOG"
           IRIS_CONFIG="$(find . -path '*/config/iris.properties' -type f -print -quit)"
           test -s "$IRIS_CONFIG"
           grep -F "shaderPack=Softraced.zip" "$IRIS_CONFIG"
@@ -524,7 +524,7 @@ jobs:
           test -s "$LOG"
           grep -F "Softraced Minecraft 1.21.11 foundation initialized" "$LOG"
           grep -F "Using shaderpack: Softraced.zip" "$LOG"
-          if grep -F "Softraced-enabled shader pack detected; uploading voxel data." "$LOG"; then
+          if grep -F "Softraced SSBO upload submitted" "$LOG"; then
             echo "OFF mode unexpectedly activated Softraced SSBO uploads"
             exit 1
           fi
