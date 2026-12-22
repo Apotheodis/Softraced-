@@ -102,7 +102,7 @@ public final class GpuUploader {
             pending.set(null);
             epoch++;
             ready = sizesMatch(holder);
-            if (ready) SoftracedClient.LOG.info("Softraced-enabled shader pack detected; uploading voxel data.");
+            if (ready) SoftracedClient.LOG.info("Softraced shaderpack integration detected.");
         }
         return ready && !disabled;
     }
@@ -197,6 +197,7 @@ public final class GpuUploader {
         long startedNanos = System.nanoTime();
         long bytes = 0L;
         int buffers = 0;
+        boolean firstUpload = !everUploaded;
         try {
             for (int i = 0; i < packed.data.length; i++) {
                 if (packed.data[i] != null) {
@@ -210,7 +211,10 @@ public final class GpuUploader {
                     IrisBridge.writeRange(lastHolder, i, update.offset(), update.data());
                 }
             }
-            everUploaded = true;
+            if (buffers > 0) {
+                everUploaded = true;
+                if (firstUpload) SoftracedClient.LOG.info("Softraced SSBO upload submitted ({} buffers, {} bytes)", buffers, bytes);
+            }
         } catch (Throwable t) {
             if (!disabled) SoftracedClient.LOG.error("Softraced upload failed", t); disabled = true;
         } finally {
