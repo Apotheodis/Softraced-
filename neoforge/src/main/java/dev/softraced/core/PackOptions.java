@@ -13,7 +13,7 @@ public final class PackOptions {
 
     /** Returns null for Iris' internal/no-shaderpack sentinels. */
     public static String normalizePackName(String name) {
-        if (name == null || name.isBlank() || name.equalsIgnoreCase("(internal)") || name.equalsIgnoreCase("OFF"))
+        if (name == null || name.isBlank() || name.equalsIgnoreCase("(internal)") || name.equalsIgnoreCase("OFF") || name.equalsIgnoreCase("(off)"))
             return null;
         return name;
     }

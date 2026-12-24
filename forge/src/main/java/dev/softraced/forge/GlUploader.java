@@ -60,6 +60,7 @@ final class GlUploader {
     private final int[] ids = new int[9];                          // GL ids by SSBO index (3..8 used)
     private final AtomicReference<Packed> pending = new AtomicReference<>();
     private volatile boolean ready, disabled, everUploaded;
+    private boolean reportedNoBuffers;                             // render thread: log the "no buffers" state once
     private volatile int epoch;
     // worker-side state (guarded by the engine lock)
     private int seenEpoch = -1, ticksSinceFull = 1000, frame;
@@ -69,12 +70,19 @@ final class GlUploader {
 
     boolean isLive() { return everUploaded && !disabled; }
     /** Forces a full re-upload (call with the engine lock held or from the render thread in single-thread mode). */
-    void invalidate() { pending.set(null); everUploaded = false; ready = false; disabled = false; lastHolder = null; epoch++; }
+    void invalidate() { reportedNoBuffers = false; pending.set(null); everUploaded = false; ready = false; disabled = false; lastHolder = null; epoch++; }
 
     /** Render thread: follows pipeline changes. Returns true when the pack's buffers are usable. */
     boolean syncHolder() {
         Object h = OculusBridge.holder();
-        if (h == null) { lastHolder = null; ready = false; everUploaded = false; return false; }
+        if (h == null) {
+            if (!reportedNoBuffers) {
+                reportedNoBuffers = true;
+                SoftracedForge.LOGGER.info("Shader pack is active but exposes no Softraced buffers yet - idle. If this persists, the pack has Softraced turned off or does not support it.");
+            }
+            lastHolder = null; ready = false; everUploaded = false; return false;
+        }
+        reportedNoBuffers = false;
         if (h != lastHolder) {
             lastHolder = h; disabled = false; everUploaded = false; pending.set(null); epoch++;
             ready = resolveBuffers(h);
