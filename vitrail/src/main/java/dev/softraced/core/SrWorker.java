@@ -14,6 +14,8 @@ public final class SrWorker {
     private volatile boolean running;
     private volatile Runnable job;
     private volatile Throwable lastFailure;
+    private String lastReported;                                    // worker thread: avoids logging one failure every period
+    private static final System.Logger LOG = System.getLogger("Softraced/worker");
     private final long periodMs;
 
     public SrWorker(long periodMs) { this.periodMs = periodMs; }
@@ -33,7 +35,7 @@ public final class SrWorker {
     /** Most recent unchecked failure reported by the coordinator, or null. */
     public Throwable lastFailure() { return lastFailure; }
 
-    public void clearFailure() { lastFailure = null; }
+    public void clearFailure() { lastFailure = null; lastReported = null; }
 
     /** Starts the thread if needed and sets the job to run (every period). */
     public synchronized void start(Runnable job) {
@@ -89,6 +91,11 @@ public final class SrWorker {
                         if (running) currentJob.run();
                     } catch (Throwable failure) {
                         lastFailure = failure;
+                        String summary = failure.toString();
+                        if (!summary.equals(lastReported)) {
+                            lastReported = summary;
+                            LOG.log(System.Logger.Level.WARNING, "Softraced background job failed; repeats of this error are not logged", failure);
+                        }
                         if (failure instanceof Error error) throw error;
                     } finally {
                         lock.unlock();
