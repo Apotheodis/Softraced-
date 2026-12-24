@@ -238,14 +238,8 @@ struct SrSky { vec3 sunDir; vec3 sunRadiance; vec3 skyRadiance; };
 
 vec3 srSkyAt(vec3 dir, SrSky sky) { return sky.skyRadiance * (0.35 + 0.65 * clamp(dir.y * 0.5 + 0.5, 0.0, 1.0)); }
 
-// Outgoing radiance of a diffuse voxel face hit by a GI ray.
-vec3 srShadeHit(SrHit h, vec3 hitPos, SrSky sky, float lightScale) {
-	uint id = srBlockId(h.voxel) & 0xFFFu;
-	if (srKindAt(h.voxel) == SR_KIND_PARTIAL) id = srShapes[id * uint(SR_SHAPE_STRIDE)] & 0xFFFu;   // PARTIAL voxels store a shape id; its palette id is in the shape table
-	SrPalEntry p = srPalette[id];
-	vec3 N = vec3(h.normal);
-	if (dot(N, N) < 0.5) return vec3(0.0);
-	N = normalize(N);
+// Diffuse albedo of the face(s) a ray hit. id = palette id, N = normalized hit normal.
+vec3 srHitAlbedo(SrHit h, uint id, vec3 N) {
 	uint cid = id;
 	// At simultaneous edge/corner crossings, blend every participating face
 	// instead of arbitrarily choosing the first non-zero normal axis.
@@ -257,8 +251,25 @@ vec3 srShadeHit(SrHit h, vec3 hitPos, SrSky sky, float lightScale) {
 	if (faceWeights.z > 0.0) albedo += srFaces[cid * 6u + (h.normal.z > 0 ? 4u : 5u)].rgb * faceWeights.z;
 	albedo /= max(faceWeightSum, 1e-6);
 	// material word (emission.w): floor = metalness*255, fract = roughness (older mods store plain roughness < 1 -> metalness 0)
-	float srMetal = floor(p.emission.w + 0.0001) / 255.0;
+	float srMetal = floor(srPalette[id].emission.w + 0.0001) / 255.0;
 	albedo *= 1.0 - 0.8 * srMetal;                                 // metals have little diffuse; they mostly reflect (handled by the pack's own reflections)
+	return albedo;
+}
+
+uint srHitPaletteId(SrHit h) {
+	uint id = srBlockId(h.voxel) & 0xFFFu;
+	if (srKindAt(h.voxel) == SR_KIND_PARTIAL) id = srShapes[id * uint(SR_SHAPE_STRIDE)] & 0xFFFu;   // PARTIAL voxels store a shape id; its palette id is in the shape table
+	return id;
+}
+
+// Outgoing radiance of a diffuse voxel face hit by a GI ray.
+vec3 srShadeHit(SrHit h, vec3 hitPos, SrSky sky, float lightScale) {
+	uint id = srHitPaletteId(h);
+	SrPalEntry p = srPalette[id];
+	vec3 N = vec3(h.normal);
+	if (dot(N, N) < 0.5) return vec3(0.0);
+	N = normalize(N);
+	vec3 albedo = srHitAlbedo(h, id, N);
 	vec3 P = hitPos + N * 0.02;
 	vec3 rad = p.emission.rgb;
 	float sunNdl = max(dot(N, sky.sunDir), 0.0);
@@ -378,6 +389,37 @@ vec3 srGIDir(vec3 N, vec3 Ng) {
 	return srCosineHemisphere(Ng);
 }
 
+#ifndef SR_GI_BOUNCES
+	#define SR_GI_BOUNCES 1
+#endif
+#if SR_GI_BOUNCES > 1
+// Extra diffuse bounces leaving the first GI hit, returned as outgoing radiance at that hit. Cosine sampling cancels the
+// cosine and 1/pi terms, so each bounce only multiplies the throughput by the albedo. From the second extra bounce on,
+// Russian roulette ends weak paths and divides survivors by their survival probability, which keeps the estimate unbiased.
+// Escaped rays add nothing: srShadeHit() already includes a skylight term at every surface.
+vec3 srGIExtraBounces(SrHit h, vec3 hitPos, SrSky sky, float maxDist, float lightScale) {
+	vec3 radiance = vec3(0.0);
+	vec3 throughput = vec3(1.0);
+	for (int bounce = 1; bounce < SR_GI_BOUNCES; bounce++) {
+		vec3 N = normalize(vec3(h.normal));
+		throughput *= srHitAlbedo(h, srHitPaletteId(h), N);
+		if (bounce > 1) {
+			float survive = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.05, 0.95);
+			if (srRand() >= survive) break;
+			throughput /= survive;
+		}
+		vec3 bounceOrigin = hitPos + N * 0.02;
+		vec3 dir = srCosineHemisphere(N);
+		h = srTrace(bounceOrigin, dir, maxDist);
+		if (!h.hit || all(equal(h.normal, ivec3(0)))) break;
+		hitPos = bounceOrigin + dir * h.t;
+		throughput *= srTransmittance(bounceOrigin, hitPos);       // tint from glass and water along this segment
+		radiance += throughput * srShadeHit(h, hitPos, sky, lightScale);
+	}
+	return radiance;
+}
+#endif
+
 // GI sample for ReSTIR GI: one cosine-weighted path segment, returns the hit point and the outgoing radiance there.
 // N = (normal-mapped) shading normal for the cosine weighting, Ng = geometric normal for the ray origin / horizon clamp.
 // A sky miss returns a far-away hit point (1e4 blocks) and the sky radiance.
@@ -402,6 +444,10 @@ bool srGISampleN(vec3 pos, vec3 N, vec3 Ng, SrSky sky, float maxDist, float ligh
 	hitPos = o + dir * h.t;
 	hitNormal = vec3(h.normal);
 	Lo = srShadeHit(h, o + dir * h.t, sky, lightScale);
+#if SR_GI_BOUNCES > 1
+	// Diffuse outgoing radiance does not depend on the viewer, so reservoirs can reuse it like single-bounce samples.
+	Lo += srGIExtraBounces(h, hitPos, sky, maxDist, lightScale);
+#endif
 	return true;
 }
 void srGISample(vec3 pos, vec3 N, SrSky sky, float maxDist, float lightScale, out vec3 hitPos, out vec3 Lo) {
