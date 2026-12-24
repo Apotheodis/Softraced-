@@ -315,6 +315,10 @@ def main() -> None:
         raise SystemExit("Invalid fresh GI self-hits must not seed the reservoir represented sample count")
     if "srTransmittance(o, hitPos)" in lighting_source or "srTransmittance(o, o + dir * maxDist)" in lighting_source:
         raise SystemExit("ReSTIR GI reservoirs must store outgoing radiance without source-receiver visibility baked in")
+    if "#define SR_GI_BOUNCES 1 " not in settings_source:
+        raise SystemExit("Multi-bounce GI is experimental and must stay off (1 bounce) by default")
+    if "throughput /= survive;" not in lighting_source:
+        raise SystemExit("GI Russian roulette must compensate surviving paths by their survival probability")
     if "srGiSoftClampW" in gi_source or "clamp(J, 0.1, 10.0)" in reservoir_source:
         raise SystemExit("ReSTIR GI must not hard-clamp reservoir weights or area Jacobians")
     if "float storedW = W;" not in gi_source:
