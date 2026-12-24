@@ -520,7 +520,8 @@ public final class SrEngine {
     public void setAsyncSnapshotProcessing(boolean enabled) { asyncSnapshotProcessing = enabled; }
 
 
-    private SceneState.LightRec templateFor(BlockData d) { return classify(d).lightTemplate(); }
+    /** Light only: used for held items every tick, so it must not build geometry or touch the palette. */
+    private SceneState.LightRec templateFor(BlockData d) { return d.air() ? null : lightFor(d); }
 
     private static final Map<String, float[]> DYES = Map.ofEntries(
             Map.entry("white", new float[]{.95f, .95f, .95f}), Map.entry("orange", new float[]{.85f, .45f, .1f}), Map.entry("magenta", new float[]{.7f, .2f, .7f}),
@@ -632,6 +633,22 @@ public final class SrEngine {
         return new GeometryInput(mask, overflowMask);
     }
 
+    /** Light emitted by a block: its definition if there is one, else an automatic emitter from its emission level. */
+    private SceneState.LightRec lightFor(BlockData d) {
+        SceneState.LightRec light = null;
+        if (lightDefs != null) {
+            var l = lightDefs.lookup(d.key(), d.stateKey());
+            if (l != null) light = new SceneState.LightRec(0, 0, 0, 0, l.radius(), l.r(), l.g(), l.b(), l.intensity(), false, l.traced());
+        }
+        // Emitters without a definition (modded lights, unlisted blocks): coloured from the block's own texture colours instead of
+        // staying dark (the pack replaces the lightmap block light by the traced one) or turning orange.
+        if (light == null && shouldCreateAutomaticEmitter(d.emission())) {
+            float[] ec = emitterColour(d);
+            light = new SceneState.LightRec(0, 0, 0, 0, 1.0f, ec[0], ec[1], ec[2], d.emission() * d.emission() * 0.87f, false, true);
+        }
+        return light;
+    }
+
     private Info classify(BlockData d) { return classify(d, null); }
 
     private Info classify(BlockData d, GeometryInput preparedGeometry) {
@@ -645,18 +662,7 @@ public final class SrEngine {
         boolean glass = path.contains("glass") || path.equals("ice") || path.equals("frosted_ice");
         int kind = (glass || water) ? VoxelGrid.TRANSLUCENT : (lava || d.opaqueCube()) ? VoxelGrid.OPAQUE : VoxelGrid.AIR;
 
-        // light
-        SceneState.LightRec light = null;
-        if (lightDefs != null) {
-            var l = lightDefs.lookup(d.key(), d.stateKey());
-            if (l != null) light = new SceneState.LightRec(0, 0, 0, 0, l.radius(), l.r(), l.g(), l.b(), l.intensity(), false, l.traced());
-        }
-        // Emitters without a definition (modded lights, unlisted blocks): coloured from the block's own texture colours instead of
-        // staying dark (the pack replaces the lightmap block light by the traced one) or turning orange.
-        if (light == null && shouldCreateAutomaticEmitter(d.emission())) {
-            float[] ec = emitterColour(d);
-            light = new SceneState.LightRec(0, 0, 0, 0, 1.0f, ec[0], ec[1], ec[2], d.emission() * d.emission() * 0.87f, false, true);
-        }
+        SceneState.LightRec light = lightFor(d);
 
         // colour
         float r = .5f, g = .5f, b = .5f, opacity = 1f;

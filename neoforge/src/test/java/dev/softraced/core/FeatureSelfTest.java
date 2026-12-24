@@ -766,6 +766,30 @@ public final class FeatureSelfTest {
         PlayerView enchantedPlayerView = new PlayerView(0, 0, 0, 0, 0, 1, null, null, true, false);
         check(!legacyPlayerView.mainHandEnchanted() && enchantedPlayerView.mainHandEnchanted()
                 && !enchantedPlayerView.offHandEnchanted(), "PlayerView preserves legacy construction and independent per-hand glint flags");
+        // ---- a held light needs its light template only, not voxel geometry ----
+        SrEngine holder = new SrEngine();
+        BlockData heldLantern = new BlockData("test:lantern", null, 15, false, false, false, -1, List.of(new double[]{.25, 0, .25, .75, .5, .75}));
+        int shapesBefore = holder.grid.shapes.count();
+        holder.tick(new FakeWorld(), new PlayerView(8, 8, 8, 0, 0, 1, heldLantern, null));
+        check(holder.scene.slots[0] != null && holder.grid.shapes.count() == shapesBefore,
+                "holding a light emits it without rasterizing or registering its shape");
+
+        // ---- a failing background job must be reported ----
+        java.util.logging.Logger workerLog = java.util.logging.Logger.getLogger("Softraced/worker");
+        CountDownLatch reported = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger reports = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.logging.Handler capture = new java.util.logging.Handler() {
+            @Override public void publish(java.util.logging.LogRecord r) { reports.incrementAndGet(); reported.countDown(); }
+            @Override public void flush() {}
+            @Override public void close() {}
+        };
+        workerLog.addHandler(capture); workerLog.setUseParentHandlers(false);
+        SrWorker failing = new SrWorker(5);
+        CountDownLatch jobRuns = new CountDownLatch(5);
+        failing.start(() -> { jobRuns.countDown(); throw new IllegalStateException("boom"); });
+        boolean ran = jobRuns.await(5, TimeUnit.SECONDS), logged = reported.await(1, TimeUnit.SECONDS);
+        failing.stop(); workerLog.removeHandler(capture);
+        check(ran && logged && reports.get() == 1, "a repeating worker failure is logged exactly once (logs=" + reports.get() + ")");
         System.out.println(fails == 0 ? "ALL PASSED" : fails + " FAILED");
         if (fails > 0) System.exit(1);
     }
