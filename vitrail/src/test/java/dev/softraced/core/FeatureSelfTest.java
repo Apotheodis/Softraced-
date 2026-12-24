@@ -69,6 +69,7 @@ public final class FeatureSelfTest {
                 "reads a player's RESTIR mode override from Iris options");
         check(PackOptions.normalizePackName("(internal)") == null
                         && PackOptions.normalizePackName("OFF") == null
+                        && PackOptions.normalizePackName("(off)") == null
                         && "Softraced.zip".equals(PackOptions.normalizePackName("Softraced.zip")),
                 "internal/no-pack Iris sentinels disable background Softraced work");
         SrEngine modeEngine = new SrEngine();
