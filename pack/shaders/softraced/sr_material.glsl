@@ -33,6 +33,12 @@ bool srMaterialSignatureMatches(vec4 a, vec4 b) {
         && max(max(delta.r, delta.g), delta.b) <= 0.08;
 }
 
+// Indirect light is stored without the receiver's albedo, so GI may share samples between texels of any colour.
+// Geometry tests stay with the caller; material class and reactive surfaces still separate histories.
+bool srGiSignatureMatches(vec4 a, vec4 b) {
+    return abs(a.a - b.a) <= (0.5 / 255.0);
+}
+
 vec4 srMaterialPrevious(ivec2 p, bool even) {
     return even ? imageLoad(sr_material_image, srPB(p)) : imageLoad(sr_material_image, srPA(p));
 }
@@ -44,6 +50,13 @@ bool srMaterialMatches(ivec2 previousPixel, bool even, ivec2 currentPixel) {
     return !srMaterialIsReactive(previous) && !srMaterialIsReactive(current)
         && abs(previous.a - current.a) <= (0.5 / 255.0)
         && max(max(delta.r, delta.g), delta.b) <= 0.08;
+}
+
+bool srGiMaterialMatches(ivec2 previousPixel, bool even, ivec2 currentPixel) {
+    vec4 previous = srMaterialPrevious(previousPixel, even);
+    vec4 current = srMaterialCurrent(currentPixel);
+    return !srMaterialIsReactive(previous) && !srMaterialIsReactive(current)
+        && srGiSignatureMatches(previous, current);
 }
 
 void srMaterialStore(ivec2 p, bool even, bool validSurface) {

@@ -72,7 +72,7 @@ vec3 srReconstructGi(ivec2 px, vec4 receiverRawDir) {
 		ivec2 gridSample = clamp(base + ivec2(x, y), ivec2(0), gridSize - 1);
 		ivec2 samplePx = srGiFullPixel(gridSample, screenSize);
 		vec4 sampleGi = imageLoad(sr_raw_gi_image, samplePx);
-		if (sampleGi.a <= 0.0 || !srSpatialMaterialMatches(receiverMaterial, samplePx)) continue;
+		if (sampleGi.a <= 0.0 || !srGiSignatureMatches(receiverMaterial, srMaterialCurrent(samplePx))) continue;
 		vec3 sampleNormal = SrDecodeNormal(texelFetch(colortex3, samplePx, 0).xy);
 		float normalAgreement = dot(receiverNormal, sampleNormal);
 		if (normalAgreement < 0.90) continue;
@@ -97,7 +97,7 @@ vec3 srReconstructGi(ivec2 px, vec4 receiverRawDir) {
 		ivec2 gridSample = clamp(nearestGrid + ivec2(x, y), ivec2(0), gridSize - 1);
 		ivec2 samplePx = srGiFullPixel(gridSample, screenSize);
 		vec4 sampleGi = imageLoad(sr_raw_gi_image, samplePx);
-		if (sampleGi.a <= 0.0 || !srSpatialMaterialMatches(receiverMaterial, samplePx)) continue;
+		if (sampleGi.a <= 0.0 || !srGiSignatureMatches(receiverMaterial, srMaterialCurrent(samplePx))) continue;
 		vec3 sampleNormal = SrDecodeNormal(texelFetch(colortex3, samplePx, 0).xy);
 		if (dot(receiverNormal, sampleNormal) < 0.90) continue;
 		float depthError = abs(sampleGi.a - receiverRawDir.a);
@@ -210,22 +210,27 @@ void main() {
 	for (int ky = -2; ky <= 2; ky++) for (int kx = -2; kx <= 2; kx++) {
 		if (kx == 0 && ky == 0) continue;
 		ivec2 q = clamp(px + ivec2(kx, ky), ivec2(0), size - 1);
-		if (!srSpatialMaterialMatches(centerMaterial, q)) continue;
+		vec4 qMaterial = srMaterialCurrent(q);
+		if (!srGiSignatureMatches(centerMaterial, qMaterial)) continue;
+		bool sameAlbedo = srMaterialSignatureMatches(centerMaterial, qMaterial); // direct light only
 		vec4 d = imageLoad(sr_raw_dir_image, q);
 		if (d.a <= 0.0) continue;
 		vec3 N1 = SrDecodeNormal(texelFetch(colortex3, q, 0).xy);
-		float w = atrousKernel[kx + 2] * atrousKernel[ky + 2]
+		float geometryWeight = atrousKernel[kx + 2] * atrousKernel[ky + 2]
 			* pow(max(dot(N0, N1), 0.0), 16.0)
 			* exp(-abs(d.a - rawDir.a) / (0.05 * rawDir.a + 0.05));
+		float w = geometryWeight;
 		#ifdef SR_DENOISE_SHADOW_WEIGHT
 			float l0 = srLumF(rawDir.rgb), l1 = srLumF(d.rgb);
 			w *= exp(-abs(l0 - l1) / (SR_SHADOW_WEIGHT * (max(l0, l1) + 0.03)));
 		#endif
 		w *= exp(-abs(srLumF(rawDir.rgb) - srLumF(d.rgb)) / (varianceSigma * 4.0 + 0.03));
-		sumDir += d.rgb * w; wsum += w;
-		if (w > 0.05) { minDir = min(minDir, d.rgb); maxDir = max(maxDir, d.rgb); }
+		if (sameAlbedo) {
+			sumDir += d.rgb * w; wsum += w;
+			if (w > 0.05) { minDir = min(minDir, d.rgb); maxDir = max(maxDir, d.rgb); }
+		}
 		vec3 giSample = imageLoad(sr_raw_gi_image, q).rgb;
-		float wg = w;
+		float wg = geometryWeight; // direct-light edge stops (shadows) must not limit GI smoothing
 		#ifdef SR_GI_SHARP
 			wg *= pow(max(dot(N0, N1), 0.0), 16.0);
 		#endif
@@ -252,7 +257,8 @@ void main() {
 	float blend = 1.0;                                    // weight of the new sample
 	vec4 histDir = vec4(0.0), histGi = vec4(0.0);
 	vec4 momentHistory = vec4(0.0);
-	bool sameSurface = false;
+	bool sameSurface = false, sameGiSurface = false;
+	float giBlend = 1.0;
 	float expectedDepth = length(prevView);
 	vec3 currentWorldNormal = normalize(mat3(gbufferModelViewInverse) * SrDecodeNormal(texelFetch(colortex3, px, 0).xy));
 	if (prevClip.w > 0.0 && all(greaterThan(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0)))) {
@@ -261,16 +267,22 @@ void main() {
 		histGi  = even ? imageLoad(sr_gi_image, srPB(pq))  : imageLoad(sr_gi_image, srPA(pq));
 		bool historyNormalValid;
 		vec3 previousWorldNormal = srPreviousNormal(pq, even, historyNormalValid);
-		sameSurface = srMaterialMatches(pq, even, px) && historyNormalValid && srHistoryDepthMatches(histDir.a, expectedDepth)
-				&& srHistoryDepthMatches(histGi.a, expectedDepth)
-				&& dot(previousWorldNormal, currentWorldNormal) >= 0.85;
-		if (sameSurface) {
+		bool geometryMatches = historyNormalValid && dot(previousWorldNormal, currentWorldNormal) >= 0.85;
+		sameSurface = geometryMatches && srMaterialMatches(pq, even, px) && srHistoryDepthMatches(histDir.a, expectedDepth)
+				&& srHistoryDepthMatches(histGi.a, expectedDepth);
+		sameGiSurface = geometryMatches && srGiMaterialMatches(pq, even, px) && srHistoryDepthMatches(histGi.a, expectedDepth);
+		if (sameSurface || sameGiSurface) {
 			momentHistory = even ? imageLoad(sr_moment_image, srPB(pq)) : imageLoad(sr_moment_image, srPA(pq));
 			float motionPixels = length((prevUv - (vec2(px) + 0.5) / screenSize) * screenSize);
 			float historyConfidence = SR_TEMPORAL * exp(-0.02 * motionPixels);
-			blend = 1.0 - historyConfidence;
-			histDir.rgb = srClampHistory(histDir.rgb, minDir, maxDir);
-			histGi.rgb = srClampHistory(histGi.rgb, minGi, maxGi);
+			if (sameSurface) {
+				blend = 1.0 - historyConfidence;
+				histDir.rgb = srClampHistory(histDir.rgb, minDir, maxDir);
+			}
+			if (sameGiSurface) {
+				giBlend = 1.0 - historyConfidence;
+				histGi.rgb = srClampHistory(histGi.rgb, minGi, maxGi);
+			}
 		}
 	}
 	vec3 outDir = mix(histDir.rgb, curDir, blend);
@@ -282,18 +294,17 @@ void main() {
 	float lumSlow = srLumF(outDir), lumFast = srLumF(fastDir);
 	float disagree = clamp(abs(lumSlow - lumFast) / (lumSlow + lumFast + 0.02) * 4.0, 0.0, 1.0);
 	outDir = mix(outDir, fastDir, disagree);
-	vec3 outGi  = mix(histGi.rgb,  curGi,  blend);
-	if (blend >= 1.0) { outDir = curDir; outGi = curGi; }
+	vec3 outGi  = mix(histGi.rgb,  curGi,  giBlend);
+	if (blend >= 1.0) outDir = curDir;
+	if (giBlend >= 1.0) outGi = curGi;
 
 	float dist = rawDir.a;
 	float curDirLum = srLumF(curDir);
 	float curGiLum = srLumF(curGi);
 	vec2 dirMoments = vec2(curDirLum, curDirLum * curDirLum);
 	vec2 giMoments = vec2(curGiLum, curGiLum * curGiLum);
-	if (blend < 1.0 && sameSurface) {
-		dirMoments = mix(momentHistory.rg, dirMoments, blend);
-		giMoments = mix(momentHistory.ba, giMoments, blend);
-	}
+	if (blend < 1.0 && sameSurface) dirMoments = mix(momentHistory.rg, dirMoments, blend);
+	if (giBlend < 1.0 && sameGiSurface) giMoments = mix(momentHistory.ba, giMoments, giBlend);
 	vec4 moments = vec4(dirMoments, giMoments);
 	if (even) imageStore(sr_dirf_image, srPA(px), vec4(fastDir, dist)); else imageStore(sr_dirf_image, srPB(px), vec4(fastDir, dist));
 	if (even) { imageStore(sr_dir_image, srPA(px), vec4(outDir, dist)); imageStore(sr_gi_image, srPA(px), vec4(outGi, dist)); }

@@ -42,11 +42,9 @@ vec4 srAtrousMaterialSignature(ivec2 p) {
     return vec4(albedo, materialClass);
 }
 
-bool srAtrousMaterialMatches(vec4 materialA, ivec2 b) {
-    vec4 materialB = srAtrousMaterialSignature(b);
+bool srAtrousAlbedoMatches(vec4 materialA, vec4 materialB) {
     vec3 delta = abs(materialA.rgb - materialB.rgb);
-    return abs(materialA.a - materialB.a) <= (0.5 / 255.0)
-        && max(max(delta.r, delta.g), delta.b) <= 0.08;
+    return max(max(delta.r, delta.g), delta.b) <= 0.08;
 }
 
 void main() {
@@ -92,7 +90,9 @@ void main() {
     for (int ky = -2; ky <= 2; ky++) for (int kx = -2; kx <= 2; kx++) {
         if (kx == 0 && ky == 0) continue;
         ivec2 q = clamp(px + ivec2(kx, ky) * SR_ATROUS_RADIUS, ivec2(0), size - 1);
-        if (!srAtrousMaterialMatches(centerMaterial, q)) continue;
+        vec4 qMaterial = srAtrousMaterialSignature(q);
+        if (abs(centerMaterial.a - qMaterial.a) > (0.5 / 255.0)) continue; // material class bounds both signals
+        bool sameAlbedo = srAtrousAlbedoMatches(centerMaterial, qMaterial);  // direct light only: GI has no albedo in it
         ivec2 historySamplePos = even ? srAtrousA(q) : srAtrousB(q);
         ivec2 scratchSamplePos = q;
         #ifdef SR_ATROUS_READ_SCRATCH
@@ -104,19 +104,22 @@ void main() {
         #endif
         if (sampleDir.a <= 0.0) continue;
         vec3 N1 = SrDecodeNormal(texelFetch(colortex3, q, 0).xy);
-        float w = kernel[kx + 2] * kernel[ky + 2]
+        float geometryWeight = kernel[kx + 2] * kernel[ky + 2]
             * pow(max(dot(N0, N1), 0.0), 24.0)
             * exp(-abs(sampleDir.a - centerDir.a) / (0.05 * centerDir.a + 0.05));
+        float w = geometryWeight;
         float dirSigma = max(0.04, 0.12 * (srAtrousLum(centerDir.rgb) + 0.02));
         w *= exp(-abs(srAtrousLum(centerDir.rgb) - srAtrousLum(sampleDir.rgb)) / dirSigma);
         #ifdef SR_DENOISE_SHADOW_WEIGHT
             w *= exp(-abs(srAtrousLum(centerDir.rgb) - srAtrousLum(sampleDir.rgb))
                 / (SR_SHADOW_WEIGHT * (max(srAtrousLum(centerDir.rgb), srAtrousLum(sampleDir.rgb)) + 0.03)));
         #endif
-        sumDir += sampleDir.rgb * w;
-        sumWeightDir += w;
+        if (sameAlbedo) {
+            sumDir += sampleDir.rgb * w;
+            sumWeightDir += w;
+        }
 
-        float wg = w;
+        float wg = geometryWeight; // direct-light edge stops must not limit GI smoothing
         #ifdef SR_GI_SHARP
             wg *= pow(max(dot(N0, N1), 0.0), 16.0);
         #endif
