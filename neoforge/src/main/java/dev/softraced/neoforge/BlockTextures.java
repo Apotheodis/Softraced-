@@ -68,6 +68,28 @@ final class BlockTextures {
         return result;
     }
 
+    /**
+     * Recolours an emitter from the baked particle sprite average, then BlockColors tint,
+     * then the map colour already stored on the block. Does not consult a vanilla block list.
+     */
+    static BlockData applyEmissiveColor(BlockData d, net.minecraft.world.level.block.state.BlockState state,
+                                        net.minecraft.client.multiplayer.ClientLevel level, net.minecraft.core.BlockPos pos) {
+        if (d == null || d.air() || d.emission() <= 0) return d;
+        int sprite = NeoForgeCompat.particleSpriteAverage(state, level, pos);
+        int texture = -1;
+        if (d.faceColors() != null && d.faceColors().length == 6) {
+            long r = 0, g = 0, b = 0;
+            for (int c : d.faceColors()) { r += (c >> 16) & 255; g += (c >> 8) & 255; b += c & 255; }
+            texture = (int) ((r / 6) << 16 | (g / 6) << 8 | (b / 6));
+        }
+        int source = sprite >= 0 ? sprite : texture;
+        int tint = NeoForgeCompat.blockTint(state, level, pos);
+        int rgb = dev.softraced.core.SrEmissiveColor.resolveRgb(source, tint, d.mapColor());
+        if (rgb < 0) return d;
+        int[] faces = new int[]{rgb, rgb, rgb, rgb, rgb, rgb};
+        return d.withTextures(faces, d.material());
+    }
+
     static BlockData apply(BlockData d) {
         if (d.air()) return d;
         Object[] t = CACHE.computeIfAbsent(d.key(), k -> new Object[]{TextureColors.faces(SOURCE, k), TextureColors.material(SOURCE, k)});

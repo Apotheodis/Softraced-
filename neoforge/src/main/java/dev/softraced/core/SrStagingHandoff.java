@@ -1,0 +1,37 @@
+package dev.softraced.core;
+
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BinaryOperator;
+
+/**
+ * Lock-free staging handoff between the background packer and the render thread.
+ *
+ * The producer publishes a prepared value with an atomic reference update. The consumer
+ * takes the published value with getAndSet(null). Neither side acquires the engine lock,
+ * so a render-thread SSBO upload cannot be skipped just because the worker holds that lock.
+ * A newer publication merges into a value the consumer has not taken yet.
+ */
+public final class SrStagingHandoff<T> {
+    private final AtomicReference<T> published = new AtomicReference<>();
+
+    /** Publishes {@code next}. When a previous value is still waiting, {@code merge} combines them. */
+    public void publish(T next, BinaryOperator<T> merge) {
+        if (next == null) return;
+        published.updateAndGet(old -> {
+            if (old == null || merge == null) return next;
+            T merged = merge.apply(old, next);
+            return merged == null ? next : merged;
+        });
+    }
+
+    public void publish(T next) { publish(next, null); }
+
+    /** Render thread: returns the latest published value, or null. Never blocks. */
+    public T take() { return published.getAndSet(null); }
+
+    public T peek() { return published.get(); }
+
+    public void clear() { published.set(null); }
+
+    public boolean hasPending() { return published.get() != null; }
+}

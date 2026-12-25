@@ -8,9 +8,15 @@
     "IrisComputeDispatchMixin",
     "SodiumWorldRendererMixin",
     "IrisShaderSourceProviderMixin2612",
-    "IrisSodiumCoreTransformerMixin2612"
+    "IrisSodiumCoreTransformerMixin2612",
+    "LevelRendererHooksMixin",
+    "ClientChunkCacheHooksMixin",
+    "SodiumSectionRebuildMixin",
+    "IrisPipelineLifecycleMixin",
+    "IrisReloadMixin"
   ],
   "injectors": {
     "defaultRequire": 0
-  }
+  },
+  "plugin": "dev.softraced.neoforge.mixin.SoftracedNeoForgeMixinPlugin"
 }
