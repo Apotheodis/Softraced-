@@ -27,6 +27,28 @@ public final class GraphicsBackendSupportReference {
         check(false, GraphicsBackendSupport.supportsDesktopTimerQueries(
                 "3.2 Mesa", "Mesa", "Mesa", "OpenGL", false, false), "missing timer-query API");
         System.out.println("Graphics backend compatibility reference checks passed.");
+        runIris263SourceRewriterReferenceIfPresent();
+    }
+
+    /**
+     * Runs the Iris 1.12.3 / Minecraft 26.3 source-rewriter regression test when that class exists.
+     * The rewriter lives in the 26.3 source set only, so the 1.21.11 profile skips it.
+     */
+    private static void runIris263SourceRewriterReferenceIfPresent() {
+        Class<?> reference;
+        try {
+            reference = Class.forName("dev.softraced.iris.IrisShaderSourceRewriter263Reference");
+        } catch (ClassNotFoundException absent) {
+            return;
+        }
+        try {
+            reference.getMethod("main", String[].class).invoke(null, (Object) new String[0]);
+        } catch (ReflectiveOperationException failure) {
+            Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+            if (cause instanceof RuntimeException runtime) throw runtime;
+            if (cause instanceof Error error) throw error;
+            throw new AssertionError("IrisShaderSourceRewriter263Reference failed", cause);
+        }
     }
 
     private static void check(boolean expected, boolean actual, String name) {
