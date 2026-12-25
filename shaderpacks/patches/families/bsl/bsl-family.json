@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "kind": "pipeline-adapter",
   "id": "org.softraced.adapter.bsl-family",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "family": "bsl_family",
-  "description": "BSL Shaders v8-v10 family: world0/world-1/world1 layout, program sources under program/*.glsl included from CRLF stage files. Lighting hook targets composite.fsh (first composite stage).",
+  "description": "BSL Shaders v8-v10 family: world0/world-1/world1 layout, program sources under program/*.glsl included from CRLF stage files. Wires GLSL-120-safe SR_COMPAT_COMPOSITE hook in composite.fsh + program/composite.glsl.",
   "detect": {
     "anyText": [
       "BSL Shaders",
@@ -24,6 +24,13 @@
       "composite.fsh"
     ]
   },
-  "gbufferAdapter": null,
+  "gbufferAdapter": "shaderpacks/patches/families/bsl/bsl-composite-hook.glsl",
+  "compositeCall": {
+    "files": [
+      "program/composite.glsl"
+    ],
+    "anchor": "/*DRAWBUFFERS:01*/",
+    "snippet": "color.rgb = srCompatApplyLighting(color.rgb, texCoord, frameCounter, z0);"
+  },
   "collisionPolicy": "fail"
 }
