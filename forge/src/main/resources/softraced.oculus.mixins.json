@@ -7,9 +7,17 @@
     "OculusProgramNameMixin",
     "OculusComputeDispatchMixin",
     "EmbeddiumWorldRendererMixin",
-    "OculusShaderSourceProviderMixin"
+    "OculusShaderSourceProviderMixin",
+    "LevelRendererHooksMixin",
+    "ClientChunkCacheHooksMixin",
+    "EmbeddiumSectionRebuildMixin",
+    "EmbeddiumSectionRebuildAltMixin",
+    "OculusPipelineLifecycleMixin",
+    "OculusReloadMixin"
   ],
   "injectors": {
     "defaultRequire": 0
-  }
+  },
+  "plugin": "dev.softraced.forge.mixin.SoftracedMixinPlugin",
+  "refmap": "softraced.refmap.json"
 }
