@@ -24,7 +24,7 @@ public final class SrSectionPriority {
         int best = -1;
         long bestDist = Long.MAX_VALUE;
         for (int col = 0; col < cols; col++) {
-            if (swept[col]) continue;
+            if (swept != null && swept[col]) continue;
             if (eligible != null && !eligible[col]) continue;
             int cx = originX + (col % wcols) * 8;
             int cz = originZ + (col / wcols) * 8;

@@ -49,17 +49,59 @@ tasks.named('jar', Jar).configure {
 
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 17 }
 
+// Generate the SRG refmap for Minecraft mixins (LevelRenderer / ClientChunkCache). Without it the production
+// (reobfuscated) Forge runtime cannot resolve official method names and the injections would silently miss.
+def softracedOfficialToSrg = layout.buildDirectory.file('refmap/official_to_srg.srg')
+tasks.register('softracedRefmapMappings') {
+    def out = softracedOfficialToSrg
+    def mappingProvider = { project.file("${project.gradle.gradleUserHomeDir}/caches/forge_gradle/minecraft_user_repo/de/oceanlabs/mcp/mcp_config/${minecraft_version}-20230612.114412/srg_to_official_${minecraft_version}.tsrg") }
+    outputs.file(out)
+    doLast {
+        def src = mappingProvider()
+        if (!src.exists()) {
+            src = fileTree(dir: "${project.gradle.gradleUserHomeDir}/caches/forge_gradle/minecraft_user_repo/de/oceanlabs/mcp/mcp_config", include: "**/srg_to_official_${minecraft_version}.tsrg").files.find { true }
+        }
+        if (src == null || !src.exists()) throw new GradleException('srg_to_official mappings not found for refmap generation')
+        def lines = []
+        def cls = null
+        src.eachLine { line ->
+            if (line.startsWith('tsrg2')) return
+            def parts = line.trim().split(' ')
+            if (!line.startsWith('\t')) { cls = parts[0] + ' ' + parts[1]; if (parts[0] != parts[1]) lines << 'CL: ' + parts[1] + ' ' + parts[0]; return }
+            if (parts[0].startsWith('(')) return
+            def c = cls.split(' ')
+            if (parts.length == 2) { lines << 'FD: ' + c[1] + '/' + parts[1] + ' ' + c[0] + '/' + parts[0]; return }
+            if (parts.length >= 3) { lines << 'MD: ' + c[1] + '/' + parts[2] + ' ' + parts[1] + ' ' + c[0] + '/' + parts[0] + ' ' + parts[1] }
+        }
+        def f = out.get().asFile
+        f.parentFile.mkdirs()
+        f.text = lines.join(System.lineSeparator())
+    }
+}
+tasks.named('compileJava', JavaCompile).configure {
+    dependsOn 'softracedRefmapMappings'
+    options.compilerArgs += [
+        '-AreobfSrgFile=' + softracedOfficialToSrg.get().asFile.absolutePath,
+        '-AoutRefMapFile=' + layout.buildDirectory.file('refmap/softraced.refmap.json').get().asFile.absolutePath,
+        '-AdefaultObfuscationEnv=searge'
+    ]
+}
+tasks.named('processResources', ProcessResources).configure {
+    dependsOn 'compileJava'
+    from(layout.buildDirectory.file('refmap/softraced.refmap.json'))
+}
+
 // Plain-main tests (no JUnit): ./gradlew selfTest (includes bundled light definitions)
 sourceSets { test { java { srcDir 'src/test/java' } } }
-['CoreSelfTest', 'FeatureSelfTest', 'PackSelfTest', 'RestirReference', 'RestirGiReference', 'TemporalFilterReference', 'TemporalMomentReference', 'ProposalSamplingReference', 'ReceiverProposalReference', 'GpuPassProfilerReference', 'OculusGpuProfilerReference', 'OculusShaderSourceRewriterReference', 'SoftracedConfigSelfTest', 'ForgeMtModdedSelfTest'].each { name ->
+['CoreSelfTest', 'FeatureSelfTest', 'PackSelfTest', 'RestirReference', 'RestirGiReference', 'TemporalFilterReference', 'TemporalMomentReference', 'ProposalSamplingReference', 'ReceiverProposalReference', 'GpuPassProfilerReference', 'OculusGpuProfilerReference', 'OculusShaderSourceRewriterReference', 'SoftracedConfigSelfTest', 'ForgeMtModdedSelfTest', 'ForgeHooksSelfTest'].each { name ->
     tasks.register("self${name}", JavaExec) {
         classpath = sourceSets.test.runtimeClasspath
-        mainClass = name == 'SoftracedConfigSelfTest' ? "dev.softraced.config." + name : name in ['OculusGpuProfilerReference', 'OculusShaderSourceRewriterReference'] ? "dev.softraced.forge.${name}" : "dev.softraced.core.${name}"
+        mainClass = name == 'ForgeHooksSelfTest' ? 'dev.softraced.forge.mixin.ForgeHooksSelfTest' : name == 'SoftracedConfigSelfTest' ? "dev.softraced.config." + name : name in ['OculusGpuProfilerReference', 'OculusShaderSourceRewriterReference'] ? "dev.softraced.forge.${name}" : "dev.softraced.core.${name}"
         workingDir = projectDir
     }
 }
 tasks.register('selfTest') {
-    dependsOn 'selfForgeMtModdedSelfTest', 'selfSoftracedConfigSelfTest', 'selfCoreSelfTest', 'selfFeatureSelfTest', 'selfPackSelfTest', 'selfRestirReference', 'selfRestirGiReference', 'selfTemporalFilterReference', 'selfTemporalMomentReference', 'selfProposalSamplingReference', 'selfReceiverProposalReference', 'selfGpuPassProfilerReference', 'selfOculusGpuProfilerReference', 'selfOculusShaderSourceRewriterReference'
+    dependsOn 'selfForgeHooksSelfTest', 'selfForgeMtModdedSelfTest', 'selfSoftracedConfigSelfTest', 'selfCoreSelfTest', 'selfFeatureSelfTest', 'selfPackSelfTest', 'selfRestirReference', 'selfRestirGiReference', 'selfTemporalFilterReference', 'selfTemporalMomentReference', 'selfProposalSamplingReference', 'selfReceiverProposalReference', 'selfGpuPassProfilerReference', 'selfOculusGpuProfilerReference', 'selfOculusShaderSourceRewriterReference'
 }
 tasks.named('selfPackSelfTest') { args '../pack/shaders/softraced_lights.json' }
 

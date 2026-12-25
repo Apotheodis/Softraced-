@@ -330,6 +330,16 @@ final class SoftracedClient {
                         dimensionKey, level.getMinBuildHeight(), level.getMaxBuildHeight(),
                         level.dimensionType().hasSkyLight(), level.dimensionType().hasCeiling(), level.dimensionType().ambientLight());
             }
+            if (SrHookRouter.consumeWorldReset()) {
+                // LevelRenderer.setLevel fired since the last tick. The identity check above already resets on a
+                // real level swap; this only records that the lifecycle hook is live.
+                if (hookWorldLogged.compareAndSet(false, true)) SoftracedForge.LOGGER.info("Softraced Minecraft world lifecycle hook active");
+            }
+            if (SrHookRouter.consumePipelineReload()) {
+                // Oculus rebuilt or destroyed its pipeline (shaderpack reload/switch): re-read pack options next.
+                optsTimer = 39;
+                if (hookPipelineLogged.compareAndSet(false, true)) SoftracedForge.LOGGER.info("Softraced Oculus pipeline lifecycle hook active");
+            }
             engine.dimension.update(dimensionKey, level.getMinBuildHeight(), level.getMaxBuildHeight(),
                     level.dimensionType().hasSkyLight(), level.dimensionType().hasCeiling(), level.dimensionType().ambientLight());
             String pack = activePack;
@@ -366,6 +376,14 @@ final class SoftracedClient {
                 engine.scene.enabled = active;
                 engine.setAsyncSnapshotProcessing(active);
                 if (active) engine.tick(new Level(level), view);
+                if (!hookDirtyLogged && (SrHookRouter.count(SrHookRouter.Source.MINECRAFT_SECTION) + SrHookRouter.count(SrHookRouter.Source.MINECRAFT_BLOCK) > 0
+                        || SrHookRouter.count(SrHookRouter.Source.EMBEDDIUM_REBUILD) > 0)) {
+                    hookDirtyLogged = true;
+                    SoftracedForge.LOGGER.info("Softraced dirty-section hooks active: minecraftSections={} minecraftBlocks={} chunkLoads={} embeddiumRebuilds={} oculusLevelBegins={}",
+                            SrHookRouter.count(SrHookRouter.Source.MINECRAFT_SECTION), SrHookRouter.count(SrHookRouter.Source.MINECRAFT_BLOCK),
+                            SrHookRouter.count(SrHookRouter.Source.MINECRAFT_CHUNK_LOAD), SrHookRouter.count(SrHookRouter.Source.EMBEDDIUM_REBUILD),
+                            SrHookRouter.count(SrHookRouter.Source.OCULUS_LEVEL_BEGIN));
+                }
             } // one inactive-scene publication; no recurring CPU work.
         } finally {
             worker.unlock();
@@ -393,6 +411,9 @@ final class SoftracedClient {
     private int lastLightingMode = -1;
     private boolean lastEnabled = true;
     private final SrWorker worker = new SrWorker(50);
+    private final java.util.concurrent.atomic.AtomicBoolean hookWorldLogged = new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicBoolean hookPipelineLogged = new java.util.concurrent.atomic.AtomicBoolean();
+    private boolean hookDirtyLogged;
 
 
     // ---------------------------------------------------------------- settings screen (K key, /softraced settings, Mods menu -> Config)
