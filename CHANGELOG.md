@@ -33,6 +33,7 @@ All notable changes to **Softraced** are documented in this file.
 - **Vitrail render-pass crash:** the Sodium terrain hook drained SSBO uploads inside Vitrail's open Vulkan render pass; `VitrailBridge` ends that pass before its transfer, so Vitrail crashed with `Cannot submit a renderpass if one hasn't been started!`. On Vitrail the terrain hook no longer drains uploads; the client tick does.
 - **Bundled pack rejected by Vitrail:** `iris.features.required` listed `TESSELLATION_SHADERS`, which Vitrail 0.13.0-beta does not serve, so nothing was drawn. Tessellation is now optional (`iris.features.optional`), and Iris keeps using it where available.
 - **Vitrail Sodium range:** kept at `>=0.9.0 <=0.9.2`; Sodium 0.9.4+mc26.2 crashes Vitrail 0.13.0-beta and is rejected by Iris 1.11.4.
+
 ### Repository Presentation & Hygiene
 
 - Rewrote `README.md` as a centered flagship overview with the temporary aperture icon, shields.io badges, highlights, a verified loader/target matrix, a Mermaid architecture overview, player and developer quick starts, and a documentation index.

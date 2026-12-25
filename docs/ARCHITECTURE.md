@@ -36,7 +36,7 @@ Hooked sources:
 
 All sources funnel into the lock-free `SrHookRouter`, which marks sections dirty for rescanning. At runtime the mod logs `Softraced dirty-section hooks active: ...` with per-source counters.
 
-On `main`, these hooks and the Multi-Threading v2 classes are present in the Fabric, NeoForge, and Forge modules. The `vitrail/` module does not contain `SrHookRouter`, `SrStagingHandoff`, `SrSectionPriority`, `SrDimensionProfile`, or `SrEmissiveColor` yet.
+These hooks and the Multi-Threading v2 classes are present in the Fabric (including the 26.2 Iris profile), NeoForge, Forge, and Vitrail modules. On Vitrail, the Sodium terrain hook does not drain SSBO uploads, because doing so inside Vitrail's open Vulkan render pass crashed the client; the client tick performs the upload instead (!29).
 
 ## 3. Multi-Threading v2 voxelizer
 

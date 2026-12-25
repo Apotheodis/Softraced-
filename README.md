@@ -19,7 +19,7 @@ Softraced is a client-side Minecraft Java mod that gives compatible Iris, Oculus
 
 Softraced is an independent project. It is **not affiliated with, endorsed by, or derived from** Photonics, Iris, Oculus, Sodium, Embeddium, Vitrail, or Euphoria Patches.
 
-> **Project status:** experimental, version `0.10.4`. Builds, self-tests, and headless Minecraft runtime checks (Mesa llvmpipe under Xvfb) passed in Wave 6 for the six Fabric, NeoForge, and Forge targets marked *Yes — Wave 6* below; see the Fabric 26.2 note for that target. Headless runtime proof is **not** visual-quality or hardware-GPU performance proof.
+> **Project status:** experimental, version `0.10.4`. Builds, self-tests, and headless Minecraft runtime checks (Mesa llvmpipe under Xvfb) passed for all eight targets in the matrix below (Wave 6 for six targets; the Fabric 26.2 Vitrail and Iris targets in !29). Headless runtime proof is **not** visual-quality or hardware-GPU performance proof.
 
 ---
 
@@ -43,14 +43,15 @@ Evidence: the Wave 6 headless runtime logs recorded on 2026-12-25. Every Wave 6 
 | Loader | Minecraft | Build JDK (bytecode) | Gradle wrapper | Shader loader (verified runtime) | Renderer (verified runtime) | Headless verified |
 | --- | --- | --- | --- | --- | --- | --- |
 | Fabric | 1.21.11 | 25 (21) | 9.9.0 | Iris 1.10.8 | Sodium 0.8.15 | Yes — Wave 6 |
+| Fabric | 26.2 | 25 (25) | 9.9.0 | Iris 1.11.4 (`fabric/` `-Ptarget262=true`, OpenGL) | Sodium 0.9.2 | Yes — !29 |
+| Fabric + Vitrail | 26.2 | 25 (25) | 9.9.0 | Vitrail 0.13.0-beta (native Vulkan) | Sodium 0.9.2 | Yes — !29 |
 | Fabric | 26.3 | 25 (25) | 9.9.0 | Iris 1.12.3 | Sodium 0.9.4 | Yes — Wave 6 |
 | Fabric | 26.4.1 | 25 (25) | 9.9.0 | Iris 1.12.5 | Sodium 0.9.4 | Yes — Wave 6 |
 | NeoForge 21.1.268 | 1.21.1 | 21 (21) | 9.9.0 | Iris 1.8.14-beta.1 | Sodium 0.8.15 | Yes — Wave 6 |
 | NeoForge 26.1.2.130 | 26.1.2 | 25 (25) | 9.9.0 | Iris 1.11.4 | Sodium 0.9.2 | Yes — Wave 6 |
 | Forge 47.3.0 | 1.20.1 | 17 (17) | 8.8 | Oculus 1.8.0 | Embeddium 0.3.31 | Yes — Wave 6 |
-| Fabric + Vitrail | 26.2 | 25 (25) | 9.9.0 | Vitrail 0.13.0-beta | Vitrail Vulkan path | Earlier smoke test only (see note) |
 
-**Fabric 26.2 note.** On `main` at the Wave 6 merge, the `vitrail/` module targets Fabric 26.2 on Vitrail Shaders. Its last recorded headless run predates Waves 4–6, and the `vitrail/` sources on `main` do not yet contain Multi-Threading v2, the guarded hooks, or the modded dimension/emissive classes. Fabric 26.2 support for Vitrail and Iris is being finished separately; this table will be updated from that work's verified results once it lands.
+**Fabric 26.2 note (!29).** Both 26.2 paths were verified headless with Fabric Loader 0.20.1, Fabric API 0.161.2+26.2, Sodium 0.9.2+mc26.2, and Mod Menu 20.0.5: exit `0`, shaderpack integration detected, dirty-section hooks active, and `Softraced SSBO upload submitted (7 buffers, 8220720 bytes)`. The Vitrail path ran on the Vulkan llvmpipe backend; the Iris path ran on OpenGL Mesa. Sodium 0.9.4+mc26.2 is not compatible with either path: it breaks Iris 1.11.4 and crashes Vitrail 0.13.0-beta during mixin application. The Vitrail module now includes Multi-Threading v2, modded dimensions and emissive colours, guarded Minecraft/Sodium hooks, and the Jade-style settings screen with Mod Menu.
 
 ## Architecture Overview
 
@@ -99,7 +100,8 @@ cd neoforge && ./gradlew clean selfTest build -Ptarget2612=true  # NeoForge 26.1
 cd fabric   && ./gradlew clean selfTest build -Ptarget12111=true # Fabric 1.21.11 (JDK 25 runtime, bytecode 21)
 cd fabric   && ./gradlew clean selfTest build                    # Fabric 26.3 (JDK 25)
 cd fabric   && ./gradlew clean selfTest build -Ptarget2641=true  # Fabric 26.4.1 (JDK 25)
-cd vitrail  && ./gradlew clean selfTest build -Pfabric_api_version=<Fabric API version for 26.2>  # Fabric 26.2 + Vitrail (JDK 25)
+cd vitrail  && ./gradlew clean selfTest build                    # Fabric 26.2 + Vitrail (JDK 25)
+cd fabric   && ./gradlew clean selfTest build -Ptarget262=true   # Fabric 26.2 + Iris 1.11.4 (JDK 25)
 ```
 
 Static checks from the repository root:
@@ -125,6 +127,7 @@ Light definitions use the native Softraced format in `shaders/softraced_lights.j
 ## Verification Status
 
 - Wave 6 headless runs passed for Fabric 1.21.11, 26.3, 26.4.1, NeoForge 1.21.1, 26.1.2, and Forge 1.20.1 with the dirty-section hooks active and 7 SSBOs (8,220,720 bytes) uploaded.
+- Fabric 26.2 headless runs (!29) passed for both Vitrail 0.13.0-beta (Vulkan llvmpipe) and Iris 1.11.4 (OpenGL) with Sodium 0.9.2, shaderpack integration detected, dirty-section hooks active, and 7 SSBOs (8,220,720 bytes) uploaded.
 - The NeoForge immutable-SSBO fix reduced `GL_INVALID_OPERATION` log lines from 134 to 0 on 1.21.1 and from 101 to 0 on 26.1.2.
 - Shaderpack compatibility: 9 of 24 matrix targets are headless-runtime verified; 0 of 24 have physical-GPU visual verification ([docs/COMPATIBILITY_MATRIX.md](docs/COMPATIBILITY_MATRIX.md)).
 - Not verified: rendered image quality, frame times on physical desktop GPUs, mobile launchers and MobileGL/MobileGlues renderers, and interactive clicking through the settings GUI.
@@ -160,7 +163,7 @@ Light definitions use the native Softraced format in `shaders/softraced_lights.j
 
 ## Repository Layout
 
-- `fabric/` — Fabric targets for 1.21.11, 26.3, and 26.4.1 (Iris)
+- `fabric/` — Fabric targets for 1.21.11, 26.3, and 26.4.1 (Iris), plus the 26.2 Iris profile in `fabric/src/262/` (`-Ptarget262=true`)
 - `neoforge/` — NeoForge targets for 1.21.1 and 26.1.2 (Iris)
 - `forge/` — Forge 1.20.1 (Oculus + Embeddium)
 - `vitrail/` — Fabric 26.2 on Vitrail Shaders

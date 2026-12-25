@@ -24,6 +24,7 @@ Install the JDK required by the target you are building, and use the loader's pi
 | Fabric 26.3 | `fabric/` | 25 | 9.9.0 |
 | Fabric 26.4.1 (`-Ptarget2641=true`) | `fabric/` | 25 | 9.9.0 |
 | Fabric 26.2 + Vitrail | `vitrail/` | 25 | 9.9.0 |
+| Fabric 26.2 + Iris (`-Ptarget262=true`) | `fabric/` | 25 | 9.9.0 |
 
 ```sh
 cd forge    && ./gradlew clean selfTest build
@@ -32,7 +33,8 @@ cd neoforge && ./gradlew clean selfTest build -Ptarget2612=true
 cd fabric   && ./gradlew clean selfTest build -Ptarget12111=true
 cd fabric   && ./gradlew clean selfTest build
 cd fabric   && ./gradlew clean selfTest build -Ptarget2641=true
-cd vitrail  && ./gradlew clean selfTest build -Pfabric_api_version=<Fabric API version for 26.2>
+cd vitrail  && ./gradlew clean selfTest build
+cd fabric   && ./gradlew clean selfTest build -Ptarget262=true
 ```
 
 The self-test suites validate voxel tracing, packed-buffer layouts, shape rasterization, configuration parsing, light selection, `.vox` handling, and ReSTIR math. They do not substitute for Minecraft, GPU, Iris, Oculus, Vitrail, or shader-driver testing.
