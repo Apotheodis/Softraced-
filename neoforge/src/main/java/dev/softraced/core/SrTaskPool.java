@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * resource manager, texture, or graphics API.
  */
 public final class SrTaskPool implements AutoCloseable {
-    private static final SrTaskPool SHARED = new SrTaskPool(defaultWorkerCount(), 128, false);
+    private static final SrTaskPool SHARED = new SrTaskPool(automaticWorkerCount(), 128, false);
     private final ThreadPoolExecutor executor;
     private final boolean closeable;
     private final AtomicInteger activeTasks = new AtomicInteger();
@@ -55,14 +55,39 @@ public final class SrTaskPool implements AutoCloseable {
         executor.allowCoreThreadTimeOut(true);
     }
 
-    private static int defaultWorkerCount() {
-        return Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
+    /** Automatic CPU preparation worker count: 1..4 depending on available processors (mobile-safe on low-core CPUs). */
+    public static int automaticWorkerCount() {
+        return automaticWorkerCount(Runtime.getRuntime().availableProcessors());
+    }
+
+    /**
+     * Automatic sizing for the shared CPU preparation pool.
+     * Low-core and mobile CPUs keep a single Softraced worker so the render thread and
+     * Sodium chunk builders retain headroom. Larger machines scale up to 4.
+     */
+    public static int automaticWorkerCount(int processors) {
+        int cores = Math.max(1, processors);
+        if (cores <= 4) return 1;          // phones / low-core: leave cores for chunk builders
+        if (cores <= 6) return 2;
+        if (cores <= 8) return 3;
+        return Math.min(4, cores - 4);     // reserve render + chunk-builder headroom
+    }
+
+    /** Reused per calling thread so repeated batches do not allocate wrapper lists every call. */
+    private final ThreadLocal<BatchScratch> scratch = ThreadLocal.withInitial(BatchScratch::new);
+
+    private static final class BatchScratch {
+        final ArrayList<Callable<Object>> measured = new ArrayList<>();
+        final ArrayList<Object> results = new ArrayList<>();
     }
 
     /** Runs independent CPU tasks and returns results in submission order. */
+    @SuppressWarnings("unchecked")
     public <T> List<T> invokeAll(List<? extends Callable<T>> tasks) {
         if (tasks == null || tasks.isEmpty()) return List.of();
-        List<Callable<T>> measuredTasks = new ArrayList<>(tasks.size());
+        BatchScratch slot = scratch.get();
+        List<Callable<T>> measuredTasks = (List<Callable<T>>) (List<?>) slot.measured;
+        measuredTasks.clear();
         for (Callable<T> task : tasks) measuredTasks.add(() -> {
             int active = activeTasks.incrementAndGet();
             peakConcurrentTasks.accumulateAndGet(active, Math::max);
@@ -76,7 +101,8 @@ public final class SrTaskPool implements AutoCloseable {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while waiting for Softraced CPU tasks", interrupted);
         }
-        List<T> results = new ArrayList<>(futures.size());
+        List<T> results = (List<T>) (List<?>) slot.results;
+        results.clear();
         for (Future<T> future : futures) {
             try {
                 results.add(future.get());
@@ -97,7 +123,8 @@ public final class SrTaskPool implements AutoCloseable {
                     "CPU preparation pool: workers={0}, peakConcurrentTasks={1}, completedTasks={2}, queuedTasks={3}",
                     workerCount(), peakConcurrentTaskCount(), completedTaskCount(), queuedTaskCount());
         }
-        return results;
+        // Copy out: the scratch list is reused by the next batch on this thread.
+        return new ArrayList<>(results);
     }
 
     public int workerCount() { return executor.getCorePoolSize(); }
