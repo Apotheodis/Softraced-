@@ -202,8 +202,10 @@ public final class GpuUploader {
         });
     }
 
-    /** Render thread: uploads whatever the worker published. */
+    /** Render thread: uploads whatever the worker published, deferring if a RenderPass is currently open. */
     public void uploadPending() {
+        if (disabled || !ready || pending.get() == null) return;
+        if (!IrisBridge.canWriteNow()) return;
         Packed p = pending.getAndSet(null);
         if (p != null && p.epoch == epoch && ready && !disabled) upload(p);
     }
