@@ -94,7 +94,7 @@ public final class GpuUploader {
 
 
     private ShaderStorageBufferHolder lastHolder;
-    private final AtomicReference<Packed> pending = new AtomicReference<>();
+    private final SrStagingHandoff<Packed> pending = new SrStagingHandoff<>();
     private volatile boolean ready, disabled, everUploaded;
     private volatile int epoch;
     // worker-side state (guarded by the engine lock)
@@ -105,7 +105,7 @@ public final class GpuUploader {
 
     public boolean isLive() { return everUploaded && !disabled; }
     /** Forces a full re-upload (call with the engine lock held or from the render thread in single-thread mode). */
-    public void invalidate() { inactiveScenePublished = false;  pending.set(null); everUploaded = false; ready = false; disabled = false; lastHolder = null; epoch++; }
+    public void invalidate() { inactiveScenePublished = false;  pending.clear(); everUploaded = false; ready = false; disabled = false; lastHolder = null; epoch++; }
 
     /** Render thread: follows pipeline changes. Returns true when the pack's buffers are usable. */
     public boolean syncHolder() {
@@ -113,7 +113,7 @@ public final class GpuUploader {
         try { h = IrisBridge.holder(); } catch (Throwable t) { disableOnce("Iris API unavailable: " + t); return false; }
         if (h == null) { lastHolder = null; ready = false; everUploaded = false; return false; }
         if (h != lastHolder) {
-            lastHolder = h; disabled = false; everUploaded = false; pending.set(null); epoch++;
+            lastHolder = h; disabled = false; everUploaded = false; pending.clear(); epoch++;
             ready = sizesMatch(h);
             if (!ready) disabled = true;
         }
@@ -185,7 +185,7 @@ public final class GpuUploader {
     /** Worker thread: hands a packed set to the render thread (merging with one it has not picked up yet). */
     public void publish(Packed p) {
         if (p == null || p.epoch != epoch) return;
-        pending.updateAndGet(old -> {
+        pending.publish(p, (old, incoming) -> {
             if (p.epoch != epoch) return old;
             if (old == null || old.epoch != p.epoch) { p.publishedNanos = System.nanoTime(); return p; }
             p.publishedNanos = old.publishedNanos == 0L ? System.nanoTime() : old.publishedNanos;
@@ -204,12 +204,12 @@ public final class GpuUploader {
 
     /** Render thread: uploads whatever the worker published, deferring if a RenderPass is currently open. */
     public void uploadPending() {
-        if (disabled || !ready || pending.get() == null) return;
+        if (disabled || !ready || pending.peek() == null) return;
         dev.softraced.config.SoftracedConfig ext = dev.softraced.config.SoftracedConfig.active();
         if (!ext.enabled && !masterToggleBypass) return;
         if (ext.deferSsboOutsideRenderPass && !IrisBridge.canWriteNow()) return;
         if (!ext.deferSsboOutsideRenderPass && !com.mojang.blaze3d.systems.RenderSystem.isOnRenderThread()) return;
-        Packed p = pending.getAndSet(null);
+        Packed p = pending.take();
         if (p != null && p.epoch == epoch && ready && !disabled) upload(p);
     }
 
@@ -306,7 +306,7 @@ public final class GpuUploader {
 
     private void requeue(Packed rest) {
         if (rest == null) return;
-        pending.updateAndGet(old -> {
+        pending.publish(rest, (old, incoming) -> {
             if (old == null || old.epoch != rest.epoch) return rest;
             for (int i = 0; i < rest.data.length; i++) if (rest.data[i] != null && old.data[i] == null) old.data[i] = rest.data[i];
             for (GpuPacker.BufferUpdate u : rest.updates) if (old.data[u.bufferIndex()] == null) old.updates.add(u);
@@ -329,9 +329,9 @@ public final class GpuUploader {
         Packed p = new Packed();
         p.data[SrLayout.BUF_SCENE] = GpuPacker.scene(engine.scene);
         p.epoch = epoch;
-        pending.set(p);
+        pending.publish(p);
         uploadPendingIgnoringMasterToggle();
-        if (pending.get() == null) inactiveScenePublished = true;
+        if (pending.peek() == null) inactiveScenePublished = true;
     }
 
     private void uploadPendingIgnoringMasterToggle() {
