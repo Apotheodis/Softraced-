@@ -1,19 +1,26 @@
 // Softraced ReSTIR pass 1: initial light candidates + depth/normal/light-identity-validated temporal reuse.
 //   sr_res_a/b (rgba32f) ping-pong by frame parity; the current frame writes the parity that matches frameCounter & 1.
 layout (local_size_x = 8, local_size_y = 8) in;
-const vec2 workGroupsRender = vec2(1.0, 1.0);
 
 #include "/lib/Head/Common.inc"
+#if SR_EFFECTIVE_LIGHTING_SCALE == 50
+const vec2 workGroupsRender = vec2(0.5, 0.5);
+#elif SR_EFFECTIVE_LIGHTING_SCALE == 75
+const vec2 workGroupsRender = vec2(0.75, 0.75);
+#else
+const vec2 workGroupsRender = vec2(1.0, 1.0);
+#endif
 uniform vec2 screenSize;
-
-// History images hold both ping-pong halves side by side (A: x in [0,W), B: x in [W,2W)); old Oculus/Iris allow only 16 images per pack.
-ivec2 srPA(ivec2 p) { return p; }
-ivec2 srPB(ivec2 p) { return p + ivec2(int(screenSize.x), 0); }
 
 #if defined SR_IN_USE && defined SR_RESTIR
 
 layout (rgba32f) uniform image2D sr_res_image;
 layout (rgba16f) uniform image2D sr_dir_image;
+
+#include "/softraced/sr_lighting_scale.glsl"
+// History images hold both ping-pong halves side by side (A: x in [0,W), B: x in [W,2W)); old Oculus/Iris allow only 16 images per pack.
+ivec2 srPA(ivec2 p) { return p; }
+ivec2 srPB(ivec2 p) { return p + ivec2(srBufferSize().x, 0); }
 uniform sampler2D depthtex1;
 uniform sampler2D colortex3;
 uniform mat4 gbufferProjectionInverse;
@@ -31,7 +38,8 @@ uniform int frameCounter;
 
 void main() {
 	ivec2 px = ivec2(gl_GlobalInvocationID.xy);
-	if (any(greaterThanEqual(px, ivec2(screenSize)))) return;
+	ivec2 size = srBufferSize();
+	if (any(greaterThanEqual(px, size))) return;
 	bool even = (frameCounter & 1) == 0;
 	vec3 currentForward = normalize(mat3(gbufferModelViewInverse) * vec3(0.0, 0.0, -1.0));
 	vec3 previousForward = normalize(transpose(mat3(gbufferPreviousModelView)) * vec3(0.0, 0.0, -1.0));
@@ -57,7 +65,7 @@ void main() {
 		bool reusableHistory = false;
 		SrReservoir prev = srResEmpty();
 		if (!cameraCut && prevClip.w > 0.0 && all(greaterThan(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0)))) {
-			ivec2 pq = ivec2(prevUv * screenSize);
+			ivec2 pq = clamp(ivec2(prevUv * vec2(size)), ivec2(0), size - 1);
 			prev = srResLoad(even ? imageLoad(sr_res_image, srPB(pq)) : imageLoad(sr_res_image, srPA(pq)));
 			vec4 history = even ? imageLoad(sr_dir_image, srPB(pq)) : imageLoad(sr_dir_image, srPA(pq));
 			float expectedDepth = length(prevView);

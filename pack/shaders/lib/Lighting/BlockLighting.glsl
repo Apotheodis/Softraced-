@@ -123,7 +123,12 @@ GetBlocklightFalloff(mcLightmap.r);
 			#if defined IS_NETHER
 				srBlocklight *= metalMask;
 			#endif
-			sceneData += srBlocklight * 4.0 * TORCHLIGHT_BRIGHTNESS;   // 4.0 = exposure match, tune with SR_LIGHT_SCALE
+			// Roughness-aware specular/sheen response so smooth/wet/metallic surfaces catch soft
+			// grazing highlights from Softraced block lights without breaking diffuse energy balance.
+			float srSmooth = clamp(1.0 - material.roughness, 0.0, 1.0);
+			float srFresnel = pow(clamp(1.0 - NdotV, 0.0, 1.0), 4.0);
+			float srSpecBoost = 1.0 + srSmooth * srSmooth * (0.12 + 0.35 * srFresnel);
+			sceneData += srBlocklight * (4.0 * TORCHLIGHT_BRIGHTNESS * srSpecBoost);   // 4.0 = exposure match, tune with SR_LIGHT_SCALE
 		}
 	}
 #else

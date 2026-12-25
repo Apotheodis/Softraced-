@@ -10,8 +10,14 @@
 #define SR_ATROUS_PASS 2
 #endif
 layout (local_size_x = 8, local_size_y = 8) in;
-const vec2 workGroupsRender = vec2(1.0, 1.0);
 #include "/lib/Head/Common.inc"
+#if SR_EFFECTIVE_LIGHTING_SCALE == 50
+const vec2 workGroupsRender = vec2(0.5, 0.5);
+#elif SR_EFFECTIVE_LIGHTING_SCALE == 75
+const vec2 workGroupsRender = vec2(0.75, 0.75);
+#else
+const vec2 workGroupsRender = vec2(1.0, 1.0);
+#endif
 uniform vec2 screenSize;
 
 #ifdef SR_IN_USE
@@ -20,6 +26,7 @@ layout (rgba16f) uniform image2D sr_dir_image;
 layout (rgba16f) uniform image2D sr_gi_image;
 layout (rgba16f) uniform image2D sr_raw_dir_image;
 layout (rgba16f) uniform image2D sr_raw_gi_image;
+#include "/softraced/sr_lighting_scale.glsl"
 uniform sampler2D depthtex1;
 uniform sampler2D colortex3;
 uniform sampler2D colortex6;
@@ -33,12 +40,13 @@ uniform int frameCounter;
 #include "/program/Softraced_pixel.inc"
 
 ivec2 srAtrousA(ivec2 p) { return p; }
-ivec2 srAtrousB(ivec2 p) { return p + ivec2(int(screenSize.x), 0); }
+ivec2 srAtrousB(ivec2 p) { return p + ivec2(srBufferSize().x, 0); }
 float srAtrousLum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
 vec4 srAtrousMaterialSignature(ivec2 p) {
-    float materialClass = floor(texelFetch(colortex7, p, 0).z * 255.0 + 0.5) / 255.0;
-    vec3 albedo = SRGBtoLinear(texelFetch(colortex6, p, 0).rgb);
+    ivec2 gp = srLightToFullPx(p, srBufferSize());
+    float materialClass = floor(texelFetch(colortex7, gp, 0).z * 255.0 + 0.5) / 255.0;
+    vec3 albedo = SRGBtoLinear(texelFetch(colortex6, gp, 0).rgb);
     return vec4(albedo, materialClass);
 }
 
@@ -49,7 +57,7 @@ bool srAtrousAlbedoMatches(vec4 materialA, vec4 materialB) {
 
 void main() {
     ivec2 px = ivec2(gl_GlobalInvocationID.xy);
-    ivec2 size = ivec2(screenSize);
+    ivec2 size = srBufferSize();
     if (any(greaterThanEqual(px, size))) return;
     if (SR_ATROUS_PASS > SR_SVGF_PASSES) return;
     bool even = (frameCounter & 1) == 0;
@@ -81,7 +89,7 @@ void main() {
     }
 
     vec4 centerMaterial = srAtrousMaterialSignature(px);
-    vec3 N0 = SrDecodeNormal(texelFetch(colortex3, px, 0).xy);
+    vec3 N0 = SrDecodeNormal(texelFetch(colortex3, srLightToFullPx(px, size), 0).xy);
     vec3 sumDir = centerDir.rgb;
     vec3 sumGi = centerGi.rgb;
     float sumWeightDir = 1.0;
@@ -103,7 +111,7 @@ void main() {
             vec4 sampleGi = imageLoad(sr_gi_image, historySamplePos);
         #endif
         if (sampleDir.a <= 0.0) continue;
-        vec3 N1 = SrDecodeNormal(texelFetch(colortex3, q, 0).xy);
+        vec3 N1 = SrDecodeNormal(texelFetch(colortex3, srLightToFullPx(q, size), 0).xy);
         float geometryWeight = kernel[kx + 2] * kernel[ky + 2]
             * pow(max(dot(N0, N1), 0.0), 24.0)
             * exp(-abs(sampleDir.a - centerDir.a) / (0.05 * centerDir.a + 0.05));

@@ -197,8 +197,7 @@ previous unconditional allocation.
 | Photonics Parity preset | 3 | yes | 200 | 395.508 MiB | 175.781 MiB |
 
 Savings for every one-round ReSTIR configuration: 16 bytes/pixel, which is
-31.641 MiB at 1920x1080 and 14.062 MiB at 1280x720 (8.0% of the previous
-ReSTIR image budget).
+31.641 MiB at 1920x1080 and 14.062 MiB at 1280x720 (8.0% of the previousReSTIR image budget).
 
 | Run | Exit | Wall | Integration detected | SSBO upload | `sr_spatial_res` in preprocessed properties | Declaration in spatial dumps | Shader compile/link failures |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -229,3 +228,39 @@ it appears in BASIC as well and is not a shader error.
   throughput by `clamp(albedo, 0, 1)`, so a palette albedo above 1 cannot add
   energy. Multi-bounce remains off by default (`SR_GI_BOUNCES 1`).
 - Visual quality of both changes is `[UNTESTED]` on physical GPUs.
+
+## 7. Wave 5: Adjustable Lower-Resolution Lighting + Bilateral Upscaler
+
+`SR_LOW_RES_LIGHTING` (enabled by default) and `SR_LIGHTING_SCALE` (`50`, `75`
+default, `100`) scale all 11 Softraced compute dispatches (`workGroupsRender`)
+across trace, ReSTIR direct/spatial/GI, temporal filter, and SVGF à-trous, then
+reconstruct full-resolution lighting in `deferred5.fsh` via
+`pack/shaders/softraced/sr_upscale.glsl` (2×2 depth- and normal-aware bilateral
+upsampling with a 3×3 silhouette fallback, and a zero-overhead exact `texelFetch`
+fast path when `SR_LIGHTING_SCALE == 100` or `SR_LOW_RES_LIGHTING` is off).
+
+### Pixel-dispatch, ray-count, and active working-set bandwidth savings
+
+Static image declarations in `shaders.properties` remain at full size to preserve
+the 17-declaration / 16-active-image Iris & Oculus binding contract
+(`scripts/validate_shaderpack_bindings.py`), while active compute threads, ray
+dispatches, and per-frame read/write working-set bandwidth scale quadratically
+by `(SR_LIGHTING_SCALE / 100)²`:
+
+| Lighting Scale | Active Pixels (1920×1080) | Active Pixels (1280×720) | Compute Dispatches & Rays vs Native | Active Working-Set Bandwidth vs Native | Static Allocated VRAM (1080p, BASIC / ReSTIR-1r / Parity) |
+| --- | --- | --- | --- | --- | --- |
+| `50%` (Half-Res) | 960×540 (518,400 px) | 640×360 (230,400 px) | **25.0%** (4.00× fewer rays) | **-75.0%** | 316.41 / 363.87 / 395.51 MiB |
+| `75%` (Balanced, **default**) | 1440×810 (1,166,400 px) | 960×540 (518,400 px) | **56.25%** (~1.78× fewer rays) | **-43.75%** | 316.41 / 363.87 / 395.51 MiB |
+| `100%` (Native Full-Res) | 1920×1080 (2,073,600 px) | 1280×720 (921,600 px) | **100.0%** (1.00× baseline) | **0.0%** | 316.41 / 363.87 / 395.51 MiB |
+
+### Wave 5 sequential headless Minecraft verification (5/5 passed, `-Xmx2G`)
+
+| Run | Loader & Renderer | Mode & Scale | Exit | Wall | Patched `workGroupsRender` | SSBO Upload | Errors |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `f12111-basic-75` | Fabric 1.21.11 + Iris 1.10.8 | BASIC, 75% (default) | 0 | 59 s | `vec2(0.75, 0.75)` | 7 buffers, 8220720 bytes | 0 |
+| `f12111-restir-75` | Fabric 1.21.11 + Iris 1.10.8 | ReSTIR, 75% (default) | 0 | 134 s | `vec2(0.75, 0.75)` | 7 buffers, 8220720 bytes | 0 |
+| `f12111-restir-100` | Fabric 1.21.11 + Iris 1.10.8 | ReSTIR, 100% Native | 0 | 136 s | `vec2(1.0, 1.0)` | 7 buffers, 8220720 bytes | 0 |
+| `f263-basic-75` | Fabric 26.3 + Iris 1.12.3 | BASIC, 75% (default) | 0 | 66 s | `vec2(0.75, 0.75)` | 7 buffers, 8220720 bytes (+ Iris 26.3 source-provider) | 0 |
+| `f263-restir-75` | Fabric 26.3 + Iris 1.12.3 | ReSTIR, 75% (default) | 0 | 113 s | `vec2(0.75, 0.75)` | 7 buffers, 8220720 bytes (+ Iris 26.3 source-provider) | 0 |
+
+Real GPU frame-time speedup and visual edge-quality comparison at 50% / 75% / 100% remain `[UNTESTED - requires desktop/mobile GPU]`.

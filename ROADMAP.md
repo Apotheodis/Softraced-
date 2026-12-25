@@ -197,8 +197,7 @@ Softraced should scale across low-, medium-, and high-performance GPUs:
   asynchronous query rings, and convert Vulkan ticks with the device period.
   CI and in-game runtime validation are still required.
 - [x] Implement a Vitrail 26.2 native-Vulkan timestamp-query adapter. It
-  brackets the actual `vkCmdDispatch` instruction in Vitrail's compute pass,
-  classifies the shader by its logical path, and asynchronously polls a bounded
+  brackets the actual `vkCmdDispatch` instruction in Vitrail's compute pass,  classifies the shader by its logical path, and asynchronously polls a bounded
   RenderPearl query pool. Device timestamp ticks are converted using the GPU's
   reported timestamp period. CI and in-game hook/query validation remain pending.
 - [x] Add an Oculus 1.8.0 / Forge 1.20.1 OpenGL timestamp-query adapter foundation. It captures logical compute program names, brackets the actual compute dispatch method, and polls a bounded query ring asynchronously. CI and in-game hook/query validation remain pending.
@@ -305,9 +304,7 @@ high-quality configuration with 32 candidates, three spatial reuse rounds,
 five neighbors per round, and five SVGF iterations. It remains opt-in pending
 GPU profiling and visual validation.
 
-- [ ] Investigate adaptive allocation and mobile-specific alternatives for the
-  extra full-resolution reservoir buffer, which can consume approximately
-  31.6 MiB at 1080p, before making this configuration the default.
+- [x] Conditional allocation of `sr_spatial_res` merged in `!19` (Wave 4): skips the 31.64 MiB (1080p) intermediate spatial reservoir on Mobile / Low-VRAM and 1-round Custom ReSTIR while keeping it allocated for 2–3 spatial rounds and Photonics Parity (`[VERIFIED]` in Iris `preprocessed.properties` and headless MC).
 
 ## 12. Softraced Compatibility Engine architecture
 
@@ -326,14 +323,33 @@ Iris/Oculus/Vitrail shaderpacks (see `docs/SHADERPACK_INJECTION_ARCHITECTURE.md`
 
 Recommended order:
 
-1. [ ] Fix the Sildur properties-injection problem.
-2. [ ] Retest PR #157 with actual SSBO upload assertions.
-3. [ ] Diagnose the Iris 26.3 runtime timeout in PR #151.
-4. [ ] Extend automatic source transformations to additional shaderpack families.
-5. [ ] Implement reusable pipeline adapters.
-6. [ ] Expand the compatibility matrix across the original 24 shaderpack targets.
-7. [ ] Validate visual output and stability separately from successful compilation.
+1. [x] Fix the Sildur properties-injection problem (`!6`–`!10`, `[VERIFIED]` on headless MC).
+2. [x] Retest with actual SSBO upload assertions (`7 buffers, 8220720 bytes`, `!10` + `!12` CI assertions, `[VERIFIED]`).
+3. [x] Diagnose and fix the Iris 26.3 runtime timeout (`!9`, `Iris 26.3 source-provider injection active`, `[VERIFIED]` on BASIC & ReSTIR).
+4. [x] Extend automatic source transformations to additional shaderpack families (`!11` Compatibility Engine + `!14` SSBO collision remapping & BSL composite hook, `[VERIFIED]`).
+5. [x] Implement reusable pipeline adapters (7 family adapters under `shaderpacks/patches/families/`, `!11` / `!14`, `[VERIFIED]`).
+6. [x] Expand the compatibility matrix across the 24 shaderpack targets (`!14` + `!19` Wave 4: `8/24` headless MC + Iris runtime verified in `docs/COMPATIBILITY_MATRIX.md`; remaining 16/24 and physical GPU visual proof still open).
+7. [ ] Validate visual output and stability on physical desktop and mobile GPUs separately from headless compilation/runtime proof (`[UNTESTED - requires desktop/mobile GPU]`).
 
 Successful compilation or a headless world-entry smoke test is not visual
 compatibility proof. No shaderpack is newly certified as visually compatible
 by this roadmap update.
+
+## 14. Completed Waves & Current Execution Status (2026-12-25)
+
+### Merged & Headless-Verified Milestones (`!1`–`!21`)
+
+- [x] **Waves 1–3 (`!6`–`!14`):** Sildur properties-injection fix, Iris 26.3 source-provider injection & CI runtime assertions, Softraced Compatibility Engine (`scripts/softraced_compat_engine.py`, 7 family adapters), SSBO collision remapping (`--remap-ssbo`, Complementary Reimagined r5.10.1), BSL v10.1.10 `SR_COMPAT_COMPOSITE` hook, structured 24-pack compatibility matrix, and opt-in `SR_RESTIR_PRESET` (Mobile / Low-VRAM & Photonics Parity) `[VERIFIED]`.
+- [x] **Jade-Style Settings UI + Mod Menu / Better ModList (`!15` NeoForge 1.21.1, `!16` Fabric 1.21.11 & 26.3, `!17` Forge 1.20.1):** Persistent `config/softraced.json` (atomic writes, clamping, corrupt-JSON recovery), searchable categorized `SoftracedConfigScreen`, optional Mod Menu (Fabric) and Better ModList (Forge/NeoForge) entrypoints `[VERIFIED headless; interactive GUI clicking UNTESTED]`.
+- [x] **Forge 1.20.1 Multi-Threading v2 + Modded Dimensions & Emissives (`!18`):** Lock-free `SrStagingHandoff`, zero-alloc per-thread scratch in `SrTaskPool`, mobile/Embeddium-aware worker cap, camera-prioritized `SrSectionPriority`, dynamic `SrDimensionProfile` (`minY`/`maxY`/sky/ceiling), and dynamic `SrEmissiveColor` via `BlockState.getLightEmission` + sprite tinting `[VERIFIED]`.
+- [x] **Wave 4 (`!19`):** Expanded headless shaderpack matrix to `8/24` verified packs, conditional `sr_spatial_res` VRAM gating (`-31.64 MiB` at 1080p for Mobile / 1-round ReSTIR), and opt-in `SR_GI_SKY_OCCLUSION` `[VERIFIED]`.
+- [x] **NeoForge 26.1.2 Port (`!20`):** Full Minecraft 26.1.2 / NeoForge 26.1.2.130 port with Iris 1.11.4 + Sodium 0.9.4 `[VERIFIED]`.
+- [x] **Wave 5 (Half-Res Lighting Upscaler + Lighting A–E + Roadmap Sync):**
+  - Adjustable lower-resolution lighting (`SR_LOW_RES_LIGHTING` active by default, `SR_LIGHTING_SCALE` `50%` / `75%` default / `100%`) scaling all 11 Softraced compute dispatches (`workGroupsRender`) paired with a depth- and normal-aware bilateral upscaler (`/softraced/sr_upscale.glsl`) and 3×3 silhouette pinhole fallback across Overworld, Nether, and End `[VERIFIED on headless Fabric 1.21.11 & 26.3]`.
+  - Lighting A–E upgrades: SVGF variance-guided temporal neighborhood clamping (`mean ± k·σ` tightened by pixel motion in `Softraced_filter.comp`), early-out emissive distance culling & negligible-tail skipping (`sr_lighting.glsl`), soft contact-shadow / multi-bounce GI AO refinement (`world0/deferred5.fsh`), and roughness-aware blocklight specular/sheen response (`BlockLighting.glsl`) `[VERIFIED SPIR-V + headless MC; visual comparison vs Photonics UNTESTED on hardware GPU]`.
+
+### Active / Next Up
+
+- [ ] **Fabric 26.4.1 Port** (MC 26.4.1, Iris 1.12.5, Sodium 0.9.4) — in progress.
+- [ ] **Photonics-Style Deep Hooks** (guarded Mixins for Minecraft chunk dirtying, Sodium/Embeddium rebuilds, Iris/Oculus pipeline phases) + rolling Multi-Threading v2 & modded dimension/emissive support across Fabric and NeoForge — in progress on Forge 1.20.1, then Fabric & NeoForge.
+- [ ] **Hardware GPU Visual & Frame-Time Profiling:** Physical desktop OpenGL/Vulkan and mobile launcher (PojavLauncher / Zink / GL4ES) frame-time captures and side-by-side visual comparisons against Photonics `[UNTESTED - requires desktop/mobile GPU]`.
