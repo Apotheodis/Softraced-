@@ -42,6 +42,16 @@ public final class SrConfig {
     public String userLightsFile = "softraced_lights.json";
     /** Custom 3D block models: block id -> .vox file name (16x16x16 max), relative to config/softraced_models/. */
     public java.util.Map<String, String> blockModels = new java.util.LinkedHashMap<>();
+    /** Master switch. When false, Softraced performs no voxel scan, worker preparation, or SSBO upload. */
+    public boolean enabled = true;
+    /** GPU timestamp queries around Softraced compute passes. Off skips the queries; rendering is unchanged. */
+    public boolean gpuProfiling = true;
+    /** Extra Softraced diagnostic log lines (config load, lighting-mode and integration changes). */
+    public boolean verboseDiagnostics = false;
+    /** Minimum ticks between full voxel uploads. 0 = automatic from the CPU update budget. */
+    public int uploadIntervalTicks = 0;
+    /** Ticks between world-light re-selections. 0 = automatic from the CPU update budget. */
+    public int lightReselectIntervalTicks = 0;
 
     /** Values set by the active shader pack's own settings menu (see PackOptions); they win over the file values but are never saved. */
     public transient java.util.Map<String, Integer> overlay = new java.util.HashMap<>();
@@ -73,6 +83,11 @@ public final class SrConfig {
         if (o.has("exportRadius")) c.exportRadius = o.get("exportRadius").getAsInt();
         if (o.has("userLightsFile")) c.userLightsFile = o.get("userLightsFile").getAsString();
         if (o.has("blockModels")) for (var e : o.getAsJsonObject("blockModels").entrySet()) c.blockModels.put(e.getKey(), e.getValue().getAsString());
+        if (o.has("enabled")) c.enabled = o.get("enabled").getAsBoolean();
+        if (o.has("gpuProfiling")) c.gpuProfiling = o.get("gpuProfiling").getAsBoolean();
+        if (o.has("verboseDiagnostics")) c.verboseDiagnostics = o.get("verboseDiagnostics").getAsBoolean();
+        if (o.has("uploadIntervalTicks")) c.uploadIntervalTicks = o.get("uploadIntervalTicks").getAsInt();
+        if (o.has("lightReselectIntervalTicks")) c.lightReselectIntervalTicks = o.get("lightReselectIntervalTicks").getAsInt();
         if (savedVersion < 2) {
             // One-time migration: old defaults scanned a much larger area and performed texture I/O on every first-seen block.
             c.maxLightsPerChunk = Math.min(c.maxLightsPerChunk, 8);
@@ -94,7 +109,9 @@ public final class SrConfig {
         exportRadius = Math.max(1, Math.min(128, exportRadius));
         traceRadius = Math.max(16, Math.min(256, traceRadius));
         perfMode = Math.max(PERF_OFF, Math.min(PERF_LOW_LATENCY, perfMode));
-        settingsKey = Math.max(0, settingsKey);
+        settingsKey = Math.max(0, Math.min(348, settingsKey));
+        uploadIntervalTicks = Math.max(0, Math.min(60, uploadIntervalTicks));
+        lightReselectIntervalTicks = Math.max(0, Math.min(40, lightReselectIntervalTicks));
         // ClientLevel and resource-manager access are client-thread-only.
         multiThread = false; // Ignore the legacy user toggle; worker-pool scheduling is automatic.
     }
@@ -108,9 +125,9 @@ public final class SrConfig {
     public int effMaxLightsPerChunk() { return Math.max(1, (int) Math.ceil(lightsPerChunk() * perfScale(1.0, 0.75, 0.5))); }
     public int effMaxLights() { return Math.max(1, (int) Math.ceil(maxLights * perfScale(1.0, 0.75, 0.5))); }
     /** Ticks between world-light re-selections (20 ticks = 1 s). */
-    public int lightReselectTicks() { return (int) perfScale(4, 6, 10); }
+    public int lightReselectTicks() { return lightReselectIntervalTicks > 0 ? lightReselectIntervalTicks : (int) perfScale(4, 6, 10); }
     /** Minimum ticks between full voxel uploads to the GPU. */
-    public int uploadMinTicks(boolean wide) { return (int) perfScale(5, 8, 12) * (wide ? 2 : 1); }
+    public int uploadMinTicks(boolean wide) { return uploadIntervalTicks > 0 ? uploadIntervalTicks : (int) perfScale(5, 8, 12) * (wide ? 2 : 1); }
 
     /** Effective trace radius for a window that is windowX blocks wide. */
     public int effTraceRadius(int windowX) { return Math.min(trace(), windowX / 2); }
@@ -121,6 +138,8 @@ public final class SrConfig {
     public void copySettingsFrom(SrConfig o) {
         maxLightsPerChunk = o.maxLightsPerChunk; maxLights = o.maxLights; handheldLights = o.handheldLights; wideWindow = o.wideWindow;
         scanColumnsPerTick = o.scanColumnsPerTick; traceRadius = o.traceRadius; tintFoliage = o.tintFoliage; textureColors = o.textureColors; multiThread = o.multiThread; perfMode = o.perfMode; settingsKey = o.settingsKey; exportRadius = o.exportRadius;
+        enabled = o.enabled; gpuProfiling = o.gpuProfiling; verboseDiagnostics = o.verboseDiagnostics;
+        uploadIntervalTicks = o.uploadIntervalTicks; lightReselectIntervalTicks = o.lightReselectIntervalTicks;
         clamp();
     }
 

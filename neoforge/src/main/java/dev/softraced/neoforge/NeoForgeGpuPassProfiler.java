@@ -27,6 +27,11 @@ public final class NeoForgeGpuPassProfiler {
 
     private static boolean initialized;
     private static boolean disabled;
+    private static volatile boolean userEnabled = true;
+
+    /** User setting from config/softraced.json. Independent of a later hardware failure disable. */
+    public static void setUserEnabled(boolean enabled) { userEnabled = enabled; }
+    public static boolean userEnabled() { return userEnabled; }
 
     private NeoForgeGpuPassProfiler() {}
 
@@ -52,7 +57,7 @@ public final class NeoForgeGpuPassProfiler {
 
     /** Called at HEAD of Iris ComputeProgram.dispatch(float,float). */
     public static void beforeDispatch(int programId) {
-        if (disabled || ACTIVE_SLOT.get() != -1) return;
+        if (disabled || !userEnabled || ACTIVE_SLOT.get() != -1) return;
         GpuPassProfiler.Pass pass = classify(PROGRAM_NAMES.get(programId));
         if (pass == null) return;
 
@@ -78,7 +83,7 @@ public final class NeoForgeGpuPassProfiler {
     public static void afterDispatch() {
         int index = ACTIVE_SLOT.get();
         ACTIVE_SLOT.set(-1);
-        if (index < 0 || disabled) return;
+        if (index < 0 || disabled || !userEnabled) return;
 
         Slot slot = SLOTS[index];
         try {
