@@ -63,10 +63,11 @@ scaling, and standalone Softraced rendering improvements.
 | NeoForge | 1.21.1 | Build, self-tests, JAR verification, and client runtime smoke test passed |
 | Fabric | 26.3 | Build, self-tests, JAR verification, and client runtime smoke test passed |
 | Fabric | 1.21.11 | Build, self-tests, JAR verification, client runtime smoke test, and Iris shaderpack activation passed |
-| Fabric + Vitrail | 26.2 | Build, self-tests, JAR verification, and client runtime smoke test passed; experimental Vulkan path |
+| Fabric + Vitrail | 26.2 | Build, self-tests, JAR verification, and headless shaderpack runtime passed (Vitrail 0.13.0-beta + Sodium 0.9.2, Vulkan llvmpipe); Wave 5/6 feature parity |
+| Fabric + Iris | 26.2 | Build, self-tests (`-Ptarget262=true`), JAR verification, and headless Iris shaderpack runtime passed (Iris 1.11.4 + Sodium 0.9.2, OpenGL) |
 
 
-Runtime integration also depends on the matching shader pipeline. Forge uses Oculus/Iris integration where available, NeoForge requires an Iris-compatible setup, Fabric 26.3 requires Iris, and the Fabric 26.2 build requires [Vitrail Shaders](https://github.com/avpbynf/Vitrail-Shaders) 0.13+ (and Sodium 0.9.x, which Vitrail needs).
+Runtime integration also depends on the matching shader pipeline. Forge uses Oculus/Iris integration where available, NeoForge requires an Iris-compatible setup, Fabric 26.3 requires Iris, and Fabric 26.2 supports both [Vitrail Shaders](https://github.com/avpbynf/Vitrail-Shaders) 0.13.0-beta (`vitrail/`, native Vulkan) and Iris 1.11.4 (`fabric/` with `-Ptarget262=true`, OpenGL). Both 26.2 paths are verified with Sodium 0.9.2: Sodium 0.9.4 for 26.2 breaks Iris 1.11.4 and crashes Vitrail 0.13.0-beta during mixin application.
 
 ## Launcher and mobile-renderer compatibility
 
@@ -176,6 +177,7 @@ cd ../neoforge && ./gradlew build
 cd ../fabric && ./gradlew build
 cd ../fabric && ./gradlew build -Ptarget12111=true
 cd ../vitrail && ./gradlew build -Pfabric_api_version=<Fabric API version for 26.2>
+cd fabric && ./gradlew build selfTest -Ptarget262=true   # Fabric 26.2 + Iris 1.11.4
 ```
 
 Each loader provides a plain-main self-test task:
@@ -224,6 +226,7 @@ gh release edit "v$VERSION" --draft=false --repo DissipateIn/Softraced
 - `neoforge/` - NeoForge 1.21.1 loader
 - `fabric/` - Fabric 26.3 loader (Iris)
 - `vitrail/` - Fabric 26.2 loader on Vitrail Shaders (shares the core with the other loaders; only `dev.softraced.vitrail` differs)
+- `fabric/src/262/` - Fabric 26.2 + Iris profile (`-Ptarget262=true`): Iris 1.11.x OpenGL SSBO adapter and 26.2 chunk-hook mixin
 - `pack/` - shader pack and pack-side integration
 - `.github/workflows/build.yml` - reproducible loader builds
 

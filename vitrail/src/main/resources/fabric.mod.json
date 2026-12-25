@@ -8,7 +8,6 @@
   "license": "LGPL-3.0-only",
   "icon": "assets/softraced/icon.png",
   "environment": "client",
-  "icon": "assets/softraced/icon.png",
   "mixins": [
     "softraced.vitrail.mixins.json",
     "softraced.sodium.mixins.json",
