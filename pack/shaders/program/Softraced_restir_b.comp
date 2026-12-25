@@ -90,8 +90,17 @@ void main() {
         srTarget(int(own.y), local, N, hs) * own.W * ownM, ownM);
     if (ownSelected) r.age = own.age;
     vec4 receiverMaterialSignature = srMaterialCurrent(px);
+    // Gradient-adaptive spatial radius: tighten reuse near geometric or albedo edges,
+    // keep the configured radius on flat walls. Two neighbour fetches, no extra images.
+    ivec2 edgePx = srLightToFullPx(px, size);
+    vec3 edgeN = SrDecodeNormal(texelFetch(colortex3, edgePx, 0).xy);
+    ivec2 fullMax = max(ivec2(1), ivec2(screenSize)) - 1;
+    vec3 edgeNx = SrDecodeNormal(texelFetch(colortex3, clamp(edgePx + ivec2(1, 0), ivec2(0), fullMax), 0).xy);
+    vec3 edgeNy = SrDecodeNormal(texelFetch(colortex3, clamp(edgePx + ivec2(0, 1), ivec2(0), fullMax), 0).xy);
+    float edgeAmount = (1.0 - clamp(dot(edgeN, edgeNx), 0.0, 1.0)) + (1.0 - clamp(dot(edgeN, edgeNy), 0.0, 1.0));
+    float edgeScale = clamp(1.0 - edgeAmount * 1.5, 0.35, 1.0);
+    float spatialRadius = max(2.0, float(SR_RESTIR_SPATIAL_RADIUS) * (float(SR_EFFECTIVE_LIGHTING_SCALE) * 0.01) * edgeScale);
     for (int i = 0; i < SR_RESTIR_SPATIAL; i++) {
-        float spatialRadius = max(2.0, float(SR_RESTIR_SPATIAL_RADIUS) * (float(SR_EFFECTIVE_LIGHTING_SCALE) * 0.01));
         vec2 offset = (vec2(srRand(), srRand()) * 2.0 - 1.0) * spatialRadius;
         ivec2 q = clamp(px + ivec2(offset), ivec2(0), size - 1);
         vec3 neighborLocal, neighborNormal; float neighborDepth;

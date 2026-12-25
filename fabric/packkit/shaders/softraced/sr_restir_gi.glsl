@@ -92,14 +92,17 @@ float srGiJacobian(SrGiRes r, vec3 sourceWorld, vec3 targetWorld) {
 	// Exact area-measure conversion. Clamping this ratio changes the target
 	// distribution and biases the reused GI estimator (especially near grazing hits).
 	float J = (newCos / newD2) / (oldCos / oldD2);
-	return (isnan(J) || isinf(J)) ? 0.0 : J;
+	// Reject non-finite ratios and numerical blow-ups. Do not clamp ordinary Jacobians:
+	// clamping the area conversion biases reused GI.
+	if (isnan(J) || isinf(J) || !(J > 0.0) || J > 1.0e6) return 0.0;
+	return J;
 }
 
 struct SrGiAcc { SrGiRes y; float wSum; float M; };
 
 void srGiAccAdd(inout SrGiAcc a, SrGiRes cand, float w, float m) {
+	if (isnan(w) || isinf(w) || isnan(m) || isinf(m) || !(w > 0.0) || !(m > 0.0)) return;
 	a.wSum += w; a.M += m;
-	if (w > 0.0 && srRand() * a.wSum < w) a.y = cand;
+	if (srRand() * a.wSum < w) a.y = cand;
 }
 #endif
-

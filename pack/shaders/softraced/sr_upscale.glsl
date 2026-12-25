@@ -56,7 +56,11 @@ vec4 srFetchBilateral(sampler2D img, ivec2 t) {
     if (nearestVal.a < 0.0) return nearestVal;
 
     float centerDist = srUpscaleLinearDist(t);
+    // Sky / background: no lighting reconstruction.
     if (centerDist <= 0.0) return vec4(0.0);
+    float skyDepth = texelFetch(depthtex1, t, 0).x;
+    skyDepth += 0.38 * step(skyDepth, 0.56);
+    if (skyDepth >= 0.9999) return vec4(0.0);
     vec3 centerN = srUpscaleDecodeNormal(texelFetch(colortex3, t, 0).xy);
 
     // 2x2 depth + normal aware bilateral upsampling
@@ -80,11 +84,12 @@ vec4 srFetchBilateral(sampler2D img, ivec2 t) {
             float spatialW = max(wx * wy, 1e-4);
 
             float ndot = max(dot(centerN, sampleN), 0.0);
-            float normalW = pow(ndot, 16.0);
+            float normalW = pow(ndot, 24.0);
             float depthDiff = abs(sampleVal.a - centerDist);
             float depthW = exp(-depthDiff / depthSigma);
 
             float w = spatialW * normalW * depthW;
+            if (isnan(w) || isinf(w)) w = 0.0;
             if (w > bestWeight) {
                 bestWeight = w;
                 bestVal = sampleVal;

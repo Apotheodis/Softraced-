@@ -265,6 +265,10 @@ const ivec2 skyCaptureRes = ivec2(255, 256);
 //#define SR_MOD_FOLIAGE_TINT // Softraced mod: green tint on grass and leaves in bounced light (fixed plains-like colour, not the real biome colour). Off by default - enable by removing the leading // when editing the file, or via the toggle below.
 //#define SR_MOD_TEXTURE_COLORS // Softraced mod: per-face colours and roughness/metal data from your resource pack's block textures (LabPBR _s textures).
 #define SR_MOD_BLOCK_UPDATE_SPEED 4 // Brick columns the Softraced mod rescans per tick (higher = block changes show sooner, more CPU). [1 2 4 6 12 24 48 96]
+#define SR_VOLUMETRIC_FOG_LIGHT // Lightweight coloured fog glow around Softraced block light and sky GI. On by default; forced off for BASIC and the Mobile / Low-VRAM ReSTIR preset.
+#if SR_LIGHTING_MODE != 2 || SR_RESTIR_PRESET == 1
+	#undef SR_VOLUMETRIC_FOG_LIGHT
+#endif
 #define SR_TEMPORAL 0.92 // Temporal accumulation strength (higher = smoother but slower to react). [0.5 0.7 0.8 0.85 0.9 0.92 0.95 0.97]
 
 #define DOF_ENABLED

@@ -264,3 +264,20 @@ by `(SR_LIGHTING_SCALE / 100)²`:
 | `f263-restir-75` | Fabric 26.3 + Iris 1.12.3 | ReSTIR, 75% (default) | 0 | 113 s | `vec2(0.75, 0.75)` | 7 buffers, 8220720 bytes (+ Iris 26.3 source-provider) | 0 |
 
 Real GPU frame-time speedup and visual edge-quality comparison at 50% / 75% / 100% remain `[UNTESTED - requires desktop/mobile GPU]`.
+
+
+## Wave 7A lighting and GPU shader performance (2026-12-25)
+
+Shader-only changes, no new image bindings (16 active ReSTIR images retained):
+
+- Sky/background early-out in `sr_upscale.glsl` (`depth >= 0.9999`) returns before bilateral reconstruction.
+- Gradient-adaptive ReSTIR spatial radius uses two neighbour normal fetches and shrinks reuse near edges.
+- Underwater caustics and `SR_VOLUMETRIC_FOG_LIGHT` are compiled out for BASIC and the Mobile / Low-VRAM preset.
+- `SR_LOW_RES_LIGHTING` 0.75x default and `SR_RESTIR_PRESET` 1/2 remain compatible.
+
+| Run | Loader | Mode | Exit | Wall | SSBO upload | Shader compile errors |
+| --- | --- | --- | --- | --- | --- | --- |
+| wave7a basic | Fabric 26.3 + Iris | BASIC (default mode 1) | 0 | 55 s | 7 buffers, 8220720 bytes | 0 |
+| wave7a restir | Fabric 26.3 + Iris | RESTIR (`SR_LIGHTING_MODE=2`) | 0 | 115 s | 7 buffers, 8220720 bytes | 0 |
+
+Headless Mesa llvmpipe timings are not GPU frame-time measurements. Physical GPU performance remains `[UNTESTED - requires desktop/mobile GPU]`.
