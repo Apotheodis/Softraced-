@@ -15,7 +15,8 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Bounded CPU task pool for engine-data serialization while the caller holds the engine lock.
- * It must never be used for Minecraft world access or graphics API calls.
+ * It may read detached immutable palette copies, but must never access a live Minecraft world,
+ * resource manager, texture, or graphics API.
  */
 public final class SrTaskPool implements AutoCloseable {
     private static final SrTaskPool SHARED = new SrTaskPool(defaultWorkerCount(), 128, false);

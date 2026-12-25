@@ -5,9 +5,10 @@ import java.util.IdentityHashMap;
 import java.util.List;
 
 /**
- * Immutable, Minecraft-object-free snapshot of one 8x8xH voxel column plus the one-block
- * west/north halo needed by multi-block model spill checks. Capture and BlockData description
- * happen on the client thread; this value object is safe to consume on a CPU worker.
+ * Immutable, Minecraft-world-object-free snapshot of one 8x8xH voxel column plus the one-block
+ * west/north halo needed by multi-block model spill checks. Loader adapters copy section palettes
+ * and describe unique states on the client thread; dense cell extraction reads only those detached
+ * palette copies on bounded CPU workers.
  */
 public final class ColumnSnapshot implements WorldView {
     private static final int HALO_WIDTH = 9;

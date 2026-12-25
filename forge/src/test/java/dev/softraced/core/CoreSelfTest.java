@@ -200,6 +200,19 @@ public final class CoreSelfTest {
                 && Math.abs(flowingSnapshot.fluidHeightAt(0, 5, 0) - 4f / 9f) < 1e-6,
                 "flowing-fluid height is state-derived and preserved by immutable snapshots");
 
+        // The worker-backed adapter must copy the y==top neighbor because the topmost captured
+        // fluid cell can continue above the column window and must not be mistaken for a surface.
+        WorldView upperBoundaryFluidWorld = new WorldView() {
+            public int minY() { return 0; }
+            public int maxYExclusive() { return 10; }
+            public Object stateAt(int x, int y, int z) { return y == 7 || y == 8 ? "flowing" : "air"; }
+            public BlockData describe(Object state) { return "flowing".equals(state) ? flowingWater : BlockData.airBlock(); }
+        };
+        ColumnSnapshot upperBoundaryFluidSnapshot = ColumnSnapshot.capture(upperBoundaryFluidWorld, 0, 0, 0, 8,
+                new java.util.IdentityHashMap<>(), 81L);
+        check(Math.abs(upperBoundaryFluidSnapshot.fluidHeightAt(0, 7, 0) - 1f) < 1e-6,
+                "column capture reads the upper-neighbor halo when resolving fluid at its top boundary");
+
         ColumnSnapshot compactFlowingSnapshot = ColumnSnapshot.capture(flowingWorld, 0, 0, 0, 8,
                 new java.util.IdentityHashMap<>(), 9L, false);
         check(compactFlowingSnapshot.capturedCellCount() == 8 * 8 * 8
@@ -900,6 +913,56 @@ public final class CoreSelfTest {
                 "incremental dirty brick-index, occupancy and block-ID ranges are packed as independent worker tasks");
         check(GpuPacker.packDirtyBuffers(dirtyPackGrid, dirtyPackPalette, uploadedVersions).isEmpty(),
                 "clean SSBO versions schedule no packing work");
+
+        // Worker-side capture must only touch a detached WorldView returned on the client thread.
+        java.util.concurrent.atomic.AtomicBoolean copiedOnOwnerThread = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicBoolean readOnWorkerThread = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicReference<Throwable> captureFailure = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread ownerThread = Thread.currentThread();
+        Object airState = new Object();
+        WorldView workerLiveWorld = new WorldView() {
+            public int minY() { return 0; }
+            public int maxYExclusive() { return 128; }
+            public Object stateAt(int x, int y, int z) { throw new AssertionError("worker touched live world state"); }
+            public BlockData describe(Object state) { throw new AssertionError("worker described live Minecraft state"); }
+            @Override public WorldView copyForWorker(int blockX, int blockZ, int originY, int top, boolean includeHalo,
+                                                  java.util.function.Function<Object, BlockData> describer) {
+                copiedOnOwnerThread.set(Thread.currentThread() == ownerThread);
+                return new WorldView() {
+                    public int minY() { return 0; }
+                    public int maxYExclusive() { return 128; }
+                    public Object stateAt(int x, int y, int z) {
+                        if (!Thread.currentThread().getName().startsWith("Softraced-CPU-")) throw new AssertionError("palette reads did not run on a Softraced CPU-pool worker");
+                        readOnWorkerThread.set(true);
+                        return airState;
+                    }
+                    public BlockData describe(Object state) {
+                        if (!Thread.currentThread().getName().startsWith("Softraced-CPU-")) throw new AssertionError("state description did not run on a Softraced CPU-pool worker");
+                        readOnWorkerThread.set(true);
+                        return BlockData.airBlock();
+                    }
+                    @Override public boolean isAirSection(int x, int y, int z) { return true; }
+                };
+            }
+        };
+        SrEngine workerCaptureEngine = new SrEngine();
+        workerCaptureEngine.setAsyncSnapshotProcessing(true);
+        workerCaptureEngine.tick(workerLiveWorld, new PlayerView(0, 64, 0, 0, 0, 1, null, null));
+        int queuedWorkerCaptures = workerCaptureEngine.pendingSnapshotCount();
+        Thread captureCoordinator = new Thread(() -> {
+            try { workerCaptureEngine.processPendingSnapshots(); }
+            catch (Throwable failure) { captureFailure.set(failure); }
+        }, "Softraced-test-coordinator");
+        captureCoordinator.start();
+        try { captureCoordinator.join(10000L); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); captureFailure.set(interrupted); }
+        if (captureCoordinator.isAlive()) {
+            captureCoordinator.interrupt();
+            captureFailure.compareAndSet(null, new AssertionError("worker snapshot capture timed out"));
+        }
+        check(copiedOnOwnerThread.get() && queuedWorkerCaptures > 0 && readOnWorkerThread.get()
+                        && workerCaptureEngine.pendingSnapshotCount() == 0 && captureFailure.get() == null,
+                "column snapshot reads run on CPU workers from detached copies, never from the live world");
 
         System.out.println(fails == 0 ? "ALL PASSED" : fails + " FAILED");
         System.exit(fails == 0 ? 0 : 1);

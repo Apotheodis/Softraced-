@@ -9,7 +9,23 @@ public interface WorldView {
     Object stateAt(int x, int y, int z);
     BlockData describe(Object state);
 
-    /** State-specific fluid surface height in block-local coordinates. */
+    /**
+     * Copies the requested world region plus the upper y+1 neighbor needed for fluid-surface
+     * evaluation into a detached, immutable palette-backed view.
+     * This method is called only on the owning client thread. The returned view may be read
+     * by CPU workers; it must not retain a live ClientLevel, chunk, mutable position, or resource manager.
+     * Return null to request the legacy synchronous capture path.
+     */
+    default WorldView copyForWorker(int blockX, int blockZ, int originY, int top, boolean includeHalo,
+                                    java.util.function.Function<Object, BlockData> describer) {
+        return null;
+    }
+
+    /**
+     * Fluid surface height in block-local coordinates. The default implementation
+     * handles vanilla level/amount state properties and stacked same-fluid cells;
+     * loader adapters may override this for native fluid-state geometry.
+     */
     default float fluidHeight(Object state, int x, int y, int z) {
         return fluidHeight(state, describe(state), x, y, z);
     }
@@ -35,10 +51,7 @@ public interface WorldView {
         return 1f;
     }
 
-    /**
-     * True only if the whole 16x16x16 section holding this position is air, so capture can skip reading it.
-     * False (the default) is always correct.
-     */
+    /** True only if the whole 16x16x16 section holding this position is air, so capture can skip reading it. */
     default boolean isAirSection(int x, int y, int z) { return false; }
 
     default float fluidHeightAt(int x, int y, int z) {
@@ -57,6 +70,4 @@ public interface WorldView {
             return property.equals("height") ? (int)Math.round(Double.parseDouble(value) * 1000.0) : Integer.parseInt(value);
         } catch (RuntimeException ignored) { return -1; }
     }
-
 }
-

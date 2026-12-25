@@ -3,6 +3,7 @@ package dev.softraced.core;
 import java.io.Reader;
 import java.io.StringReader;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -20,18 +21,20 @@ public final class SrEngine {
 
     private LightDefinitions lightDefs;
     private final Map<Object, Info> cache = new IdentityHashMap<>();
-    // Main-thread-only cache of copied descriptions; workers never retain or inspect Minecraft state objects.
+    // Used only by the legacy synchronous fallback; palette-backed worker views carry precomputed descriptions.
     private final IdentityHashMap<Object, BlockData> snapshotDescriptions = new IdentityHashMap<>();
     private final IdentityHashMap<BlockData, Info> snapshotInfoCache = new IdentityHashMap<>();
     private final IdentityHashMap<BlockData, GeometryInput> preparedGeometryCache = new IdentityHashMap<>();
     private long geometryPreparationTaskCount;
     private final ArrayDeque<ColumnSnapshot> pendingSnapshots = new ArrayDeque<>();
+    private final ArrayDeque<PendingCapture> pendingCaptures = new ArrayDeque<>();
     // Timestamp of the oldest snapshot in the current pending batch and last completed batch.
     private long pendingSnapshotBatchStartedNanos;
     private long processedSnapshotBatchStartedNanos;
     private long snapshotGeneration;
     private volatile boolean asyncSnapshotProcessing;
     private static final int MAX_PENDING_SNAPSHOTS = 16;
+    private record PendingCapture(WorldView world, int blockX, int blockZ, int originY, int top, long generation, boolean includeHalo) {}
     private final Map<String, Integer> paletteIds = new HashMap<>();
     private long paletteOverflowCount;
     private int lastLightCandidates, lastLightsSelected, lastLightPerChunkDropped, lastLightGlobalDropped, lastInvalidLights, lastLightRangeCulled;
@@ -71,6 +74,9 @@ public final class SrEngine {
 
     // Rolling scan telemetry is deliberately allocation-free on the hot path.
     private static final System.Logger PERF_LOG = System.getLogger("Softraced/perf");
+    private static final System.Logger LOG = System.getLogger("Softraced/engine");
+    private static final AtomicBoolean PALETTE_COPY_LOGGED = new AtomicBoolean();
+    private static final AtomicBoolean WORKER_CAPTURE_LOGGED = new AtomicBoolean();
     private static final int SCAN_METRIC_WINDOW = 120;
     private final long[] scanLoopSamples = new long[SCAN_METRIC_WINDOW];
     private final long[] scanColumnSamples = new long[SCAN_METRIC_WINDOW];
@@ -101,7 +107,7 @@ public final class SrEngine {
         snapshotCaptureSamples[i] = snapshotCaptureNanosThisTick.getAndSet(0L);
         snapshotProcessingSamples[i] = snapshotProcessingNanosThisTick.getAndSet(0L);
         snapshotProcessedCounts[i] = snapshotProcessedThisTick.getAndSet(0);
-        snapshotQueueHighWater.accumulateAndGet(pendingSnapshots.size(), Math::max);
+        snapshotQueueHighWater.accumulateAndGet(pendingSnapshots.size() + pendingCaptures.size(), Math::max);
         snapshotQueueHighWaterSamples[i] = snapshotQueueHighWater.getAndSet(0);
         scanColumnNanosThisTick = 0L;
         scanBlocksThisTick = 0L;
@@ -136,7 +142,7 @@ public final class SrEngine {
             captureAvg += capture[n]; processingAvg += processing[n]; processedAvg += processed[n];
         }
         PERF_LOG.log(System.Logger.Level.INFO,
-                "World scan over {0} ticks: loop p50/p95/p99={1}/{2}/{3} us avg={4} us; column-work p50/p95/p99={5}/{6}/{7} us avg={8} us; avgScannedColumns={9}, avgVisitedColumns={10}, avgBlocks={11}, avgClassifyCacheMisses={12}, pendingSnapshots={13}, cpuQueueDepth={14}; capacity lights={15}/{16} candidates={17} dropped(chunk/global/invalid/range)={18}/{19}/{20}/{21}; palette={22}/{23} overflow={24}; shapes={25}/{26} overflow={27}; bricks={28}/{29} dropped={30}; capture-work/tick p50/p95/p99={31}/{32}/{33} us avg={34} us; snapshot-process-work/tick p50/p95/p99={35}/{36}/{37} us avg={38} us; avgProcessedSnapshots={39}, queueHighWaterMax={40}",
+                "World scan over {0} ticks: loop p50/p95/p99={1}/{2}/{3} us avg={4} us; column-work p50/p95/p99={5}/{6}/{7} us avg={8} us; avgScannedColumns={9}, avgVisitedColumns={10}, avgBlocks={11}, avgClassifyCacheMisses={12}, pendingSnapshots={13}, cpuQueueDepth={14}; capacity lights={15}/{16} candidates={17} dropped(chunk/global/invalid/range)={18}/{19}/{20}/{21}; palette={22}/{23} overflow={24}; shapes={25}/{26} overflow={27}; bricks={28}/{29} dropped={30}; main-thread palette-copy/capture-work/tick p50/p95/p99={31}/{32}/{33} us avg={34} us; worker snapshot-build/geometry/commit-work/tick p50/p95/p99={35}/{36}/{37} us avg={38} us; avgProcessedSnapshots={39}, queueHighWaterMax={40}",
                 SCAN_METRIC_WINDOW,
                 loop[59] / 1000L, loop[113] / 1000L, loop[118] / 1000L, loopAvg / SCAN_METRIC_WINDOW / 1000L,
                 column[59] / 1000L, column[113] / 1000L, column[118] / 1000L, columnAvg / SCAN_METRIC_WINDOW / 1000L,
@@ -213,7 +219,7 @@ public final class SrEngine {
         if (SrLayout.wide() != config.wideWindow || grid.sizeX() != SrLayout.WINDOW_X) {
             SrLayout.setWide(config.wideWindow);
             grid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-            cache.clear(); snapshotDescriptions.clear(); snapshotInfoCache.clear(); preparedGeometryCache.clear(); pendingSnapshots.clear(); snapshotGeneration++;
+            cache.clear(); snapshotDescriptions.clear(); snapshotInfoCache.clear(); preparedGeometryCache.clear(); pendingSnapshots.clear(); pendingCaptures.clear(); snapshotGeneration++;
             worldLights.clear(); litColumns.clear(); scanCursor = 0; colActive = new boolean[0];
         }
     }
@@ -262,7 +268,7 @@ public final class SrEngine {
     public void onWorldChanged() { resetWorld(); originInit = false; }
 
     public void resetWorld() {
-        cache.clear(); snapshotDescriptions.clear(); snapshotInfoCache.clear(); pendingSnapshots.clear(); snapshotGeneration++;
+        cache.clear(); snapshotDescriptions.clear(); snapshotInfoCache.clear(); pendingSnapshots.clear(); pendingCaptures.clear(); snapshotGeneration++;
         worldLights.clear(); litColumns.clear(); grid.clear(); grid.shapes.clear(); scanCursor = 0; colActive = new boolean[0];
         scene.clearLights();
     }
@@ -281,7 +287,7 @@ public final class SrEngine {
             grid.shiftOrigin(ox, oy, oz);
             worldLights.values().removeIf(l -> !grid.contains((int) Math.floor(l.x()), (int) Math.floor(l.y()), (int) Math.floor(l.z())));
             // Snapshots captured for the previous window cannot be committed into the shifted grid.
-            pendingSnapshots.clear(); snapshotGeneration++;
+            pendingSnapshots.clear(); pendingCaptures.clear(); snapshotGeneration++;
             colActive = new boolean[columns()];
             scene.assign(List.of()); scanCursor = 0; tickCounter = 0;
         }
@@ -303,12 +309,13 @@ public final class SrEngine {
                 scanCursor++;
                 if (colActive[col]) {
                     pendingSnapshots.removeIf(snapshot -> snapshot.blockX() == cx && snapshot.blockZ() == cz);
+                    pendingCaptures.removeIf(capture -> capture.blockX() == cx && capture.blockZ() == cz);
                     clearColumn(cx, cz);
                     colActive[col] = false;
                 }
                 continue;
             }
-            if (pendingSnapshots.size() >= MAX_PENDING_SNAPSHOTS) {
+            if (pendingSnapshots.size() + pendingCaptures.size() >= MAX_PENDING_SNAPSHOTS) {
                 if (asyncSnapshotProcessing) break;
                 processPendingSnapshots();
             }
@@ -316,12 +323,22 @@ public final class SrEngine {
             scanCursor++;
             int top = Math.min(grid.originY() + SrLayout.WINDOW_Y, world.maxYExclusive());
             long captureStarted = System.nanoTime();
-            ColumnSnapshot snapshot = ColumnSnapshot.capture(world, cx, cz, grid.originY(), top,
-                    snapshotDescriptions, snapshotGeneration, bigModels > 0);
+            WorldView workerView = asyncSnapshotProcessing
+                    ? world.copyForWorker(cx, cz, grid.originY(), top, bigModels > 0,
+                            state -> snapshotDescriptions.computeIfAbsent(state, world::describe)) : null;
             snapshotCaptureNanosThisTick.addAndGet(System.nanoTime() - captureStarted);
-            if (pendingSnapshots.isEmpty()) pendingSnapshotBatchStartedNanos = captureStarted;
-            pendingSnapshots.addLast(snapshot);
-            snapshotQueueHighWater.accumulateAndGet(pendingSnapshots.size(), Math::max);
+            if (pendingSnapshots.isEmpty() && pendingCaptures.isEmpty()) pendingSnapshotBatchStartedNanos = captureStarted;
+            if (workerView != null) {
+                if (PALETTE_COPY_LOGGED.compareAndSet(false, true)) LOG.log(System.Logger.Level.INFO, "Softraced immutable section palette copy active");
+                pendingCaptures.addLast(new PendingCapture(workerView, cx, cz, grid.originY(), top, snapshotGeneration, bigModels > 0));
+            } else {
+                long synchronousCaptureStarted = System.nanoTime();
+                ColumnSnapshot snapshot = ColumnSnapshot.capture(world, cx, cz, grid.originY(), top,
+                        snapshotDescriptions, snapshotGeneration, bigModels > 0);
+                snapshotCaptureNanosThisTick.addAndGet(System.nanoTime() - synchronousCaptureStarted);
+                pendingSnapshots.addLast(snapshot);
+            }
+            snapshotQueueHighWater.accumulateAndGet(pendingSnapshots.size() + pendingCaptures.size(), Math::max);
             colActive[col] = true;
             scanned++;
         }
@@ -466,11 +483,35 @@ public final class SrEngine {
 
     /**
      * Consumes immutable snapshots on the coordinator worker. The caller must hold the shared engine lock.
-     * No Minecraft object or world API is reachable from these jobs.
+     * Worker capture reads only detached immutable palette copies and precomputed BlockData; no live world,
+     * resource-manager, texture, or graphics API is reachable from these jobs.
      */
     public int processPendingSnapshots() {
         int processed = 0;
         long batchStartedNanos = pendingSnapshotBatchStartedNanos;
+        List<PendingCapture> captures = new ArrayList<>(pendingCaptures);
+        pendingCaptures.clear();
+        if (!captures.isEmpty()) {
+            long captureStarted = System.nanoTime();
+            try {
+                List<java.util.concurrent.Callable<ColumnSnapshot>> captureTasks = new ArrayList<>(captures.size());
+                for (PendingCapture capture : captures) {
+                    if (capture.generation() != snapshotGeneration || capture.originY() != grid.originY()
+                            || !grid.contains(capture.blockX(), grid.originY(), capture.blockZ())) continue;
+                    captureTasks.add(() -> ColumnSnapshot.capture(capture.world(), capture.blockX(), capture.blockZ(),
+                            capture.originY(), capture.top(), new IdentityHashMap<>(), capture.generation(), capture.includeHalo()));
+                }
+                List<ColumnSnapshot> captured = SrTaskPool.shared().invokeAll(captureTasks);
+                pendingSnapshots.addAll(captured);
+                if (!captured.isEmpty() && WORKER_CAPTURE_LOGGED.compareAndSet(false, true))
+                    LOG.log(System.Logger.Level.INFO, "Softraced worker-side section palette snapshot capture completed");
+            } catch (RuntimeException failure) {
+                for (int i = captures.size() - 1; i >= 0; i--) pendingCaptures.addFirst(captures.get(i));
+                throw failure;
+            } finally {
+                snapshotProcessingNanosThisTick.addAndGet(System.nanoTime() - captureStarted);
+            }
+        }
         List<ColumnSnapshot> batch = new ArrayList<>(pendingSnapshots);
         pendingSnapshots.clear();
         IdentityHashMap<BlockData, Boolean> needed = new IdentityHashMap<>();
@@ -531,7 +572,7 @@ public final class SrEngine {
         } finally {
             preparedGeometryCache.clear();
         }
-        if (pendingSnapshots.isEmpty()) {
+        if (pendingSnapshots.isEmpty() && pendingCaptures.isEmpty()) {
             if (processed > 0 && batchStartedNanos > 0L) processedSnapshotBatchStartedNanos = processedSnapshotBatchStartedNanos == 0L ? batchStartedNanos : Math.min(processedSnapshotBatchStartedNanos, batchStartedNanos);
             pendingSnapshotBatchStartedNanos = 0L;
         }
@@ -545,7 +586,9 @@ public final class SrEngine {
         return started;
     }
 
-    public int pendingSnapshotCount() { return pendingSnapshots.size(); }
+    public int pendingSnapshotCount() { return pendingSnapshots.size() + pendingCaptures.size(); }
+    /** True after a detached section-palette snapshot has been built by the CPU worker pool. */
+    public boolean hasCompletedWorkerCapture() { return WORKER_CAPTURE_LOGGED.get(); }
     /** Total immutable geometry-preparation tasks submitted to the bounded CPU pool. */
     public long geometryPreparationTaskCount() { return geometryPreparationTaskCount; }
 

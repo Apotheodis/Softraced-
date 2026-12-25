@@ -61,21 +61,131 @@ final class SoftracedClient {
 
     // ---------------------------------------------------------------- world / player adapters
     private static final class Level implements WorldView {
-        final ClientLevel level; final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        Level(ClientLevel l) { level = l; }
+        final ClientLevel level;
+        final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        private final java.util.Map<SectionKey, SectionCopy> sectionCopies = new java.util.HashMap<>();
+        private final java.util.IdentityHashMap<BlockState, BlockData> descriptions = new java.util.IdentityHashMap<>();
+
+        Level(ClientLevel level) { this.level = level; }
         public int minY() { return level.getMinBuildHeight(); }
         public int maxYExclusive() { return level.getMaxBuildHeight(); }
+
         @Override public boolean isAirSection(int x, int y, int z) {
             return level.getChunk(x >> 4, z >> 4).getSection(level.getSectionIndex(y)).hasOnlyAir();
         }
+
         public Object stateAt(int x, int y, int z) { return level.getBlockState(pos.set(x, y, z)); }
-        public BlockData describe(Object s) { return SoftracedClient.describe((BlockState) s); }
-        public float fluidHeight(Object s, BlockData data, int x, int y, int z) {
+        public BlockData describe(Object state) { return SoftracedClient.describe((BlockState) state); }
+
+        @Override public float fluidHeight(Object state, BlockData data, int x, int y, int z) {
             if (data == null || !data.fluid()) return 0f;
-            float nativeHeight = FluidGeometry.nativeHeight(s, level, pos.set(x, y, z));
+            float nativeHeight = FluidGeometry.nativeHeight(state, level, pos.set(x, y, z));
             return Float.isFinite(nativeHeight) ? nativeHeight : WorldView.super.fluidHeight(data, x, y, z);
         }
+
+        @Override public WorldView copyForWorker(int blockX, int blockZ, int originY, int top, boolean includeHalo,
+                                                    java.util.function.Function<Object, BlockData> describer) {
+            int width = includeHalo ? 9 : 8;
+            int startX = blockX - (includeHalo ? 1 : 0);
+            int startZ = blockZ - (includeHalo ? 1 : 0);
+            int y0 = Math.max(minY(), originY - 1);
+            if (top <= y0) return null;
+            int minChunkX = startX >> 4;
+            int maxChunkX = (startX + width - 1) >> 4;
+            int minChunkZ = startZ >> 4;
+            int maxChunkZ = (startZ + width - 1) >> 4;
+            int minSectionY = y0 >> 4;
+            // ColumnSnapshot fluid-height evaluation reads y + 1 at its uppermost captured cell.
+            // Copy that one-block upper halo too, clamped at the dimension ceiling.
+            int copyTop = Math.min(maxYExclusive(), top + 1);
+            int maxSectionY = (copyTop - 1) >> 4;
+            int chunkWidth = maxChunkX - minChunkX + 1;
+            int chunkDepth = maxChunkZ - minChunkZ + 1;
+            int sectionCount = maxSectionY - minSectionY + 1;
+            SectionCopy[] copies = new SectionCopy[chunkWidth * chunkDepth * sectionCount];
+            for (int sectionY = minSectionY; sectionY <= maxSectionY; sectionY++) {
+                for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++) {
+                    for (int chunkX = minChunkX; chunkX <= maxChunkX; chunkX++) {
+                        SectionCopy section = copySection(chunkX, sectionY, chunkZ, describer);
+                        int index = ((sectionY - minSectionY) * chunkDepth + (chunkZ - minChunkZ)) * chunkWidth
+                                + (chunkX - minChunkX);
+                        copies[index] = section;
+                    }
+                }
+            }
+            return new PaletteWorldView(minY(), maxYExclusive(), minChunkX, minChunkZ, minSectionY,
+                    chunkWidth, chunkDepth, sectionCount, copies, new java.util.IdentityHashMap<>(descriptions));
+        }
+
+        private SectionCopy copySection(int chunkX, int sectionY, int chunkZ, java.util.function.Function<Object, BlockData> describer) {
+            SectionKey key = new SectionKey(chunkX, sectionY, chunkZ);
+            SectionCopy cached = sectionCopies.get(key);
+            if (cached != null) return cached;
+            var chunk = level.getChunk(chunkX, chunkZ);
+            var section = chunk.getSection(level.getSectionIndex(sectionY << 4));
+            net.minecraft.world.level.chunk.PalettedContainer<BlockState> states = section.getStates().copy();
+            states.getAll(state -> { descriptions.computeIfAbsent(state, describer); });
+            SectionCopy copied = new SectionCopy(states, section.hasOnlyAir());
+            sectionCopies.put(key, copied);
+            return copied;
+        }
+
+        private record SectionKey(int chunkX, int sectionY, int chunkZ) {}
+        private record SectionCopy(net.minecraft.world.level.chunk.PalettedContainer<BlockState> states, boolean allAir) {}
+
+        /** Detached read-only view: no ClientLevel, chunk, mutable BlockPos, texture manager, or live registry lookup. */
+        private static final class PaletteWorldView implements WorldView {
+            private static final BlockState AIR_STATE = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+            private static final BlockData AIR_DATA = BlockData.airBlock();
+            private final int minY, maxYExclusive, minChunkX, minChunkZ, minSectionY;
+            private final int chunkWidth, chunkDepth, sectionCount;
+            private final SectionCopy[] sections;
+            private final java.util.IdentityHashMap<BlockState, BlockData> descriptions;
+
+            PaletteWorldView(int minY, int maxYExclusive, int minChunkX, int minChunkZ, int minSectionY,
+                             int chunkWidth, int chunkDepth, int sectionCount, SectionCopy[] sections,
+                             java.util.IdentityHashMap<BlockState, BlockData> descriptions) {
+                this.minY = minY; this.maxYExclusive = maxYExclusive;
+                this.minChunkX = minChunkX; this.minChunkZ = minChunkZ; this.minSectionY = minSectionY;
+                this.chunkWidth = chunkWidth; this.chunkDepth = chunkDepth; this.sectionCount = sectionCount;
+                this.sections = sections; this.descriptions = descriptions;
+            }
+
+            public int minY() { return minY; }
+            public int maxYExclusive() { return maxYExclusive; }
+
+            private SectionCopy sectionAt(int x, int y, int z) {
+                int cx = (x >> 4) - minChunkX;
+                int cz = (z >> 4) - minChunkZ;
+                int sy = (y >> 4) - minSectionY;
+                if (cx < 0 || cx >= chunkWidth || cz < 0 || cz >= chunkDepth || sy < 0 || sy >= sectionCount) return null;
+                return sections[(sy * chunkDepth + cz) * chunkWidth + cx];
+            }
+
+            @Override public Object stateAt(int x, int y, int z) {
+                SectionCopy section = sectionAt(x, y, z);
+                return section == null ? AIR_STATE : section.states().get(x & 15, y & 15, z & 15);
+            }
+
+            @Override public BlockData describe(Object state) {
+                return state instanceof BlockState blockState ? descriptions.getOrDefault(blockState, AIR_DATA) : AIR_DATA;
+            }
+
+            @Override public boolean isAirSection(int x, int y, int z) {
+                SectionCopy section = sectionAt(x, y, z);
+                return section != null && section.allAir();
+            }
+
+            @Override public float fluidHeight(Object state, BlockData data, int x, int y, int z) {
+                if (data == null || !data.fluid()) return 0f;
+                BlockData above = describe(stateAt(x, y + 1, z));
+                if (above != null && above.fluid() && data.key().equals(above.key())) return 1f;
+                float ownHeight = FluidGeometry.nativeOwnHeight(state);
+                return Float.isFinite(ownHeight) ? ownHeight : WorldView.super.fluidHeight(data, x, y, z);
+            }
+        }
     }
+
 
     /** Mirrors config textureColors (read by the static describe). */
     private static volatile boolean texturesOn = true;
@@ -128,6 +238,7 @@ final class SoftracedClient {
         ensureConfig();
         String activePack = IrisBridge.currentPackName();
         if (activePack == null) {
+            integrationReady = false;
             guiActive = true;
             if (worker.isRunning()) worker.stop();
             engine.setAsyncSnapshotProcessing(false);
@@ -138,6 +249,7 @@ final class SoftracedClient {
             }
             return; // No active shader pack: no background scanning or buffer preparation.
         }
+        if (!Objects.equals(activePack, lastPackName)) integrationReady = false;
         // Menus still render the 3D world behind their UI. Stop Softraced's compute passes
         // explicitly; skipping scans/uploads alone leaves the previous scene SSBO active.
         if (mc.screen != null) {
@@ -145,7 +257,7 @@ final class SoftracedClient {
             if (worker.tryLock()) {
                 try { engine.scene.enabled = false; } finally { worker.unlock(); }
             }
-            if (engine.config.lightingMode() != 0) uploader.tick(engine); // OFF must perform no uploader/SSBO work
+            if (integrationReady && engine.config.lightingMode() != 0) uploader.tick(engine); // OFF must perform no uploader/SSBO work
             return;
         }
         guiActive = false;
@@ -154,8 +266,9 @@ final class SoftracedClient {
         PlayerView view = new PlayerView(player.getX(), player.getEyeY(), player.getZ(), look.x, look.y, look.z,
                 heldBlock(player.getMainHandItem()), heldBlock(player.getOffhandItem()),
                 player.getMainHandItem().hasFoil(), player.getOffhandItem().hasFoil());
+        if (!Objects.equals(activePack, lastPackName)) integrationReady = false;
         if (!worker.tryLock()) {
-            if (engine.config.lightingMode() != 0) uploader.tick(engine); // no OFF-mode uploader work
+            if (integrationReady && engine.config.lightingMode() != 0) uploader.tick(engine); // no OFF-mode uploader work
             return;
         }
         try {
@@ -173,14 +286,34 @@ final class SoftracedClient {
                 if (lightingMode == 0) { engine.resetWorld(); uploader.invalidate(); }
                 lastLightingMode = lightingMode;
             }
-            engine.scene.enabled = lightingMode != 0;
-            engine.setAsyncSnapshotProcessing(lightingMode != 0);
-            if (lightingMode != 0) engine.tick(new Level(level), view); // one inactive-scene publication; no recurring CPU work.
+            // Do not scan or launch CPU workers for arbitrary shaderpacks. The uploader
+            // validates the active Iris/Oculus/Vitrail SSBO contract before world capture.
+            boolean compatible = uploader.syncHolder();
+            if (!compatible) {
+                if (integrationReady) engine.resetWorld();
+                integrationReady = false;
+                engine.scene.enabled = false;
+                engine.setAsyncSnapshotProcessing(false);
+            } else {
+                integrationReady = true;
+                engine.scene.enabled = lightingMode != 0;
+                engine.setAsyncSnapshotProcessing(lightingMode != 0);
+                if (lightingMode != 0) engine.tick(new Level(level), view);
+            } // one inactive-scene publication; no recurring CPU work.
         } finally {
             worker.unlock();
         }
-        if (engine.config.lightingMode() != 0) {
-            worker.start(() -> { if (!guiActive && engine.config.lightingMode() != 0) { engine.processPendingSnapshots(); uploader.publish(uploader.prepare(engine)); } });
+        if (integrationReady && engine.config.lightingMode() != 0) {
+            worker.start(() -> {
+                if (!guiActive && integrationReady && engine.config.lightingMode() != 0) {
+                    engine.processPendingSnapshots();
+                    if (!workerCaptureLogPosted && engine.hasCompletedWorkerCapture()) {
+                        workerCaptureLogPosted = true;
+                        SoftracedNeoForge.LOGGER.info("Softraced worker-side section palette snapshot capture completed");
+                    }
+                    uploader.publish(uploader.prepare(engine));
+                }
+            });
             worker.signal();
             uploader.tick(engine);
         } else if (worker.isRunning()) worker.stop();
@@ -188,6 +321,8 @@ final class SoftracedClient {
 
     // Serializes engine mutations with commands and settings; never runs world access on a worker.
     private volatile boolean guiActive;
+    private volatile boolean integrationReady;
+    private boolean workerCaptureLogPosted;
     private int lastLightingMode = -1;
     private final SrWorker worker = new SrWorker(50);
 

@@ -52,6 +52,31 @@ public final class FluidGeometry {
         return Float.NaN;
     }
 
+    /**
+     * Reads FluidState.getOwnHeight from an immutable BlockState without consulting a live
+     * world or position. Safe for worker-side palette snapshots.
+     */
+    public static float nativeOwnHeight(Object state) {
+        if (state == null) return Float.NaN;
+        Method getter = FLUID_GETTERS.computeIfAbsent(state.getClass(),
+                type -> Optional.ofNullable(findNoArgs(type, "getFluidState"))).orElse(null);
+        if (getter == null) return Float.NaN;
+        Object fluid = invoke(getter, state);
+        if (fluid == null) return Float.NaN;
+        Method empty = EMPTY_CHECKS.computeIfAbsent(fluid.getClass(),
+                type -> Optional.ofNullable(findNoArgs(type, "isEmpty"))).orElse(null);
+        if (empty != null && Boolean.TRUE.equals(invoke(empty, fluid))) return 0f;
+        Method own = OWN_HEIGHTS.computeIfAbsent(fluid.getClass(),
+                type -> Optional.ofNullable(findNoArgs(type, "getOwnHeight"))).orElse(null);
+        if (own == null) return Float.NaN;
+        Object value = invoke(own, fluid);
+        if (value instanceof Number number) {
+            float result = number.floatValue();
+            if (Float.isFinite(result)) return clamp(result);
+        }
+        return Float.NaN;
+    }
+
     private static float clamp(float value) { return Math.max(0f, Math.min(1f, value)); }
 
     private static Method findNoArgs(Class<?> type, String name) {

@@ -1,6 +1,8 @@
 package dev.softraced.iris;
 
+import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL15C;
+import org.lwjgl.opengl.GL31C;
 import org.lwjgl.opengl.GL43C;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -11,6 +13,9 @@ final class IrisBridge {
     private static Method getPipelineManager, getPipelineNullable, getBufferIndex, getCurrentPackName, getShaderpacksDirectory;
     private static Field holderField;
     private static boolean resolved, available;
+    // Reusable mutable upload buffer. Iris pack SSBOs may use immutable storage without DYNAMIC_STORAGE_BIT.
+    private static int stagingBuffer;
+    private static long stagingCapacity;
 
     private static synchronized void resolve() {
         if (resolved) return;
@@ -59,13 +64,40 @@ final class IrisBridge {
     static void write(Object holder, int index, ByteBuffer data) { writeRange(holder, index, 0L, data); }
 
     static void writeRange(Object holder, int index, long offset, ByteBuffer data) {
-        int id = bufferId(holder, index);
-        if (id < 0) throw new IllegalStateException("SSBO " + index + " not declared");
+        int destination = bufferId(holder, index);
+        if (destination < 0) throw new IllegalStateException("SSBO " + index + " not declared");
         long length = data.remaining();
         if (offset < 0L || length <= 0L || offset > Long.MAX_VALUE - length)
             throw new IllegalArgumentException("invalid SSBO " + index + " range");
-        GL15C.glBindBuffer(GL43C.GL_SHADER_STORAGE_BUFFER, id);
-        GL15C.glBufferSubData(GL43C.GL_SHADER_STORAGE_BUFFER, offset, data);
-        GL15C.glBindBuffer(GL43C.GL_SHADER_STORAGE_BUFFER, 0);
+
+        // Iris creates pack-defined SSBOs with immutable storage and no DYNAMIC_STORAGE_BIT.
+        // glBufferSubData is therefore not legal on those destination buffers. Stage client bytes
+        // into a reusable mutable buffer, then use the server-side copy operation, which remains
+        // legal for immutable buffer storage.
+        int previousRead = GL11C.glGetInteger(GL31C.GL_COPY_READ_BUFFER);
+        int previousWrite = GL11C.glGetInteger(GL31C.GL_COPY_WRITE_BUFFER);
+        try {
+            if (stagingBuffer == 0 || !GL15C.glIsBuffer(stagingBuffer)) {
+                stagingBuffer = GL15C.glGenBuffers();
+                stagingCapacity = 0L;
+            }
+            GL15C.glBindBuffer(GL31C.GL_COPY_READ_BUFFER, stagingBuffer);
+            if (length > stagingCapacity) {
+                long nextCapacity = Math.max(4096L, stagingCapacity);
+                while (nextCapacity < length) {
+                    long doubled = nextCapacity > Long.MAX_VALUE / 2L ? length : nextCapacity * 2L;
+                    nextCapacity = Math.max(length, doubled);
+                }
+                GL15C.glBufferData(GL31C.GL_COPY_READ_BUFFER, nextCapacity, GL15C.GL_STREAM_DRAW);
+                stagingCapacity = nextCapacity;
+            }
+            GL15C.glBufferSubData(GL31C.GL_COPY_READ_BUFFER, 0L, data.duplicate());
+            GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, destination);
+            GL31C.glCopyBufferSubData(GL31C.GL_COPY_READ_BUFFER, GL31C.GL_COPY_WRITE_BUFFER,
+                    0L, offset, length);
+        } finally {
+            GL15C.glBindBuffer(GL31C.GL_COPY_READ_BUFFER, previousRead);
+            GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, previousWrite);
+        }
     }
 }
