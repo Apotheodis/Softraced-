@@ -24,6 +24,16 @@ All notable changes to **Softraced** are documented in this file.
   - Dedicated `euphoria_patches` adapter (`--euphoria-safe`, automatic `bufferObject.3` → `9` / `1` relocation), headless-verified with real `EuphoriaPatcher 1.11.8-r5.10.1` + Complementary Unbound `r5.10.1`.
   - Compatibility Engine (`scripts/softraced_compat_engine.py`) with 8 family adapters and 24-pack matrix (`9/24+` headless-verified).
 
+### Added (Fabric 26.2: Vitrail + Iris)
+- **Fabric 26.2 + Iris (`fabric/` `-Ptarget262=true`):** Iris 1.11.4+mc26.2 still uses the OpenGL SSBO API of Iris 1.10.x, so the profile pairs the shared 26.x client, Multi-Threading v2, modded dimensions/emissives, Jade-style `SoftracedConfigScreen` + Mod Menu 20.0.5, and guarded hooks with the OpenGL Iris adapter, the Iris 1.10-style profiling mixins, and a 26.2 `ClientChunkCache` hook (`replaceWithPacketData(int, int, FriendlyByteBuf, Map, Consumer)`). Settings key polling uses `InputConstants.isKeyDown(Window, int)` on 26.2.
+- **Fabric 26.2 + Vitrail (`vitrail/`) Wave 5/6 parity:** Multi-Threading v2 (`SrStagingHandoff`, `SrTaskPool`, `SrSectionPriority`), modded dimensions and emissive colours, guarded Minecraft/Sodium hooks behind `SoftracedFabricMixinPlugin`, Jade-style settings screen + Mod Menu, synced packkit, and the temporary aperture icon.
+- **CI:** `fabric_262` build job; `verify_loader_jars` checks the 26.2 Iris JAR, the Vitrail hook configs, and the icon.
+
+### Fixed (Fabric 26.2)
+- **Vitrail render-pass crash:** the Sodium terrain hook drained SSBO uploads inside Vitrail's open Vulkan render pass; `VitrailBridge` ends that pass before its transfer, so Vitrail crashed with `Cannot submit a renderpass if one hasn't been started!`. On Vitrail the terrain hook no longer drains uploads; the client tick does.
+- **Bundled pack rejected by Vitrail:** `iris.features.required` listed `TESSELLATION_SHADERS`, which Vitrail 0.13.0-beta does not serve, so nothing was drawn. Tessellation is now optional (`iris.features.optional`), and Iris keeps using it where available.
+- **Vitrail Sodium range:** kept at `>=0.9.0 <=0.9.2`; Sodium 0.9.4+mc26.2 crashes Vitrail 0.13.0-beta and is rejected by Iris 1.11.4.
+
 ### Fixed (Wave 6 Audit & Polish)
 - **NeoForge `GL_INVALID_OPERATION in glBufferSubData`:** Replaced direct `glBufferSubData` on Iris's immutable SSBOs in `neoforge/.../IrisBridge.java` with bounds-checked immutable-storage detection and a reusable, capacity-doubling mutable staging buffer + `GL31C.glCopyBufferSubData` while preserving previous GL buffer bindings.
 - **Forge `OculusBridge` Staging Reuse:** Upgraded `forge/.../OculusBridge.java` staging buffer to reuse capacity across uploads and validate `GL15C.glIsBuffer(stagingBuffer)` across context recreations.

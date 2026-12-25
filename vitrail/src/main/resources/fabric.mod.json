@@ -8,7 +8,11 @@
   "license": "LGPL-3.0-only",
   "icon": "assets/softraced/icon.png",
   "environment": "client",
-  "mixins": ["softraced.vitrail.mixins.json"],
+  "mixins": [
+    "softraced.vitrail.mixins.json",
+    "softraced.sodium.mixins.json",
+    "softraced.minecraft262.mixins.json"
+  ],
   "entrypoints": {
     "client": ["dev.softraced.client.SoftracedClient"],
     "modmenu": ["dev.softraced.client.ModMenuIntegration"]
