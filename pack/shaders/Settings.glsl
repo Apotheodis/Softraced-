@@ -230,6 +230,7 @@ const ivec2 skyCaptureRes = ivec2(255, 256);
 #define SR_GI_BOUNCES 1 // Experimental: indirect light bounces for ReSTIR GI. 1 = single bounce (validated path). Each extra bounce adds rays and costs GPU time. [1 2 3 4]
 #define SR_GI_BRIGHTNESS 1.0 // Brightness of Softraced's indirect light. [0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0 1.2 1.5 2.0 3.0 4.0 5.0]
 #define SR_AMBIENT_KEEP 0.25 // How much of Derivative's flat sky ambient stays when Softraced GI is active. [0.0 0.1 0.2 0.25 0.3 0.4 0.5 0.6 0.8 1.0]
+#define SR_RESTIR_PRESET 0 // ReSTIR quality preset. 0 = Custom (use the individual ReSTIR/SVGF settings below, existing defaults). 1 = Mobile / Low-VRAM (fewer candidates, neighbours and SVGF passes). 2 = Photonics Parity (opt-in: 32 candidates, 3 spatial rounds, 5 neighbours/round, 10 px radius, 5 SVGF passes). Presets 1 and 2 override the individual ReSTIR/SVGF settings and only affect RESTIR mode. [0 1 2]
 #define SR_RESTIR_CANDIDATES 4 // Light candidates per pixel per frame for ReSTIR. 32 matches Photonics' high-quality candidate budget; higher values cost more GPU time. [1 2 3 4 6 8 12 16 24 32]
 #define SR_RESTIR_ADAPTIVE_CANDIDATES // Reduce fresh candidates only when validated temporal history is mature; disable for fixed-budget A/B tests.
 #define SR_RESTIR_SPATIAL_ROUNDS 1 // Sequential direct-reservoir spatial reuse rounds. Three matches Photonics' multi-round quality path; each round adds a dispatch. [1 2 3]
@@ -331,6 +332,46 @@ const ivec2 skyCaptureRes = ivec2(255, 256);
 	#define SR_IN_USE
 	#if defined SR_GI_ENABLED && defined SR_REPLACE_GI && defined IS_OVERWORLD
 		#undef GI_ENABLED
+	#endif
+#endif
+
+
+//--// Softraced ReSTIR quality presets ---------------------------------------//
+
+// Applied after every individual option so a preset wins over the sliders.
+// Guarded by RESTIR mode: OFF and BASIC never change behaviour or allocations.
+// Presets add no images or SSBOs; the intermediate spatial reservoir image is
+// already allocated for every RESTIR configuration (see shaders.properties).
+#if SR_LIGHTING_MODE == 2
+	#if SR_RESTIR_PRESET == 1
+		// Mobile / Low-VRAM: lower ray and filter cost for low-core and mobile GPUs.
+		#undef SR_RESTIR_CANDIDATES
+		#define SR_RESTIR_CANDIDATES 2
+		#undef SR_RESTIR_SPATIAL_ROUNDS
+		#define SR_RESTIR_SPATIAL_ROUNDS 1
+		#undef SR_RESTIR_SPATIAL
+		#define SR_RESTIR_SPATIAL 1
+		#undef SR_RESTIR_SPATIAL_RADIUS
+		#define SR_RESTIR_SPATIAL_RADIUS 8
+		#undef SR_RESTIR_DISOCC
+		#define SR_RESTIR_DISOCC 1
+		#undef SR_RESTIR_GI_SPATIAL
+		#define SR_RESTIR_GI_SPATIAL 1
+		#undef SR_SVGF_PASSES
+		#define SR_SVGF_PASSES 2
+	#elif SR_RESTIR_PRESET == 2
+		// Photonics-level ReSTIR parity (opt-in, pending GPU profiling and visual validation).
+		#undef SR_RESTIR_CANDIDATES
+		#define SR_RESTIR_CANDIDATES 32
+		#undef SR_RESTIR_ADAPTIVE_CANDIDATES
+		#undef SR_RESTIR_SPATIAL_ROUNDS
+		#define SR_RESTIR_SPATIAL_ROUNDS 3
+		#undef SR_RESTIR_SPATIAL
+		#define SR_RESTIR_SPATIAL 5
+		#undef SR_RESTIR_SPATIAL_RADIUS
+		#define SR_RESTIR_SPATIAL_RADIUS 10
+		#undef SR_SVGF_PASSES
+		#define SR_SVGF_PASSES 5
 	#endif
 #endif
 
