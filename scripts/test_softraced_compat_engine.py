@@ -282,7 +282,14 @@ class AdaptationTests(EngineTestCase):
         for path in DERIVATIVES:
             out = self.root / ("d-" + path.name)
             result = engine.adapt_pack(path, out, REPO)
-            self.assertEqual(contents(path), contents(out), path.name)
+            before, after = contents(path), contents(out)
+            self.assertEqual(set(before), set(after), path.name)
+            for name in before:
+                if name.endswith(("gbuffers_line.vsh", "gbuffers_line.fsh")):
+                    expected = before[name].replace(b"#version 450 compatibility", b"#version 450 core", 1)
+                    self.assertEqual(after[name], expected, name)
+                else:
+                    self.assertEqual(before[name], after[name], name)
             self.assertTrue(any("already-integrated" in str(a) for a in result["actions"]))
 
     @unittest.skipUnless((EXTERNAL / "BSL_v10.1.10.zip").is_file(), "external BSL pack not present")
@@ -423,6 +430,39 @@ class RemappingAndCompositeTests(EngineTestCase):
     def test_ambiguous_composite_anchor_fails_closed(self):
         with self.assertRaises(engine.PatchError):
             engine.inject_composite_call("/*DRAWBUFFERS:01*/\n/*DRAWBUFFERS:01*/\n", "/*DRAWBUFFERS:01*/", "x();")
+
+class LineProgramProfileTests(EngineTestCase):
+    def test_line_stage_compatibility_profile_is_rewritten_to_core(self):
+        files = synthetic("unknown")
+        files["shaders/world0/gbuffers_line.vsh"] = "#version 330 compatibility\nvoid main() {}\n"
+        files["shaders/world0/gbuffers_line.fsh"] = "#version 330 compatibility\nvoid main() {}\n"
+        files["shaders/world0/gbuffers_terrain.vsh"] = "#version 330 compatibility\nvoid main() {}\n"
+        src = self.pack("lines.zip", files)
+        out = self.root / "lines-adapted.zip"
+        result = engine.adapt_pack(src, out, REPO)
+        adapted = contents(out)
+        self.assertEqual(adapted["shaders/world0/gbuffers_line.vsh"].decode().splitlines()[0], "#version 330 core")
+        self.assertEqual(adapted["shaders/world0/gbuffers_line.fsh"].decode().splitlines()[0], "#version 330 core")
+        self.assertEqual(adapted["shaders/world0/gbuffers_terrain.vsh"].decode().splitlines()[0], "#version 330 compatibility")
+        self.assertTrue(any(isinstance(a, dict) and "lineProgramCoreProfile" in a for a in result["actions"]))
+        again = self.root / "lines-again.zip"
+        engine.adapt_pack(out, again, REPO)
+        self.assertEqual(contents(out), contents(again))
+
+    def test_integrated_pack_rewrites_only_line_stage_profile(self):
+        files = synthetic("derivative_family")
+        files["shaders/softraced_integration.json"] = "{}\n"
+        files["shaders/world0/gbuffers_line.vsh"] = "#version 450 compatibility\nvoid main() {}\n"
+        files["shaders/world0/composite.vsh"] = "#version 450 compatibility\nvoid main() {}\n"
+        src = self.pack("integrated-lines.zip", files)
+        report = engine.analyze_pack(src, REPO)
+        self.assertTrue(report["softracedIntegrated"])
+        out = self.root / "integrated-lines-adapted.zip"
+        result = engine.adapt_pack(src, out, REPO)
+        adapted = contents(out)
+        self.assertEqual(adapted["shaders/world0/gbuffers_line.vsh"].decode().splitlines()[0], "#version 450 core")
+        self.assertEqual(adapted["shaders/world0/composite.vsh"].decode().splitlines()[0], "#version 450 compatibility")
+        self.assertTrue(any("line-stage compatibility profile rewritten to core" in str(a) for a in result["actions"]))
 
 if __name__ == "__main__":
     unittest.main()
