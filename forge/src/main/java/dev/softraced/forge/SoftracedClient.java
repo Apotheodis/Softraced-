@@ -58,6 +58,7 @@ final class SoftracedClient {
     private String lastPackName;
     private int nativeVoxFingerprint = 1;
     private Object lastLevel;
+    private String lastDimensionKey;
     private volatile int failures;
     private boolean configLoaded;
     /** Last loaded/saved persistent configuration (engine settings + expanded runtime options). */
@@ -73,13 +74,17 @@ final class SoftracedClient {
         Level(ClientLevel level) { this.level = level; }
         public int minY() { return level.getMinBuildHeight(); }
         public int maxYExclusive() { return level.getMaxBuildHeight(); }
+        @Override public String dimensionKey() { return level.dimension().location().toString(); }
+        @Override public boolean hasSkyLight() { return level.dimensionType().hasSkyLight(); }
+        @Override public boolean hasCeiling() { return level.dimensionType().hasCeiling(); }
+        @Override public float ambientLight() { return level.dimensionType().ambientLight(); }
 
         @Override public boolean isAirSection(int x, int y, int z) {
             return level.getChunk(x >> 4, z >> 4).getSection(level.getSectionIndex(y)).hasOnlyAir();
         }
 
         public Object stateAt(int x, int y, int z) { return level.getBlockState(pos.set(x, y, z)); }
-        public BlockData describe(Object state) { return SoftracedClient.describe((BlockState) state); }
+        public BlockData describe(Object state) { return SoftracedClient.describe((BlockState) state, level, null); }
 
         @Override public float fluidHeight(Object state, BlockData data, int x, int y, int z) {
             if (data == null || !data.fluid()) return 0f;
@@ -198,6 +203,15 @@ final class SoftracedClient {
     private static volatile boolean texturesOn = true;
 
     static BlockData describe(BlockState state) {
+        return describe(state, null, null);
+    }
+
+    /**
+     * Describes a block state. When a live level and position are available, Forge's
+     * positional {@code getLightEmission(level, pos)} is used so modded emitters that
+     * depend on world context are discovered. Otherwise the state emission is used.
+     */
+    static BlockData describe(BlockState state, ClientLevel level, BlockPos pos) {
         if (state.isAir()) return BlockData.airBlock();
         var rl = BuiltInRegistries.BLOCK.getKey(state.getBlock());
         String key = rl.toString();
@@ -211,9 +225,33 @@ final class SoftracedClient {
                 for (var bb : shape.toAabbs()) boxes.add(new double[]{bb.minX, bb.minY, bb.minZ, bb.maxX, bb.maxY, bb.maxZ});
             }
         }
-        BlockData d = new BlockData(key, stateKey(key, state), state.getLightEmission(), false, opaque, !state.getFluidState().isEmpty(),
-                state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).col, boxes);
-        return texturesOn ? BlockTextures.apply(d) : d;
+        int emission = stateEmission(state, level, pos);
+        int mapColor;
+        try {
+            mapColor = level != null && pos != null
+                    ? state.getMapColor(level, pos).col
+                    : state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).col;
+        } catch (RuntimeException | LinkageError ignored) {
+            mapColor = state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).col;
+        }
+        BlockData d = new BlockData(key, stateKey(key, state), emission, false, opaque, !state.getFluidState().isEmpty(),
+                mapColor, boxes);
+        if (texturesOn) d = BlockTextures.apply(d);
+        if (emission > 0) d = BlockTextures.applyEmissiveColor(d, state, level, pos);
+        return d;
+    }
+
+    private static int stateEmission(BlockState state, ClientLevel level, BlockPos pos) {
+        int fallback;
+        try { fallback = state.getLightEmission(); }
+        catch (RuntimeException | LinkageError ignored) { fallback = 0; }
+        if (level == null) return SrEmissiveColor.emission(null, fallback);
+        try {
+            BlockPos query = pos != null ? pos : BlockPos.ZERO;
+            return SrEmissiveColor.emission(state.getLightEmission(level, query), fallback);
+        } catch (RuntimeException | LinkageError ignored) {
+            return SrEmissiveColor.emission(null, fallback);
+        }
     }
 
     private static BlockData heldBlock(ItemStack stack) {
@@ -239,7 +277,7 @@ final class SoftracedClient {
         if (level == null || player == null || !OculusBridge.available()) {
             worker.start(() -> {});
             if (level == null || player == null) {
-                if (lastLevel != null) { lastLevel = null; uploader.invalidate(); }
+                if (lastLevel != null) { lastLevel = null; lastDimensionKey = null; engine.dimension.clear(); uploader.invalidate(); }
             }
             return;
         }
@@ -276,11 +314,24 @@ final class SoftracedClient {
                 player.getMainHandItem().hasFoil(), player.getOffhandItem().hasFoil());
         if (!Objects.equals(activePack, lastPackName)) integrationReady = false;
         if (!worker.tryLock()) {
-            if (integrationReady && engine.config.enabled && engine.config.lightingMode() != 0) uploader.tick(engine); // no OFF-mode uploader work
+            // The worker may hold the engine lock while packing. SSBO upload uses the lock-free
+            // staging handoff, so the render thread still submits whatever was already published.
+            if (integrationReady && engine.config.enabled && engine.config.lightingMode() != 0) uploader.tick(engine);
             return;
         }
         try {
-            if (level != lastLevel) { lastLevel = level; engine.onWorldChanged(); uploader.invalidate(); }
+            String dimensionKey = level.dimension().location().toString();
+            if (level != lastLevel || !dimensionKey.equals(lastDimensionKey)) {
+                lastLevel = level;
+                lastDimensionKey = dimensionKey;
+                engine.onWorldChanged();
+                uploader.invalidate();
+                SoftracedForge.LOGGER.info("Softraced dimension profile: {} minY={} maxY={} skyLight={} ceiling={} ambient={}",
+                        dimensionKey, level.getMinBuildHeight(), level.getMaxBuildHeight(),
+                        level.dimensionType().hasSkyLight(), level.dimensionType().hasCeiling(), level.dimensionType().ambientLight());
+            }
+            engine.dimension.update(dimensionKey, level.getMinBuildHeight(), level.getMaxBuildHeight(),
+                    level.dimensionType().hasSkyLight(), level.dimensionType().hasCeiling(), level.dimensionType().ambientLight());
             String pack = activePack;
             if (!Objects.equals(pack, lastPackName)) {
                 lastPackName = pack;

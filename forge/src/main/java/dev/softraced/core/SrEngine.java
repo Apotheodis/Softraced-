@@ -277,7 +277,7 @@ public final class SrEngine {
 
     public void resetWorld() {
         cache.clear(); snapshotDescriptions.clear(); snapshotInfoCache.clear(); pendingSnapshots.clear(); pendingCaptures.clear(); snapshotGeneration++;
-        worldLights.clear(); litColumns.clear(); grid.clear(); grid.shapes.clear(); scanCursor = 0; colActive = new boolean[0];
+        worldLights.clear(); litColumns.clear(); grid.clear(); grid.shapes.clear(); scanCursor = 0; colActive = new boolean[0]; colSwept = new boolean[0];
         scene.clearLights();
     }
 
@@ -288,6 +288,12 @@ public final class SrEngine {
 
     // ------------------------------------------------------------------ per tick
     public void tick(WorldView world, PlayerView p) {
+        if (world != null) {
+            boolean dimensionChanged = dimension.update(world.dimensionKey(), world.minY(), world.maxYExclusive(),
+                    world.hasSkyLight(), world.hasCeiling(), world.ambientLight());
+            if (dimensionChanged && lastDimensionSeen) onWorldChanged();
+            lastDimensionSeen = true;
+        }
         int ox = Math.floorDiv((int) Math.floor(p.x()) - SrLayout.WINDOW_X / 2, 8) * 8;
         int oz = Math.floorDiv((int) Math.floor(p.z()) - SrLayout.WINDOW_Z / 2, 8) * 8;
         int oy = chooseOriginY(world, p.eyeY());
@@ -297,6 +303,7 @@ public final class SrEngine {
             // Snapshots captured for the previous window cannot be committed into the shifted grid.
             pendingSnapshots.clear(); pendingCaptures.clear(); snapshotGeneration++;
             colActive = new boolean[columns()];
+            colSwept = new boolean[columns()];
             scene.assign(List.of()); scanCursor = 0; tickCounter = 0;
         }
         int scanBudget = config.effScanColumns(SrLayout.wide());
@@ -304,16 +311,20 @@ public final class SrEngine {
         boolean limited = rad < SrLayout.WINDOW_X / 2;                      // trace area smaller than the voxel window
         int cols = columns(), wcols = SrLayout.WINDOW_X / 8, px = (int) Math.floor(p.x()), pz = (int) Math.floor(p.z());
         if (colActive.length != cols) colActive = new boolean[cols];
+        if (colSwept.length != cols) colSwept = new boolean[cols];
         int scanned = 0, visited = 0;
         long scanStarted = System.nanoTime();
         while (scanned < scanBudget && visited < cols
                 && (scanned == 0 || System.nanoTime() - scanStarted < config.scanBudgetNanos())) {                    // out-of-area columns do not use up the scan budget
-            // Inspect the next column without consuming it. Out-of-area columns can still be
-            // retired under backpressure; in-area columns are deferred without cursor loss.
-            int col = scanCursor % cols;
+            // Camera-distance priority: within one sweep, extract the nearest column that has
+            // not been visited yet. Per-frame budget is scanBudget plus the existing time cap.
+            if (SrSectionPriority.allSwept(colSwept, cols)) java.util.Arrays.fill(colSwept, false);
+            int col = SrSectionPriority.nearestUnswept(colSwept, null, cols, wcols, ox, oz, px, pz);
+            if (col < 0) break;
             int cx = ox + (col % wcols) * 8, cz = oz + (col / wcols) * 8;
             if (limited && Math.max(Math.abs(cx + 4 - px), Math.abs(cz + 4 - pz)) > rad) {
                 visited++;
+                colSwept[col] = true;
                 scanCursor++;
                 if (colActive[col]) {
                     pendingSnapshots.removeIf(snapshot -> snapshot.blockX() == cx && snapshot.blockZ() == cz);
@@ -328,8 +339,10 @@ public final class SrEngine {
                 processPendingSnapshots();
             }
             visited++;
+            colSwept[col] = true;
             scanCursor++;
             int top = Math.min(grid.originY() + SrLayout.WINDOW_Y, world.maxYExclusive());
+            top = Math.min(top, Math.max(world.minY(), dimension.maxYExclusive() == 0 ? world.maxYExclusive() : dimension.maxYExclusive()));
             long captureStarted = System.nanoTime();
             WorldView workerView = asyncSnapshotProcessing
                     ? world.copyForWorker(cx, cz, grid.originY(), top, bigModels > 0,
@@ -395,6 +408,21 @@ public final class SrEngine {
     }
 
     private boolean[] colActive = new boolean[0];
+    private boolean[] colSwept = new boolean[0];
+    public final SrDimensionProfile dimension = new SrDimensionProfile();
+    private boolean lastDimensionSeen;
+
+    /** Applies live dimension bounds and sky flags. Returns true when the dimension key changed. */
+    public boolean applyDimension(WorldView world) {
+        if (world == null) return false;
+        boolean changed = dimension.update(world.dimensionKey(), world.minY(), world.maxYExclusive(),
+                world.hasSkyLight(), world.hasCeiling(), world.ambientLight());
+        if (changed && !dimension.key().isEmpty()) {
+            // Caller may already have reset on ClientLevel identity change; resetting again is safe.
+            onWorldChanged();
+        }
+        return changed;
+    }
 
     /** Empties a brick column that left the trace area (and forgets its lights). */
     private void clearColumn(int bx, int bz) {
