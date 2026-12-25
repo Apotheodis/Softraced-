@@ -64,6 +64,9 @@ final class SoftracedClient {
         Level(ClientLevel l) { level = l; }
         public int minY() { return level.getMinBuildHeight(); }
         public int maxYExclusive() { return level.getMaxBuildHeight(); }
+        @Override public boolean isAirSection(int x, int y, int z) {
+            return level.getChunk(x >> 4, z >> 4).getSection(level.getSectionIndex(y)).hasOnlyAir();
+        }
         public Object stateAt(int x, int y, int z) { return level.getBlockState(pos.set(x, y, z)); }
         public BlockData describe(Object s) { return SoftracedClient.describe((BlockState) s); }
         public float fluidHeight(Object s, BlockData data, int x, int y, int z) {

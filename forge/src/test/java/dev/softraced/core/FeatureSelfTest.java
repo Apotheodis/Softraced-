@@ -821,6 +821,30 @@ public final class FeatureSelfTest {
             seen.append(found.size());
         }
         check(seen.toString().equals("1010"), "world light follows its block across rescans (saw " + seen + ")");
+
+        // ---- the sky shortcut must still see blocks appear in and vanish from empty air ----
+        boolean[] placed = {false};
+        int[] reads = {0};
+        BlockData stone = new BlockData("minecraft:stone", null, 0, false, true, false, -1, null);
+        WorldView sky = new WorldView() {
+            public int minY() { return 0; }
+            public int maxYExclusive() { return 64; }
+            public boolean isAirSection(int x, int y, int z) { return !(placed[0] && y >= 32 && y < 48); }
+            public Object stateAt(int x, int y, int z) { reads[0]++; return placed[0] && x == 2 && y == 40 && z == 3 ? "stone" : "air"; }
+            public BlockData describe(Object s) { return s.equals("stone") ? stone : BlockData.airBlock(); }
+        };
+        SrEngine above = new SrEngine();
+        StringBuilder kinds = new StringBuilder();
+        for (boolean on : new boolean[]{false, true, false}) {
+            placed[0] = on;
+            reads[0] = 0;
+            ColumnSnapshot shot = ColumnSnapshot.capture(sky, 0, 0, 0, 64, new java.util.IdentityHashMap<>(), 0, false);
+            if (!on) check(reads[0] == 64, "an all-air column is captured with one read per plane (reads=" + reads[0] + ")");
+            above.scanColumn(shot, 0, 0);
+            kinds.append(above.grid.kindAt(2, 40, 3));
+        }
+        check(kinds.toString().equals("" + VoxelGrid.AIR + VoxelGrid.OPAQUE + VoxelGrid.AIR),
+                "a block placed in and removed from the sky is tracked (kinds " + kinds + ")");
         System.out.println(fails == 0 ? "ALL PASSED" : fails + " FAILED");
         if (fails > 0) System.exit(1);
     }

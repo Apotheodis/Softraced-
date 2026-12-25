@@ -20,6 +20,7 @@ public final class ColumnSnapshot implements WorldView {
     private final BlockData[] states;
     private final int[] stateIds;
     private final float[] fluidHeights;
+    private final boolean[] airLayers;
 
     private static final StateToken AIR_TOKEN = new StateToken(-1);
 
@@ -30,7 +31,7 @@ public final class ColumnSnapshot implements WorldView {
 
     private ColumnSnapshot(int blockX, int blockZ, int originY, int minY, int maxYExclusive,
                            long generation, Object[] tokens, BlockData[] states, int[] stateIds, float[] fluidHeights,
-                           int startX, int startZ, int width) {
+                           int startX, int startZ, int width, boolean[] airLayers) {
         this.blockX = blockX;
         this.blockZ = blockZ;
         this.originY = originY;
@@ -45,6 +46,7 @@ public final class ColumnSnapshot implements WorldView {
         this.states = states;
         this.stateIds = stateIds;
         this.fluidHeights = fluidHeights;
+        this.airLayers = airLayers;
     }
 
     public static ColumnSnapshot capture(WorldView world, int blockX, int blockZ, int originY,
@@ -74,8 +76,22 @@ public final class ColumnSnapshot implements WorldView {
         int lastId = -1;
         BlockData lastData = null;
         boolean lastHasHeight = false;
+        boolean lastAir = false;
         List<Boolean> hasHeight = new ArrayList<>();
+        boolean[] airLayers = new boolean[Math.max(0, top - originY) >> 3]; // full 8-block layers from originY
+        java.util.Arrays.fill(airLayers, true);
+        int sectionY = Integer.MIN_VALUE;
+        boolean airSection = false;
+        planes:
         for (int y = y0; y < top; y++) {
+            if ((y >> 4) != sectionY) { // the column is at most 9 wide, so its corners touch every chunk it covers
+                sectionY = y >> 4;
+                int endX = startX + width - 1, endZ = startZ + width - 1;
+                airSection = world.isAirSection(startX, y, startZ) && world.isAirSection(endX, y, startZ)
+                        && world.isAirSection(startX, y, endZ) && world.isAirSection(endX, y, endZ);
+            }
+            int layer = y >= originY ? (y - originY) >> 3 : -1;
+            boolean planeAir = true;
             for (int z = startZ; z < startZ + width; z++) {
                 for (int x = startX; x < startX + width; x++) {
                     Object state = world.stateAt(x, y, z);
@@ -99,18 +115,26 @@ public final class ColumnSnapshot implements WorldView {
                         lastId = id;
                         lastData = descriptions.get(lastId);
                         lastHasHeight = hasHeight.get(lastId);
+                        lastAir = lastData.air();
                     }
                     ids[index] = lastId;
+                    planeAir &= lastAir;
                     heights[index] = lastHasHeight
                             ? Math.max(0f, Math.min(1f, world.fluidHeight(state, lastData, x, y, z))) : 0f;
                     index++;
+                    if (airSection) { // one read stands for the whole plane
+                        java.util.Arrays.fill(ids, index, index + width * width - 1, lastId);
+                        index += width * width - 1;
+                        continue planes;
+                    }
                 }
             }
+            if (!planeAir && layer >= 0 && layer < airLayers.length) airLayers[layer] = false;
         }
         Object[] tokens = new Object[descriptions.size()];
         for (int i = 0; i < tokens.length; i++) tokens[i] = new StateToken(i);
         return new ColumnSnapshot(blockX, blockZ, originY, minY, maxY, generation,
-                tokens, descriptions.toArray(new BlockData[0]), ids, heights, startX, startZ, width);
+                tokens, descriptions.toArray(new BlockData[0]), ids, heights, startX, startZ, width, airLayers);
     }
 
     private static BlockData copy(BlockData d) {
@@ -139,6 +163,12 @@ public final class ColumnSnapshot implements WorldView {
 
     /** Dense index of a handle returned by {@link #stateAt}; -1 for the out-of-snapshot air handle. */
     static int indexOf(Object state) { return state instanceof StateToken token ? token.id : -1; }
+
+    /** True if the 8-block layer starting at y (a multiple of 8 above originY) was captured entirely as air. */
+    boolean isAirLayer(int y) {
+        int layer = (y - originY) >> 3;
+        return layer >= 0 && layer < airLayers.length && airLayers[layer];
+    }
 
     @Override public BlockData describe(Object state) {
         if (!(state instanceof StateToken token) || token.id < 0 || token.id >= states.length)

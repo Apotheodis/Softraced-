@@ -39,6 +39,12 @@ public interface WorldView {
         return 1f;
     }
 
+    /**
+     * True only if the whole 16x16x16 section holding this position is air, so capture can skip reading it.
+     * False (the default) is always correct.
+     */
+    default boolean isAirSection(int x, int y, int z) { return false; }
+
     default float fluidHeightAt(int x, int y, int z) {
         return fluidHeight(stateAt(x, y, z), x, y, z);
     }
