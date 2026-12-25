@@ -52,7 +52,7 @@ public final class OculusGpuProfiler {
 
     /** Brackets the actual dispatch method, not CPU frame or render-pass time. */
     public static void beforeDispatch(int programId) {
-        if (disabled || ACTIVE.get() != -1) return;
+        if (disabled || ACTIVE.get() != -1 || !dev.softraced.config.SoftracedConfig.gpuProfilingEnabled()) return;
         GpuPassProfiler.Pass pass = classify(PROGRAM_NAMES.get(programId));
         if (pass == null) return;
         try {

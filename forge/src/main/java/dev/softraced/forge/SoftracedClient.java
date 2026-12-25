@@ -48,6 +48,7 @@ final class SoftracedClient {
         // "Config" button of this mod in Forge's Mods menu
         ModLoadingContext.get().registerExtensionPoint(ConfigScreenHandler.ConfigScreenFactory.class,
                 () -> new ConfigScreenHandler.ConfigScreenFactory((mc, parent) -> INSTANCE.settingsScreen(parent)));
+        SoftracedForge.LOGGER.info("Softraced config screen registered (Forge ConfigScreenHandler.ConfigScreenFactory; used by the Forge Mods screen and Better ModList)");
         SoftracedForge.LOGGER.info("Softraced (Forge 1.20.1) initialised");
     }
 
@@ -59,6 +60,8 @@ final class SoftracedClient {
     private Object lastLevel;
     private volatile int failures;
     private boolean configLoaded;
+    /** Last loaded/saved persistent configuration (engine settings + expanded runtime options). */
+    private dev.softraced.config.SoftracedConfig storedConfig = new dev.softraced.config.SoftracedConfig();
 
     // ---------------------------------------------------------------- world / player adapters
     private static final class Level implements WorldView {
@@ -262,7 +265,7 @@ final class SoftracedClient {
             if (worker.tryLock()) {
                 try { engine.scene.enabled = false; } finally { worker.unlock(); }
             }
-            if (integrationReady && engine.config.lightingMode() != 0) uploader.tick(engine); // OFF must perform no uploader/SSBO work
+            if (integrationReady && engine.config.enabled && engine.config.lightingMode() != 0) uploader.tick(engine); // OFF must perform no uploader/SSBO work
             return;
         }
         guiActive = false;
@@ -273,7 +276,7 @@ final class SoftracedClient {
                 player.getMainHandItem().hasFoil(), player.getOffhandItem().hasFoil());
         if (!Objects.equals(activePack, lastPackName)) integrationReady = false;
         if (!worker.tryLock()) {
-            if (integrationReady && engine.config.lightingMode() != 0) uploader.tick(engine); // no OFF-mode uploader work
+            if (integrationReady && engine.config.enabled && engine.config.lightingMode() != 0) uploader.tick(engine); // no OFF-mode uploader work
             return;
         }
         try {
@@ -289,7 +292,14 @@ final class SoftracedClient {
             int lightingMode = engine.config.lightingMode();
             if (lightingMode != lastLightingMode) {
                 if (lightingMode == 0) { engine.resetWorld(); uploader.invalidate(); }
+                if (engine.config.verboseDiagnostics) SoftracedForge.LOGGER.info("Softraced diagnostics: lighting mode {} -> {}", lastLightingMode, lightingMode);
                 lastLightingMode = lightingMode;
+            }
+            boolean enabledNow = engine.config.enabled;
+            if (enabledNow != lastEnabled) {
+                if (!enabledNow) { engine.resetWorld(); uploader.invalidate(); }
+                if (engine.config.verboseDiagnostics || !enabledNow) SoftracedForge.LOGGER.info("Softraced diagnostics: master switch enabled={}", enabledNow);
+                lastEnabled = enabledNow;
             }
             // Do not scan or launch CPU workers for arbitrary shaderpacks. The uploader
             // validates the active Iris/Oculus/Vitrail SSBO contract before world capture.
@@ -301,16 +311,17 @@ final class SoftracedClient {
                 engine.setAsyncSnapshotProcessing(false);
             } else {
                 integrationReady = true;
-                engine.scene.enabled = lightingMode != 0;
-                engine.setAsyncSnapshotProcessing(lightingMode != 0);
-                if (lightingMode != 0) engine.tick(new Level(level), view);
+                boolean active = engine.config.enabled && lightingMode != 0;
+                engine.scene.enabled = active;
+                engine.setAsyncSnapshotProcessing(active);
+                if (active) engine.tick(new Level(level), view);
             } // one inactive-scene publication; no recurring CPU work.
         } finally {
             worker.unlock();
         }
-        if (integrationReady && engine.config.lightingMode() != 0) {
+        if (integrationReady && engine.config.enabled && engine.config.lightingMode() != 0) {
             worker.start(() -> {
-                if (!guiActive && integrationReady && engine.config.lightingMode() != 0) {
+                if (!guiActive && integrationReady && engine.config.enabled && engine.config.lightingMode() != 0) {
                     engine.processPendingSnapshots();
                     if (!workerCaptureLogPosted && engine.hasCompletedWorkerCapture()) {
                         workerCaptureLogPosted = true;
@@ -329,6 +340,7 @@ final class SoftracedClient {
     private volatile boolean integrationReady;
     private boolean workerCaptureLogPosted;
     private int lastLightingMode = -1;
+    private boolean lastEnabled = true;
     private final SrWorker worker = new SrWorker(50);
 
 
@@ -350,7 +362,14 @@ final class SoftracedClient {
 
     private Screen settingsScreen(Screen parent) {
         ensureConfig();
-        return new SettingsScreen(parent, new SettingsModel(engine.config, SrLayout.wide(), engine.packControlled()), this::saveSettings, packStatus());
+        // Edit a snapshot: live engine settings plus the expanded options and the persisted (possibly restart-pending) window size.
+        dev.softraced.config.SoftracedConfig current = storedConfig.copy();
+        boolean persistedWide = current.engine.wideWindow;
+        current.engine = engine.config.copy();
+        current.engine.wideWindow = persistedWide;
+        return new SoftracedConfigScreen(parent,
+                new dev.softraced.config.SoftracedSettingsModel(current, SrLayout.wide(), engine.packControlled()),
+                this::saveSettings, packStatus());
     }
 
     private String packStatus() {
@@ -380,13 +399,26 @@ final class SoftracedClient {
         } catch (IOException | RuntimeException e) { /* keep the previous values */ }
     }
 
-    private void saveSettings(SettingsModel m) {
+    private void saveSettings(dev.softraced.config.SoftracedSettingsModel m) {
         boolean restart;
+        dev.softraced.config.SoftracedConfig edited = m.edited.copy();
+        boolean requestedWide = edited.engine.wideWindow;
         worker.lock();
-        try { restart = m.apply(engine); } finally { worker.unlock(); }
-        try { Files.writeString(configDir.resolve("softraced.json"), m.json()); }
-        catch (IOException ex) { SoftracedForge.LOGGER.warn("Could not save softraced.json: {}", ex.toString()); }
-        if (restart) say("Window size changes after you restart Minecraft (and enable \"Wide Voxel Window\" in the shader pack).");
+        try {
+            restart = engine.applySettings(edited.engine);          // keeps the running window size
+            edited.engine.blockModels = engine.config.blockModels;
+            edited.engine.userLightsFile = engine.config.userLightsFile;
+            edited.engine.wideWindow = requestedWide;               // persisted; applied on next launch
+            storedConfig = edited;
+            storedConfig.applyRuntime();
+        } finally { worker.unlock(); }
+        try {
+            storedConfig.save(configDir.resolve("softraced.json"));
+            SoftracedForge.LOGGER.info("Softraced config saved to {} (cpuWorkers={}, gpuProfiling={}, uploadLatencyDiagnostics={}, cpuPoolDiagnostics={})",
+                    configDir.resolve("softraced.json"), storedConfig.engine.cpuWorkers, storedConfig.engine.gpuProfiling,
+                    storedConfig.engine.uploadLatencyDiagnostics, storedConfig.engine.cpuPoolDiagnostics);
+        } catch (IOException ex) { SoftracedForge.LOGGER.warn("Could not save softraced.json: {}", ex.toString()); }
+        if (restart || requestedWide != SrLayout.wide()) say("Window size changes after you restart Minecraft (and enable \"Wide Voxel Window\" in the shader pack).");
     }
 
     // ---------------------------------------------------------------- config files (config/softraced.json, softraced_lights.json, softraced_models/*.vox)
@@ -397,10 +429,24 @@ final class SoftracedClient {
 
     private void loadConfig() {
         Path cfg = configDir.resolve("softraced.json");
-        try {
-            if (Files.isRegularFile(cfg)) { try (Reader r = Files.newBufferedReader(cfg)) { engine.setConfig(r); } }
-            else Files.writeString(cfg, engine.config.toJson());          // first start: write the defaults so users can edit them
-        } catch (IOException | RuntimeException e) { SoftracedForge.LOGGER.warn("Could not read softraced.json: {}", e.toString()); }
+        var loaded = dev.softraced.config.SoftracedConfig.load(cfg);
+        storedConfig = loaded.config();
+        try { engine.setConfig(storedConfig.engineReader()); }
+        catch (RuntimeException e) { SoftracedForge.LOGGER.warn("Could not apply softraced.json engine settings: {}", e.toString()); }
+        storedConfig.applyRuntime();
+        if (loaded.recoveredFromCorrupt()) {
+            SoftracedForge.LOGGER.warn("config/softraced.json was corrupt ({}); moved it to softraced.json.corrupt and restored defaults", loaded.problem());
+        } else if (loaded.problem() != null) {
+            SoftracedForge.LOGGER.warn("Softraced config: {}", loaded.problem());
+        }
+        SoftracedForge.LOGGER.info("Softraced config {} from {} (cpuWorkers={}, gpuProfiling={}, uploadLatencyDiagnostics={}, cpuPoolDiagnostics={})",
+                loaded.created() ? "created with defaults" : "loaded", cfg, storedConfig.engine.cpuWorkers, storedConfig.engine.gpuProfiling,
+                storedConfig.engine.uploadLatencyDiagnostics, storedConfig.engine.cpuPoolDiagnostics);
+        if (storedConfig.engine.verboseDiagnostics) {
+            var c = storedConfig.engine;
+            SoftracedForge.LOGGER.info("Softraced diagnostics: enabled={} perfMode={} traceRadius={} scanColumnsPerTick={} gpuProfiling={} uploadIntervalTicks={} lightReselectIntervalTicks={} cpuWorkers={}",
+                    c.enabled, c.perfMode, c.traceRadius, c.scanColumnsPerTick, c.gpuProfiling, c.uploadIntervalTicks, c.lightReselectIntervalTicks, c.cpuWorkers);
+        }
         engine.loadMaterials(readConfigFile("softraced_materials.json"));
         loadAllModels();
     }
