@@ -14,12 +14,18 @@ apply plugin: 'fabric-loom'
 apply plugin: 'java'
 
 def target12111 = project.hasProperty('target12111')
-def mcVersion = target12111 ? '1.21.11' : project.minecraft_version
-def loaderVersion = target12111 ? project.target12111_loader_version : project.loader_version
-def fabricApiVersion = target12111 ? project.target12111_fabric_api_version : project.fabric_api_version
+// Optional Minecraft 26.4.1 Fabric profile: ./gradlew build selfTest -Ptarget2641=true
+// It shares the unobfuscated 26.x source set (src/main + src/263) with the default 26.3 profile.
+def target2641 = project.hasProperty('target2641')
+if (target12111 && target2641) {
+    throw new GradleException('Choose only one Fabric target profile: -Ptarget12111=true or -Ptarget2641=true')
+}
+def mcVersion = target12111 ? '1.21.11' : (target2641 ? '26.4.1' : project.minecraft_version)
+def loaderVersion = target12111 ? project.target12111_loader_version : (target2641 ? project.target2641_loader_version : project.loader_version)
+def fabricApiVersion = target12111 ? project.target12111_fabric_api_version : (target2641 ? project.target2641_fabric_api_version : project.fabric_api_version)
 def javaVersion = target12111 ? project.target12111_java_version as int : 25
-def irisJar = target12111 ? 'libs/iris-fabric-1.10.8+mc1.21.11.jar' : 'libs/iris-fabric-1.12.3_mc26.3.jar'
-def modMenuJar = target12111 ? 'libs/modmenu-12111.jar' : 'libs/modmenu-21.0.3.jar'
+def irisJar = target12111 ? 'libs/iris-fabric-1.10.8+mc1.21.11.jar' : (target2641 ? 'libs/iris-fabric-1.12.5_mc26.4.1.jar' : 'libs/iris-fabric-1.12.3_mc26.3.jar')
+def modMenuJar = target12111 ? 'libs/modmenu-12111.jar' : (target2641 ? 'libs/modmenu-22.0.0-rc.3.jar' : 'libs/modmenu-21.0.3.jar')
 
 loom {
     if (mcVersion.startsWith('26.')) {
@@ -106,11 +112,11 @@ tasks.named("processResources", ProcessResources).configure {
     def props = [
         version: project.mod_version,
         minecraft_version: mcVersion,
-        minecraft_requirement: target12111 ? '~1.21.11' : '~26.3-',
+        minecraft_requirement: target12111 ? '~1.21.11' : (target2641 ? '~26.4.1' : '~26.3-'),
         loader_version: loaderVersion,
         fabric_api_version: fabricApiVersion,
-        fabric_api_min: target12111 ? '0.141.7' : '0.169.0',
-        iris_version: target12111 ? '1.10.8' : '1.12.3',
+        fabric_api_min: target12111 ? '0.141.7' : (target2641 ? '0.170.1' : '0.169.0'),
+        iris_version: target12111 ? '1.10.8' : (target2641 ? '1.12.5' : '1.12.3'),
         java_version: javaVersion
     ]
     inputs.properties props
