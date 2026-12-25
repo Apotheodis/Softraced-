@@ -37,6 +37,7 @@ import java.util.Objects;
 
 public final class SoftracedClient implements ClientModInitializer {
     public static final Logger LOG = LoggerFactory.getLogger("Softraced");
+    private static SoftracedClient INSTANCE;
     private final SrEngine engine = new SrEngine();
     private final GpuUploader uploader = new GpuUploader();
     private volatile boolean guiActive;
@@ -54,6 +55,8 @@ public final class SoftracedClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        INSTANCE = this;
+        SodiumRenderHook.install(() -> { if (INSTANCE != null) INSTANCE.uploader.uploadPending(); });
         configDir = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir();
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(

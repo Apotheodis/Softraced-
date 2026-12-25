@@ -53,6 +53,7 @@ public final class SoftracedClient implements ClientModInitializer {
         try {
             configDir = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir();
             INSTANCE = this;
+            SodiumRenderHook.install(() -> { if (INSTANCE != null) INSTANCE.uploader.uploadPending(); });
             ClientTickEvents.END_CLIENT_TICK.register(this::tick);
             ClientCommandRegistrationCallback.EVENT.register((dispatcher, ctx) -> dispatcher.register(
                     ClientCommands.literal("softraced")

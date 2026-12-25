@@ -188,6 +188,7 @@ jobs:
           LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
           test -s "$LOG"
           grep -F "Softraced Minecraft 1.21.11 foundation initialized" "$LOG"
+          grep -F "Softraced Sodium/Embeddium terrain hook active" "$LOG"
           if grep -E "FATAL|\[ERROR\].*(Softraced|Mixin|Fabric Loader)" "$LOG"; then
             echo "Runtime log contains a fatal or mod-loading error"
             exit 1
@@ -325,6 +326,7 @@ jobs:
           LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
           test -s "$LOG"
           grep -F "Softraced Minecraft 1.21.11 foundation initialized" "$LOG"
+          grep -F "Softraced Sodium/Embeddium terrain hook active" "$LOG"
           grep -F "Using shaderpack: Softraced.zip" "$LOG"
           grep -F "Softraced shaderpack integration detected." "$LOG"
           grep -F "Softraced SSBO upload submitted" "$LOG"
@@ -425,6 +427,7 @@ jobs:
           LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
           test -s "$LOG"
           grep -F "Softraced Minecraft 1.21.11 foundation initialized" "$LOG"
+          grep -F "Softraced Sodium/Embeddium terrain hook active" "$LOG"
           grep -F "Using shaderpack: Softraced.zip" "$LOG"
           grep -F "Softraced shaderpack integration detected." "$LOG"
           grep -F "Softraced SSBO upload submitted" "$LOG"
@@ -525,6 +528,7 @@ jobs:
           LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
           test -s "$LOG"
           grep -F "Softraced Minecraft 1.21.11 foundation initialized" "$LOG"
+          grep -F "Softraced Sodium/Embeddium terrain hook active" "$LOG"
           grep -F "Using shaderpack: Softraced.zip" "$LOG"
           if grep -F "Softraced SSBO upload submitted" "$LOG"; then
             echo "OFF mode unexpectedly activated Softraced SSBO uploads"
@@ -595,6 +599,7 @@ jobs:
           LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
           test -s "$LOG"
           grep -F "Softraced (Forge 1.20.1) initialised" "$LOG"
+          grep -F "Softraced Sodium/Embeddium terrain hook active" "$LOG"
       - name: Upload Forge runtime diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -648,6 +653,7 @@ jobs:
           LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
           test -s "$LOG"
           grep -F "Softraced (NeoForge 1.21.1) initialised" "$LOG"
+          grep -F "Softraced Sodium/Embeddium terrain hook active" "$LOG"
       - name: Upload NeoForge runtime diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -709,6 +715,7 @@ jobs:
           LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
           test -s "$LOG"
           grep -F "Softraced initialised (voxel window" "$LOG"
+          grep -F "Softraced Sodium/Embeddium terrain hook active" "$LOG"
       - name: Upload Fabric 26.3 runtime diagnostics
         if: always()
         uses: actions/upload-artifact@v4

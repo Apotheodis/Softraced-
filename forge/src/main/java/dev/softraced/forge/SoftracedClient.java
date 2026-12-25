@@ -43,6 +43,7 @@ final class SoftracedClient {
 
     static void init() {
         INSTANCE = new SoftracedClient();
+        SodiumRenderHook.install(() -> { if (INSTANCE != null) INSTANCE.uploader.uploadPending(); });
         MinecraftForge.EVENT_BUS.register(INSTANCE);
         // "Config" button of this mod in Forge's Mods menu
         ModLoadingContext.get().registerExtensionPoint(ConfigScreenHandler.ConfigScreenFactory.class,

@@ -43,6 +43,7 @@ final class SoftracedClient {
 
     static void init(ModContainer container) {
         INSTANCE = new SoftracedClient();
+        SodiumRenderHook.install(() -> { if (INSTANCE != null) INSTANCE.uploader.uploadPending(); });
         NeoForge.EVENT_BUS.register(INSTANCE);
         // "Config" button of this mod in NeoForge's Mods menu
         container.registerExtensionPoint(IConfigScreenFactory.class, (modContainer, parent) -> INSTANCE.settingsScreen(parent));
