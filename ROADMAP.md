@@ -38,7 +38,7 @@ features or adding larger performance changes.
 The current ReSTIR GI implementation is one-bounce. Improve it in stages:
 
 1. [x] Validate and fix reservoir weights and normalization. GI M-cap storage now rescales W to preserve aggregate reuse weight.
-2. Improve temporal and spatial reuse. Spatial and disocclusion GI reuse now reject candidates across receiver material-class and linear-albedo boundaries (0.08 maximum-channel delta).
+2. [x] Complete temporal and spatial receiver validation: GI history reuse checks depth and normal, spatial/disocclusion reuse rejects receiver material-class and linear-albedo boundaries (0.08 maximum-channel delta), and the CPU reference now matches the shader's 0.85 normal threshold with boundary regressions. Runtime image/temporal-stability validation remains pending.
 3. [x] Remove the arbitrary bounds from the area-to-solid-angle Jacobian. The shader and all four loader CPU references now preserve the exact positive ratio `(cosNew / distanceNew²) / (cosOld / distanceOld²)` and reject only degenerate or back-facing mappings. Regression cases explicitly retain raw factors of 16 and 4/49 so a future clamp is caught. Runtime scene-distribution measurement and image validation remain required.
 4. [x] Reduce temporal GI ghosting by confidence-weighting temporal and reprojected spatial reservoirs with their source-pixel motion; runtime image validation remains pending.
 5. [x] Add deterministic RGB energy checks for candidate-order invariance, linear radiance scaling, and the single-candidate reservoir estimator; tests run in all loader profiles. Runtime image/energy validation remains pending.

@@ -74,6 +74,13 @@ public final class RestirGiReference {
                                                  double[] currentNormal, boolean historyValid) {
         return historyValid && historyDepth > 0.0
                 && Math.abs(historyDepth - expectedDepth) <= Math.max(0.1, 0.02 * expectedDepth)
+                && dot(historyNormal, currentNormal) >= 0.90;
+    } 
+    /** Mirrors srGiHistorySurfaceMatches, used by the spatial/disocclusion reuse paths. */
+    private static boolean spatialHistorySurfaceMatches(double historyDepth, double expectedDepth, double[] historyNormal,
+                                                        double[] currentNormal, boolean historyValid) {
+        return historyValid && historyDepth > 0.0
+                && Math.abs(historyDepth - expectedDepth) <= Math.max(0.1, 0.02 * expectedDepth)
                 && dot(historyNormal, currentNormal) >= 0.85;
     }
 
@@ -412,6 +419,18 @@ public final class RestirGiReference {
         check(dot(normal, decodedReceiverNormal) > 0.99999, "GI receiver normal history round-trips through octahedral encoding");
         check(historySurfaceMatches(10.05, 10.0, decodedReceiverNormal, normal, true),
                 "temporal GI history accepts matching depth and receiver normal");
+        double[] acceptedTemporalNormal = {Math.sqrt(1.0 - 0.91 * 0.91), 0.0, 0.91};
+        double[] rejectedTemporalNormal = {Math.sqrt(1.0 - 0.89 * 0.89), 0.0, 0.89};
+        check(historySurfaceMatches(10.0, 10.0, acceptedTemporalNormal, new double[]{0.0, 0.0, 1.0}, true),
+                "temporal GI history accepts receiver-normal agreement above its 0.90 threshold");
+        check(!historySurfaceMatches(10.0, 10.0, rejectedTemporalNormal, new double[]{0.0, 0.0, 1.0}, true),
+                "temporal GI history rejects receiver-normal agreement below its 0.90 threshold");
+        double[] acceptedSpatialNormal = {Math.sqrt(1.0 - 0.86 * 0.86), 0.0, 0.86};
+        double[] rejectedSpatialNormal = {Math.sqrt(1.0 - 0.84 * 0.84), 0.0, 0.84};
+        check(spatialHistorySurfaceMatches(10.0, 10.0, acceptedSpatialNormal, new double[]{0.0, 0.0, 1.0}, true),
+                "spatial GI history accepts receiver-normal agreement above its 0.85 threshold");
+        check(!spatialHistorySurfaceMatches(10.0, 10.0, rejectedSpatialNormal, new double[]{0.0, 0.0, 1.0}, true),
+                "spatial GI history rejects receiver-normal agreement below its 0.85 threshold");
         check(!historySurfaceMatches(12.0, 10.0, decodedReceiverNormal, normal, true), "temporal GI history rejects a depth mismatch");
         check(!historySurfaceMatches(10.0, 10.0, decodedReceiverNormal, new double[]{0.0, -1.0, 0.0}, true),
                 "temporal GI history rejects a receiver-normal mismatch");
