@@ -139,7 +139,7 @@ void main() {
 		vec3 historyNormal = loadPrevReceiverNormal(pq, even, historyNormalValid);
 		float expectedDepth = length(prevView);
 		// Slightly tighter normal threshold than Phase A for cleaner temporal history.
-		bool sameSurface = srMaterialMatches(pq, even, px) && historyNormalValid
+		bool sameSurface = srGiMaterialMatches(pq, even, px) && historyNormalValid
 				&& history.a > 0.0
 				&& abs(history.a - expectedDepth) <= max(0.1, 0.02 * expectedDepth)
 				&& dot(historyNormal, N) >= 0.90;
@@ -179,7 +179,7 @@ void main() {
 		vec3 l2, N2; float d2;
 		if (!SrReconstruct(q, l2, N2, d2)) continue;
 		if (dot(N, N2) < 0.9 || abs(d2 - dist) > 0.1 * dist + 0.1) continue;
-		if (!srMaterialSignatureMatches(receiverMaterialSignature, srMaterialCurrent(q))) continue;
+		if (!srGiSignatureMatches(receiverMaterialSignature, srMaterialCurrent(q))) continue;
 		vec3 sourceWorld = l2 + vec3(srOrigin.xyz);
 		vec3 sourcePrevView = mat3(gbufferPreviousModelView) * (sourceWorld - previousCameraPosition) + gbufferPreviousModelView[3].xyz;
 		vec4 sourcePrevClip = gbufferPreviousProjection * vec4(sourcePrevView, 1.0);
@@ -191,7 +191,7 @@ void main() {
 		bool sourceHistoryNormalValid;
 		vec3 sourceHistoryNormal = loadPrevReceiverNormal(sourcePrevPx, even, sourceHistoryNormalValid);
 		float sourceExpectedDepth = length(sourcePrevView);
-		if (!srMaterialMatches(sourcePrevPx, even, q)
+		if (!srGiMaterialMatches(sourcePrevPx, even, q)
 				|| !sourceHistoryNormalValid
 				|| !srGiHistorySurfaceMatches(sourceHistory.a, sourceExpectedDepth, sourceHistoryNormal, N2)) continue;
 		SrGiRes n = loadPrev(sourcePrevPx, even);
@@ -214,7 +214,7 @@ void main() {
 			vec3 l2, N2; float d2;
 			if (!SrReconstruct(q, l2, N2, d2)) continue;
 			if (dot(N, N2) < 0.85 || abs(d2 - dist) > 0.15 * dist + 0.15) continue;
-			if (!srMaterialSignatureMatches(receiverMaterialSignature, srMaterialCurrent(q))) continue;
+			if (!srGiSignatureMatches(receiverMaterialSignature, srMaterialCurrent(q))) continue;
 			vec3 sourceWorld = l2 + vec3(srOrigin.xyz);
 			// For disocclusion we sample the *current* frame's neighbouring reservoirs (already written by pass A).
 			SrGiRes n = even ? srGiResLoad(imageLoad(sr_gres_image, srPA(q)), imageLoad(sr_gres_image, srPA1(q)))
@@ -237,13 +237,14 @@ void main() {
 		// so validate only the configured GI ray range from this receiver.
 		visibilityEnd = local + normalize(selectedHitLocal - local) * float(SR_GI_DISTANCE);
 	}
+	float tgt = srGiTarget(acc.y, local, N, receiverMaterialSignature.rgb);
 	// Evaluate the selected path's visibility and translucent throughput exactly once
 	// from the destination receiver. Reservoir Lo stores outgoing hit radiance only,
 	// so reusing it never double-applies the source receiver's path attenuation.
-	vec3 selectedVisibility = srTransmittance(local + Ng * 0.02, visibilityEnd);
+	// A sample with no target weight ends up black whatever the ray finds, so skip the ray.
+	vec3 selectedVisibility = tgt > 0.0 ? srTransmittance(local + Ng * 0.02, visibilityEnd) : vec3(0.0);
 
 	// ------------------------------------------------------------------ final weight & store
-	float tgt = srGiTarget(acc.y, local, N, receiverMaterialSignature.rgb);
 	float W = tgt > 0.0 ? acc.wSum / (max(acc.M, 1.0) * tgt) : 0.0;
 	// Keep the full RIS weight. Hard truncation biases the GI estimate low; reduce
 	// variance through better sampling/denoising rather than clipping the estimator.

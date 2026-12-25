@@ -273,7 +273,9 @@ vec3 srShadeHit(SrHit h, vec3 hitPos, SrSky sky, float lightScale) {
 	vec3 P = hitPos + N * 0.02;
 	vec3 rad = p.emission.rgb;
 	float sunNdl = max(dot(N, sky.sunDir), 0.0);
-	if (sunNdl > 0.0) rad += albedo * sky.sunRadiance * sunNdl * srTransmittance(P, P + sky.sunDir * 96.0);
+	// No sunlight (Nether, End) means nothing for the shadow ray to attenuate, so don't march it.
+	if (sunNdl > 0.0 && any(greaterThan(sky.sunRadiance, vec3(0.0))))
+		rad += albedo * sky.sunRadiance * sunNdl * srTransmittance(P, P + sky.sunDir * 96.0);
 	rad += albedo * srSkyAt(N, sky) * 0.5;                          // cheap skylight term (no sky visibility test)
 	// blocklight GI: resampled importance sampling (RIS) over ALL lights in the scene, one shadow ray for the chosen one
 	#ifdef SR_BLOCKLIGHT_GI

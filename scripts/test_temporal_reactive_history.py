@@ -42,13 +42,22 @@ class ReactiveTemporalHistoryTests(unittest.TestCase):
                 self.assertIn(marker, self.read(path))
 
     def test_all_temporal_reuse_stages_use_shared_material_validation(self):
-        for path in (
-            "program/Softraced_restir_a.comp",
-            "program/Softraced_restir_gi.comp",
-            "program/Softraced_filter.comp",
+        for path, check in (
+            ("program/Softraced_restir_a.comp", "srMaterialMatches("),
+            ("program/Softraced_restir_gi.comp", "srGiMaterialMatches("),
+            ("program/Softraced_filter.comp", "srMaterialMatches("),
+            ("program/Softraced_filter.comp", "srGiMaterialMatches("),
         ):
-            with self.subTest(path=path):
-                self.assertIn("srMaterialMatches(", self.read(path))
+            with self.subTest(path=path, check=check):
+                self.assertIn(check, self.read(path))
+
+    def test_gi_material_check_ignores_albedo_but_still_rejects_reactive_surfaces(self):
+        source = self.read("softraced/sr_material.glsl")
+        body = source[source.index("bool srGiMaterialMatches("):]
+        body = body[:body.index("\n}")]
+        self.assertIn("!srMaterialIsReactive(previous) && !srMaterialIsReactive(current)", body)
+        self.assertIn("srGiSignatureMatches(previous, current)", body)
+        self.assertNotIn(".rgb", body)
 
 
 if __name__ == "__main__":
