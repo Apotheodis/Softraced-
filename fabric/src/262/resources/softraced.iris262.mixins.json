@@ -1,0 +1,17 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "dev.softraced.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "GpuDispatchMixin",
+    "IrisProgramNameMixin",
+    "IrisComputeProgramDestroyMixin",
+    "IrisPipelineLifecycleMixin",
+    "IrisReloadMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  },
+  "plugin": "dev.softraced.mixin.SoftracedFabricMixinPlugin"
+}

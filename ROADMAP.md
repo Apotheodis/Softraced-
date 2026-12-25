@@ -355,3 +355,8 @@ by this roadmap update.
 - [ ] **Hardware GPU Visual & Frame-Time Profiling:** Physical desktop OpenGL/Vulkan and mobile launcher (PojavLauncher / Zink / GL4ES / MobileGLUES) frame-time captures and side-by-side visual comparisons against Photonics `[UNTESTED - requires desktop/mobile GPU]`.
 - [ ] **Remaining 15/24 Shaderpack Targets:** Runtime verification and visual validation of remaining packs in `docs/COMPATIBILITY_MATRIX.md`.
 - [ ] **Interactive In-Game GUI & Modded World Testing:** Manual click-through of `SoftracedConfigScreen` and in-game testing with third-party modded dimensions and modded emissive blocks (unit-tested and headless startup-verified; full modded pack testing open).
+
+## Fabric 26.2 (Vitrail + Iris)
+
+- [x] Bring `vitrail/` (Fabric 26.2 + Vitrail 0.13.0-beta) to Wave 5/6 parity and verify it on a headless Minecraft 26.2 Vulkan runtime with the bundled shaderpack.
+- [x] Add `fabric/` `-Ptarget262=true` for Iris 1.11.4+mc26.2 and verify it on a headless Minecraft 26.2 OpenGL runtime with the bundled shaderpack.

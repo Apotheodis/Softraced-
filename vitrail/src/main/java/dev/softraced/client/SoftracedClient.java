@@ -32,8 +32,8 @@ import java.util.*;
  * adapts the world/player and uploads through Iris.
  *
  * STATUS: the Minecraft-facing calls below are written from memory of the 26.x Mojang-named API and were NOT compiled
- * (no Minecraft jar available). Version-fragile members go through Compat (reflection). The Vitrail-facing part (vitrail/*) is
- * written from Vitrail 0.13.0 source and not yet run in-game.
+ * (no Minecraft jar available). Version-fragile members go through Compat (reflection). The Iris-facing part (iris/*) was
+ * compile-checked against the real Iris 1.12.3 class files. Expect small signature fixes on the first real build.
  */
 public final class SoftracedClient implements ClientModInitializer {
     public static final Logger LOG = LoggerFactory.getLogger("Softraced");
@@ -44,6 +44,10 @@ public final class SoftracedClient implements ClientModInitializer {
     private String lastPackName;
     private int nativeVoxFingerprint = 1;
     private Object lastLevel;
+    private String lastDimensionKey;
+    private final java.util.concurrent.atomic.AtomicBoolean hookWorldLogged = new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicBoolean hookPipelineLogged = new java.util.concurrent.atomic.AtomicBoolean();
+    private boolean hookDirtyLogged;
     private volatile int failures;
     private boolean configLoaded;
     private Path configDir;
@@ -52,7 +56,13 @@ public final class SoftracedClient implements ClientModInitializer {
     public void onInitializeClient() {
         try {
             configDir = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir();
+            loadExpandedConfig();
             INSTANCE = this;
+            // Vitrail 26.2: SodiumWorldRenderer.drawChunkLayer runs inside Vitrail's open Vulkan render pass, and
+            // VitrailBridge ends any open pass before recording its transfer (GpuRecording.endPass). Draining uploads there
+            // left the pass closed, and Vitrail then crashed with "Cannot submit a renderpass if one hasn't been started!".
+            // The client tick drains the upload queue outside the pass instead.
+            SodiumRenderHook.install(() -> { });
             ClientTickEvents.END_CLIENT_TICK.register(this::tick);
             ClientCommandRegistrationCallback.EVENT.register((dispatcher, ctx) -> dispatcher.register(
                     ClientCommands.literal("softraced")
@@ -62,7 +72,8 @@ public final class SoftracedClient implements ClientModInitializer {
                                     .executes(c -> export(engine.config.exportRadius))
                                     .then(ClientCommands.argument("radius", IntegerArgumentType.integer(1, 127)).executes(c -> export(IntegerArgumentType.getInteger(c, "radius")))))));
         } catch (Throwable t) { LOG.error("Softraced could not register its tick hook - disabled", t); return; }
-        LOG.info("Softraced initialised (voxel window {}x{}x{}, {} pool bricks)", SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z, SrLayout.MAX_SLOTS);
+        if (dev.softraced.config.SoftracedConfig.active().showStartupBanner)
+            LOG.info("Softraced initialised (voxel window {}x{}x{}, {} pool bricks)", SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z, SrLayout.MAX_SLOTS);
     }
 
     private static final class Level implements WorldView {
@@ -74,6 +85,10 @@ public final class SoftracedClient implements ClientModInitializer {
         Level(ClientLevel level) { this.level = level; }
         public int minY() { return Compat.minY(level); }
         public int maxYExclusive() { return Compat.maxY(level) + 1; }
+        @Override public String dimensionKey() { return level.dimension().identifier().toString(); }
+        @Override public boolean hasSkyLight() { return level.dimensionType().hasSkyLight(); }
+        @Override public boolean hasCeiling() { return level.dimensionType().hasCeiling(); }
+        @Override public float ambientLight() { return level.dimensionType().ambientLight(); }
 
         @Override public boolean isAirSection(int x, int y, int z) {
             return level.getChunk(x >> 4, z >> 4).getSection(level.getSectionIndex(y)).hasOnlyAir();
@@ -202,8 +217,10 @@ public final class SoftracedClient implements ClientModInitializer {
         String key = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
         boolean opaque = Compat.isOpaqueCube(state);
         List<double[]> boxes = opaque ? null : Compat.collisionBoxes(state, SrEngine.wantsOutline(key));
-        BlockData d = new BlockData(key, stateKey(key, state), state.getLightEmission(), false, opaque, Compat.hasFluid(state), Compat.mapColor(state, null, BlockPos.ZERO), boxes);
-        return texturesOn ? BlockTextures.apply(d) : d;
+        BlockData d = new BlockData(key, stateKey(key, state), SrEmissiveColor.emission(null, state.getLightEmission()), false, opaque, Compat.hasFluid(state), Compat.mapColor(state, null, BlockPos.ZERO), boxes);
+        if (texturesOn) d = BlockTextures.apply(d);
+        if (d.emission() > 0) d = BlockTextures.applyEmissiveColor(d, state);
+        return d;
     }
 
     private static BlockData held(Object o) {
@@ -225,10 +242,26 @@ public final class SoftracedClient implements ClientModInitializer {
         var player = mc.player;
         if (level == null || player == null) {
             worker.start(() -> {});
-            if (lastLevel != null) { lastLevel = null; uploader.invalidate(); }
+            if (lastLevel != null) { lastLevel = null; lastDimensionKey = null; engine.dimension.clear(); uploader.invalidate(); }
             return;
         }
         ensureConfig();
+        if (!dev.softraced.config.SoftracedConfig.active().enabled) {
+            // Master toggle off: publish an inactive scene once so the shader stops tracing, then stay idle.
+            if (worker.isRunning()) worker.stop();
+            engine.setAsyncSnapshotProcessing(false);
+            if (worker.tryLock()) {
+                try { engine.scene.enabled = false; } finally { worker.unlock(); }
+            }
+            if (integrationReady) {
+                if (worker.tryLock()) {
+                    try { uploader.publishInactiveScene(engine); } finally { worker.unlock(); }
+                }
+                uploader.tick(engine);
+            }
+            return;
+        }
+        uploader.clearInactiveScenePublished();
         String activePack = PackFiles.currentPackName();
         if (activePack == null) {
             integrationReady = false;
@@ -266,7 +299,28 @@ public final class SoftracedClient implements ClientModInitializer {
             return;
         }
         try {
-            if (level != lastLevel) { lastLevel = level; engine.onWorldChanged(); uploader.invalidate(); }
+            String dimensionKey = level.dimension().identifier().toString();
+            if (level != lastLevel || !dimensionKey.equals(lastDimensionKey)) {
+                lastLevel = level;
+                lastDimensionKey = dimensionKey;
+                engine.onWorldChanged();
+                uploader.invalidate();
+                LOG.info("Softraced dimension profile: {} minY={} maxY={} skyLight={} ceiling={} ambient={}",
+                        dimensionKey, level.getMinY(), level.getMinY() + level.getHeight(),
+                        level.dimensionType().hasSkyLight(), level.dimensionType().hasCeiling(), level.dimensionType().ambientLight());
+            }
+            if (SrHookRouter.consumeWorldReset()) {
+                // LevelRenderer/LevelExtractor.setLevel fired since the last tick. The identity check above already resets on a
+                // real level swap; this only records that the lifecycle hook is live.
+                if (hookWorldLogged.compareAndSet(false, true)) LOG.info("Softraced Minecraft world lifecycle hook active");
+            }
+            if (SrHookRouter.consumePipelineReload()) {
+                // Iris rebuilt or destroyed its pipeline (shaderpack reload/switch): re-read pack options next.
+                optsTimer = 39;
+                if (hookPipelineLogged.compareAndSet(false, true)) LOG.info("Softraced shader pipeline lifecycle hook active");
+            }
+            engine.dimension.update(dimensionKey, level.getMinY(), level.getMinY() + level.getHeight(),
+                    level.dimensionType().hasSkyLight(), level.dimensionType().hasCeiling(), level.dimensionType().ambientLight());
             String pack = activePack;
             if (!Objects.equals(pack, lastPackName)) {
                 lastPackName = pack;
@@ -293,6 +347,14 @@ public final class SoftracedClient implements ClientModInitializer {
                 engine.scene.enabled = lightingMode != 0;
                 engine.setAsyncSnapshotProcessing(lightingMode != 0);
                 if (lightingMode != 0) engine.tick(new Level(level), view);
+                if (!hookDirtyLogged && (SrHookRouter.count(SrHookRouter.Source.MINECRAFT_SECTION) + SrHookRouter.count(SrHookRouter.Source.MINECRAFT_BLOCK) > 0
+                        || SrHookRouter.count(SrHookRouter.Source.SODIUM_REBUILD) > 0)) {
+                    hookDirtyLogged = true;
+                    LOG.info("Softraced dirty-section hooks active: minecraftSections={} minecraftBlocks={} chunkLoads={} chunkDrops={} sodiumRebuilds={} irisLevelBegins={}",
+                            SrHookRouter.count(SrHookRouter.Source.MINECRAFT_SECTION), SrHookRouter.count(SrHookRouter.Source.MINECRAFT_BLOCK),
+                            SrHookRouter.count(SrHookRouter.Source.MINECRAFT_CHUNK_LOAD), SrHookRouter.count(SrHookRouter.Source.MINECRAFT_CHUNK_DROP),
+                            SrHookRouter.count(SrHookRouter.Source.SODIUM_REBUILD), SrHookRouter.count(SrHookRouter.Source.IRIS_LEVEL_BEGIN));
+                }
             } // one inactive-scene publication; no recurring CPU work.
         } finally {
             worker.unlock();
@@ -341,7 +403,7 @@ public final class SoftracedClient implements ClientModInitializer {
 
     private Screen settingsScreen(Screen parent) {
         ensureConfig();
-        return new SettingsScreen(parent, new SettingsModel(engine.config, SrLayout.wide(), engine.packControlled()), this::saveSettings, packStatus());
+        return new SoftracedConfigScreen(parent, new dev.softraced.config.ConfigMenuModel(engine.config, dev.softraced.config.SoftracedConfig.active(), engine.packControlled()), this::saveExpandedSettings, packStatus());
     }
 
     /** Used by the Mod Menu integration ("Configure" button). */
@@ -392,11 +454,35 @@ public final class SoftracedClient implements ClientModInitializer {
         } catch (IOException | RuntimeException e) { /* keep the previous values */ }
     }
 
+    private void saveExpandedSettings(dev.softraced.config.ConfigMenuModel m) {
+        boolean restart;
+        boolean visualsChanged;
+        worker.lock();
+        try {
+            boolean beforeEmissive = dev.softraced.config.SoftracedConfig.active().emissiveBlockSync;
+            boolean beforeTranslucent = dev.softraced.config.SoftracedConfig.active().translucentBlockSync;
+            restart = engine.applySettings(m.legacy);
+            dev.softraced.config.SoftracedConfig.setActive(m.expanded);
+            visualsChanged = beforeEmissive != m.expanded.emissiveBlockSync || beforeTranslucent != m.expanded.translucentBlockSync;
+            if (visualsChanged) { engine.resetWorld(); uploader.invalidate(); }
+        } finally { worker.unlock(); }
+        dev.softraced.core.SrTaskPool.shared().applyConfiguredWorkerLimit();
+        try { dev.softraced.config.SoftracedConfig.save(configDir.resolve("softraced.json"), engine.config, dev.softraced.config.SoftracedConfig.active()); }
+        catch (IOException | RuntimeException ex) { LOG.warn("Could not save softraced.json: {}", ex.toString()); }
+        if (restart) LOG.info("Wide window changed in settings: restart Minecraft and enable \"Wide Voxel Window\" in the shader pack.");
+    }
+
+    private void loadExpandedConfig() {
+        Path cfg = configDir.resolve("softraced.json");
+        dev.softraced.config.SoftracedConfig.setActive(dev.softraced.config.SoftracedConfig.load(cfg));
+        dev.softraced.core.SrTaskPool.shared().applyConfiguredWorkerLimit();
+    }
+
     private void saveSettings(SettingsModel m) {
         boolean restart;
         worker.lock();
         try { restart = m.apply(engine); } finally { worker.unlock(); }
-        try { Files.writeString(configDir.resolve("softraced.json"), m.json()); }
+        try { dev.softraced.config.SoftracedConfig.save(configDir.resolve("softraced.json"), engine.config, dev.softraced.config.SoftracedConfig.active()); }
         catch (IOException | RuntimeException ex) { LOG.warn("Could not save softraced.json: {}", ex.toString()); }
         if (restart) LOG.info("Wide window changed in settings: restart Minecraft and enable \"Wide Voxel Window\" in the shader pack.");
     }
@@ -411,10 +497,20 @@ public final class SoftracedClient implements ClientModInitializer {
         Path cfg = configDir.resolve("softraced.json");
         try {
             if (Files.isRegularFile(cfg)) { try (Reader r = Files.newBufferedReader(cfg)) { engine.setConfig(r); } }
-            else Files.writeString(cfg, engine.config.toJson());
+            loadExpandedConfig();
+            if (!Files.isRegularFile(cfg)) dev.softraced.config.SoftracedConfig.save(cfg, engine.config, dev.softraced.config.SoftracedConfig.active());
+            else if (!jsonHasExpandedKeys(cfg)) dev.softraced.config.SoftracedConfig.save(cfg, engine.config, dev.softraced.config.SoftracedConfig.active());
         } catch (IOException | RuntimeException e) { LOG.warn("Could not read softraced.json: {}", e.toString()); }
+        loadExpandedConfig();
         engine.loadMaterials(readConfigFile("softraced_materials.json"));
         loadAllModels();
+    }
+
+    private static boolean jsonHasExpandedKeys(Path cfg) {
+        try {
+            var root = com.google.gson.JsonParser.parseString(Files.readString(cfg, StandardCharsets.UTF_8));
+            return !root.isJsonObject() || root.getAsJsonObject().has("schemaVersion");
+        } catch (IOException | RuntimeException e) { return true; }
     }
 
     private void loadAllModels() {

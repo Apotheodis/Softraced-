@@ -17,15 +17,19 @@ def target12111 = project.hasProperty('target12111')
 // Optional Minecraft 26.4.1 Fabric profile: ./gradlew build selfTest -Ptarget2641=true
 // It shares the unobfuscated 26.x source set (src/main + src/263) with the default 26.3 profile.
 def target2641 = project.hasProperty('target2641')
-if (target12111 && target2641) {
-    throw new GradleException('Choose only one Fabric target profile: -Ptarget12111=true or -Ptarget2641=true')
+// Optional Minecraft 26.2 Fabric + Iris profile: ./gradlew build selfTest -Ptarget262=true
+// Iris 1.11.4 for 26.2 still uses the OpenGL SSBO API of Iris 1.10.x (getBufferIndex/getId), not the RenderPearl
+// buffers of Iris 1.12.x, so this profile pairs the shared 26.x client with the src/262 Iris OpenGL adapter.
+def target262 = project.hasProperty('target262')
+if ([target12111, target2641, target262].count { it } > 1) {
+    throw new GradleException('Choose only one Fabric target profile: -Ptarget12111=true, -Ptarget262=true or -Ptarget2641=true')
 }
-def mcVersion = target12111 ? '1.21.11' : (target2641 ? '26.4.1' : project.minecraft_version)
-def loaderVersion = target12111 ? project.target12111_loader_version : (target2641 ? project.target2641_loader_version : project.loader_version)
-def fabricApiVersion = target12111 ? project.target12111_fabric_api_version : (target2641 ? project.target2641_fabric_api_version : project.fabric_api_version)
+def mcVersion = target12111 ? '1.21.11' : (target262 ? '26.2' : (target2641 ? '26.4.1' : project.minecraft_version))
+def loaderVersion = target12111 ? project.target12111_loader_version : (target262 ? project.target262_loader_version : (target2641 ? project.target2641_loader_version : project.loader_version))
+def fabricApiVersion = target12111 ? project.target12111_fabric_api_version : (target262 ? project.target262_fabric_api_version : (target2641 ? project.target2641_fabric_api_version : project.fabric_api_version))
 def javaVersion = target12111 ? project.target12111_java_version as int : 25
-def irisJar = target12111 ? 'libs/iris-fabric-1.10.8+mc1.21.11.jar' : (target2641 ? 'libs/iris-fabric-1.12.5_mc26.4.1.jar' : 'libs/iris-fabric-1.12.3_mc26.3.jar')
-def modMenuJar = target12111 ? 'libs/modmenu-12111.jar' : (target2641 ? 'libs/modmenu-22.0.0-rc.3.jar' : 'libs/modmenu-21.0.3.jar')
+def irisJar = target12111 ? 'libs/iris-fabric-1.10.8+mc1.21.11.jar' : (target262 ? 'libs/iris-fabric-1.11.4_mc26.2.jar' : (target2641 ? 'libs/iris-fabric-1.12.5_mc26.4.1.jar' : 'libs/iris-fabric-1.12.3_mc26.3.jar'))
+def modMenuJar = target12111 ? 'libs/modmenu-12111.jar' : (target262 ? 'libs/modmenu-20.0.5.jar' : (target2641 ? 'libs/modmenu-22.0.0-rc.3.jar' : 'libs/modmenu-21.0.3.jar'))
 
 loom {
     if (mcVersion.startsWith('26.')) {
@@ -103,6 +107,10 @@ tasks.named("remapSourcesJar") { enabled = false }
 
 tasks.named("processResources", ProcessResources).configure {
     from('../pack/shaders/softraced_lights.json') { rename { 'softraced_lights.json' } }
+    if (target262) {
+        exclude { details -> details.file == file('src/main/resources/fabric.mod.json') }
+        from('src/262/resources') { include 'fabric.mod.json', '*.mixins.json' }
+    }
     if (target12111) {
         // Exclude only the 26.3 metadata file. A global string exclude also
         // removes the replacement 1.21.11 fabric.mod.json from the added source root.
@@ -112,11 +120,11 @@ tasks.named("processResources", ProcessResources).configure {
     def props = [
         version: project.mod_version,
         minecraft_version: mcVersion,
-        minecraft_requirement: target12111 ? '~1.21.11' : (target2641 ? '~26.4.1' : '~26.3-'),
+        minecraft_requirement: target12111 ? '~1.21.11' : (target262 ? '~26.2' : (target2641 ? '~26.4.1' : '~26.3-')),
         loader_version: loaderVersion,
         fabric_api_version: fabricApiVersion,
-        fabric_api_min: target12111 ? '0.141.7' : (target2641 ? '0.170.1' : '0.169.0'),
-        iris_version: target12111 ? '1.10.8' : (target2641 ? '1.12.5' : '1.12.3'),
+        fabric_api_min: target12111 ? '0.141.7' : (target262 ? '0.161.2' : (target2641 ? '0.170.1' : '0.169.0')),
+        iris_version: target12111 ? '1.10.8' : (target262 ? '1.11.4' : (target2641 ? '1.12.5' : '1.12.3')),
         java_version: javaVersion
     ]
     inputs.properties props
@@ -143,7 +151,23 @@ if (target12111) {
     }
 }
 
-if (!target12111) {
+if (target262) {
+    sourceSets.main.java.srcDir 'src/262/java'
+    // The 26.3 Iris RenderPearl adapter and client entrypoint are replaced by the src/262 OpenGL copies.
+    def replaced262Sources = [
+        'dev/softraced/client/SoftracedClient.java',
+        'dev/softraced/iris/GpuUploader.java',
+        'dev/softraced/iris/IrisBridge.java',
+        'dev/softraced/iris/PackFiles.java'
+    ] as Set
+    def shared262Root = file('src/main/java').canonicalFile.toPath()
+    sourceSets.main.java.exclude { details ->
+        details.file.canonicalFile.toPath().startsWith(shared262Root) &&
+            replaced262Sources.contains(details.path)
+    }
+}
+
+if (!target12111 && !target262) {
     sourceSets.main.java.srcDir 'src/263/java'
     sourceSets.main.resources.srcDir 'src/263/resources'
 }

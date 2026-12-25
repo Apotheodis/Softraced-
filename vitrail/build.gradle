@@ -65,6 +65,35 @@ dependencies { testImplementation 'com.google.code.gson:gson:2.10.1' }
 tasks.named('selfPackSelfTest') { args '../pack/shaders/softraced_lights.json' }
 tasks.register('selfTest') { dependsOn 'selfCoreSelfTest', 'selfFeatureSelfTest', 'selfPackSelfTest', 'selfRestirReference', 'selfRestirGiReference', 'selfTemporalMomentReference', 'selfProposalSamplingReference', 'selfReceiverProposalReference', 'selfGpuPassProfilerReference' }
 
+// Wave 5/6 parity: expanded config menu, multi-threading v2, modded dimensions/emissive blocks, guarded hook checks.
+dependencies { testImplementation 'net.fabricmc:sponge-mixin:0.17.5+mixin.0.8.7' }
+['TemporalFilterReference'].each { name ->
+    tasks.register("self${name}", JavaExec) {
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass = "dev.softraced.core.${name}"
+        workingDir = projectDir
+    }
+}
+tasks.register('selfSoftracedConfigSelfTest', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.softraced.config.SoftracedConfigSelfTest'
+    workingDir = projectDir
+}
+tasks.register('selfFabricMtModdedHooksSelfTest', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.softraced.core.FabricMtModdedHooksSelfTest'
+    workingDir = projectDir
+}
+tasks.named('selfTest') { dependsOn 'selfTemporalFilterReference', 'selfSoftracedConfigSelfTest', 'selfFabricMtModdedHooksSelfTest' }
+
+tasks.register('benchmarkColumnSnapshots', JavaExec) {
+    group = 'verification'
+    description = 'Compare compact and halo column snapshot capture time and per-cell array payload'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.softraced.core.ColumnSnapshotBenchmark'
+    workingDir = projectDir
+}
+
 // The tests are plain main() programs run by 'selfTest' above, not JUnit tests, so Gradle's own 'test' task has nothing to run.
 tasks.named('test') { enabled = false }
 

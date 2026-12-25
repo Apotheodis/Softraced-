@@ -38,7 +38,7 @@ public final class SrConfig {
     @Deprecated public boolean multiThread = false;
     /** Radius (blocks) used by the /softraced export command. */
     public int exportRadius = 32;
-    /** Extra native Softraced light definitions that override the shader pack's. */
+    /** Extra native Softraced light definitions that override the shader pack's definitions. */
     public String userLightsFile = "softraced_lights.json";
     /** Custom 3D block models: block id -> .vox file name (16x16x16 max), relative to config/softraced_models/. */
     public java.util.Map<String, String> blockModels = new java.util.LinkedHashMap<>();
