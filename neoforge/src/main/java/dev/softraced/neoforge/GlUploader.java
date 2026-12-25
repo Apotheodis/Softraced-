@@ -165,13 +165,26 @@ final class GlUploader {
     private void upload(Packed p) {
         if (p.snapshotStartedNanos != 0L) PIPELINE_TIMING.record(System.nanoTime() - p.snapshotStartedNanos);
         if (p.publishedNanos != 0L) QUEUE_TIMING.record(System.nanoTime() - p.publishedNanos);
+        long bytes = 0L;
+        int buffers = 0;
+        boolean firstUpload = !everUploaded;
         try {
             for (int i = 0; i < p.data.length; i++) {
-                if (p.data[i] != null) IrisBridge.write(ids[i], p.data[i]);
-                for (GpuPacker.BufferUpdate update : p.updates) if (update.bufferIndex() == i)
+                if (p.data[i] != null) {
+                    bytes += p.data[i].remaining();
+                    buffers++;
+                    IrisBridge.write(ids[i], p.data[i]);
+                }
+                for (GpuPacker.BufferUpdate update : p.updates) if (update.bufferIndex() == i) {
+                    bytes += update.data().remaining();
+                    buffers++;
                     IrisBridge.writeRange(ids[i], update.offset(), update.data());
+                }
             }
-            everUploaded = true;
+            if (buffers > 0) {
+                everUploaded = true;
+                if (firstUpload) SoftracedNeoForge.LOGGER.info("Softraced SSBO upload submitted ({} buffers, {} bytes)", buffers, bytes);
+            }
         } catch (Throwable t) {
             SoftracedNeoForge.LOGGER.error("Softraced upload failed - disabled until the pack is reloaded", t);
             disabled = true;
