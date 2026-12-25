@@ -549,6 +549,17 @@ shaderpack_runtime_test_12111:
       enableShaders=true
       enableDebugOptions=true
       EOF
+      # Sodium defaults performance.use_no_error_g_l_context=true. Combined with Iris
+      # enableDebugOptions=true, Iris opens a modal tinyfd/xmessage dialog ("Due to a
+      # configuration issue, Iris may crash on this launch...") that blocks headless CI
+      # forever. Pre-set the value Iris writes after that dialog is dismissed.
+      cat > run/config/sodium-options.json <<'EOF'
+      {
+        "performance": {
+          "use_no_error_g_l_context": false
+        }
+      }
+      EOF
       cat > run/shaderpacks/Softraced.zip.txt <<EOF
       shadowMapResolution=512
       shadowDistance=64.0
@@ -619,6 +630,17 @@ shaderpack_off_runtime_test_12111:
       shaderPack=Softraced.zip
       enableShaders=true
       enableDebugOptions=true
+      EOF
+      # Sodium defaults performance.use_no_error_g_l_context=true. Combined with Iris
+      # enableDebugOptions=true, Iris opens a modal tinyfd/xmessage dialog ("Due to a
+      # configuration issue, Iris may crash on this launch...") that blocks headless CI
+      # forever. Pre-set the value Iris writes after that dialog is dismissed.
+      cat > run/config/sodium-options.json <<'EOF'
+      {
+        "performance": {
+          "use_no_error_g_l_context": false
+        }
+      }
       EOF
       cat > run/shaderpacks/Softraced.zip.txt <<EOF
       shadowMapResolution=512
@@ -857,7 +879,7 @@ runtime_test_vitrail_262:
       export VK_ICD_FILENAMES="$ICD"
       vulkaninfo --summary
       export HMC_FILES_LOCATION="$PWD/HeadlessMC"
-      xvfb-run -a -s "-screen 0 1920x1080x24 +extension GLX +render -noreset" java -jar headlessmc.jar launch --offline --jvm "-Djava.awt.headless=false -XX:StackShadowPages=32" fabric 26.2
+      xvfb-run -a -s "-screen 0 1920x1080x24 +extension GLX +render -noreset" java -Dhmc.xvfb.check=true -jar headlessmc.jar launch --offline --jvm "-Djava.awt.headless=false -XX:StackShadowPages=32" fabric 26.2
     - |
       set -euo pipefail
       LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
