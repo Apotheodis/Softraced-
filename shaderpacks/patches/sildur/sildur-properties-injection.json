@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "org.softraced.sildur.properties-injection",
+  "version": "1.0.0",
+  "description": "Inject the Softraced shaders.properties declarations (optional Iris features COMPUTE_SHADERS, CUSTOM_IMAGES and SSBO, bufferObject.2-8, Softraced custom images, and deferred4_a..g program toggles for the Overworld, Nether and End) into Sildur's Vibrant Shaders. Existing iris.features.optional lines are merged, CRLF line endings are preserved, a missing trailing newline is added, and re-applying never duplicates keys. This manifest only edits shaders.properties; it does not add Softraced shader sources and contains no third-party shader code.",
+  "automatic": false,
+  "match": {
+    "requiredFiles": [
+      "shaders.properties",
+      "shaders.settings"
+    ],
+    "textMode": "all",
+    "text": [
+      {
+        "glob": "shaders.settings",
+        "contains": "Sildur's Vibrant Shaders"
+      }
+    ]
+  },
+  "operations": [
+    {
+      "type": "inject_properties",
+      "path": "shaders.properties",
+      "source": "shaderpacks/patches/sildur/sildur-softraced-properties.snippet"
+    }
+  ]
+}
