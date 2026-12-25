@@ -1,0 +1,144 @@
+name: Shaderpack injection and patch-tool tests
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/shaderpack-tool.yml'
+      - 'scripts/softraced_shaderpack.py'
+      - 'scripts/test_softraced_shaderpack.py'
+      - 'shaderpacks/patches/**'
+      - 'docs/SHADERPACK_INJECTION_ARCHITECTURE.md'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/shaderpack-tool.yml'
+      - 'scripts/softraced_shaderpack.py'
+      - 'scripts/test_softraced_shaderpack.py'
+      - 'shaderpacks/patches/**'
+      - 'docs/SHADERPACK_INJECTION_ARCHITECTURE.md'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile the patch utility
+        run: python -m py_compile scripts/softraced_shaderpack.py scripts/test_softraced_shaderpack.py
+      - name: Run archive-safety, injection, and idempotence tests
+        working-directory: scripts
+        run: python -m unittest -v test_softraced_shaderpack.py
+      - name: Verify CLI entry points
+        run: |
+          python scripts/softraced_shaderpack.py --help
+          python scripts/softraced_shaderpack.py inspect --help
+          python scripts/softraced_shaderpack.py apply --help
+          python scripts/softraced_shaderpack.py auto --help
+          python scripts/softraced_shaderpack.py template --help
+      - name: Inspect the repository's real Derivative and Sildur's shaderpacks
+        run: |
+          set -euo pipefail
+          mkdir -p build/shaderpack-inspection
+          python scripts/softraced_shaderpack.py inspect "Derivative-26.5-Softraced-Standalone-0.10.1 (2).zip" > build/shaderpack-inspection/derivative.json
+          python scripts/softraced_shaderpack.py inspect "shaderpacks/incoming/Sildur's Vibrant Shaders v2.02 Extreme-VL.zip" > build/shaderpack-inspection/sildurs.json
+          echo "=== Derivative structural report ==="
+          cat build/shaderpack-inspection/derivative.json
+          echo "=== Sildur's structural report ==="
+          cat build/shaderpack-inspection/sildurs.json
+      - name: Map Derivative compute pipeline and Softraced-related sources
+        run: |
+          python3 - <<'PY'
+          import re, zipfile
+          path = "Derivative-26.5-Softraced-Standalone-0.10.1 (2).zip"
+          with zipfile.ZipFile(path) as z:
+              names = sorted(n for n in z.namelist() if n.startswith("shaders/"))
+              compute = [n for n in names if n.lower().endswith((".csh", ".comp"))]
+              related = [n for n in names if re.search(r"softraced|photonics|voxel|restir|svgf", n, re.I)]
+              wrappers = [n for n in names if re.fullmatch(r"shaders/(?:world-?\d+/)?deferred4_[a-z]\.csh", n)]
+              print("=== Derivative compute source files ===")
+              print("\n".join(compute))
+              print("=== Derivative Softraced/Photonics/ReSTIR related filenames ===")
+              print("\n".join(related[:160]) or "(none)")
+              print("=== Derivative deferred4 wrapper source excerpts ===")
+              for name in wrappers:
+                  data = z.read(name).decode("utf-8", errors="replace").splitlines()
+                  print(f"--- {name} ({len(data)} lines) ---")
+                  print("\n".join(data[:55]))
+              props_name = "shaders/shaders.properties"
+              if props_name in z.namelist():
+                  lines = z.read(props_name).decode("utf-8", errors="replace").splitlines()
+                  print("=== Derivative SSBO and deferred4 program declarations ===")
+                  print("\n".join(f"{i+1}: {line}" for i, line in enumerate(lines)
+                      if re.search(r"bufferObject|program\..*deferred4_[a-z]", line, re.I)))
+          PY
+      - name: Compare Derivative Softraced sources with the bundled current ABI
+        run: |
+          python3 - <<'PY'
+          import difflib, hashlib, zipfile
+          archive = "Derivative-26.5-Softraced-Standalone-0.10.1 (2).zip"
+          candidates = [
+              "shaders/shaders.properties",
+              "shaders/softraced_integration.json",
+              "shaders/softraced/sr_buffers.glsl",
+              "shaders/softraced/sr_lighting.glsl",
+              "shaders/softraced/sr_restir.glsl",
+              "shaders/softraced/sr_restir_gi.glsl",
+              "shaders/softraced/sr_trace.glsl",
+              "shaders/program/Softraced_trace.comp",
+              "shaders/program/Softraced_restir_a.comp",
+              "shaders/program/Softraced_restir_b.comp",
+              "shaders/program/Softraced_restir_gi.comp",
+              "shaders/program/Softraced_filter.comp",
+              *[f"shaders/world0/deferred4_{letter}.csh" for letter in "abcdefghijk"],
+          ]
+          with zipfile.ZipFile(archive) as z:
+              present = set(z.namelist())
+              print("=== Derivative source comparison to current bundled pack ===")
+              for name in candidates:
+                  bundled = "pack/" + name
+                  if name not in present:
+                      print(f"MISSING IN DERIVATIVE: {name}; bundled={'yes' if __import__('pathlib').Path(bundled).is_file() else 'no'}")
+                      continue
+                  if not __import__('pathlib').Path(bundled).is_file():
+                      print(f"NO BUNDLED REFERENCE: {name}")
+                      continue
+                  old = z.read(name)
+                  new = __import__('pathlib').Path(bundled).read_bytes()
+                  old_hash = hashlib.sha256(old).hexdigest()[:12]
+                  new_hash = hashlib.sha256(new).hexdigest()[:12]
+                  state = "IDENTICAL" if old == new else "DIFF"
+                  print(f"{state}: {name} derivative={old_hash} bundled={new_hash} sizes={len(old)}/{len(new)}")
+                  if old != new and name.endswith((".csh", ".comp", ".glsl")):
+                      before = old.decode("utf-8", errors="replace").splitlines()
+                      after = new.decode("utf-8", errors="replace").splitlines()
+                      diff = list(difflib.unified_diff(before, after, fromfile="Derivative", tofile="bundled", lineterm=""))
+                      print("\n".join(diff[:18]))
+          PY
+      - name: Apply safe built-in repairs to real shaderpacks when their signatures match
+        run: |
+          set -euo pipefail
+          if python3 -c 'import json,sys; sys.exit(0 if json.load(open("build/shaderpack-inspection/derivative.json"))["compatibilitySignals"]["reserved_packed_identifier"] > 0 else 1)'; then
+            python scripts/softraced_shaderpack.py auto "Derivative-26.5-Softraced-Standalone-0.10.1 (2).zip" --output build/shaderpack-inspection/Derivative-Softraced-AutoPatch.zip
+            unzip -t build/shaderpack-inspection/Derivative-Softraced-AutoPatch.zip
+            sha256sum "Derivative-26.5-Softraced-Standalone-0.10.1 (2).zip" build/shaderpack-inspection/Derivative-Softraced-AutoPatch.zip
+          else
+            echo "Derivative has no reserved packed identifier; no generic syntax patch is needed."
+          fi
+          if python3 -c 'import json,sys; sys.exit(0 if json.load(open("build/shaderpack-inspection/sildurs.json"))["compatibilitySignals"]["reserved_packed_identifier"] > 0 else 1)'; then
+            python scripts/softraced_shaderpack.py auto "shaderpacks/incoming/Sildur's Vibrant Shaders v2.02 Extreme-VL.zip" --output build/shaderpack-inspection/Sildurs-Softraced-AutoPatch.zip
+            unzip -t build/shaderpack-inspection/Sildurs-Softraced-AutoPatch.zip
+            sha256sum "shaderpacks/incoming/Sildur's Vibrant Shaders v2.02 Extreme-VL.zip" build/shaderpack-inspection/Sildurs-Softraced-AutoPatch.zip
+          else
+            echo "Sildur's pack has no reserved packed identifier; no generic syntax patch is needed."
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: real-shaderpack-structural-inspections-and-patches
+          path: build/shaderpack-inspection/*
+          if-no-files-found: error

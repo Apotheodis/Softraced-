@@ -230,3 +230,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidance and testing expe
 ## License
 
 The project metadata identifies the Softraced mod sources as [LGPL-3.0-only](LICENSE). Shader-pack and third-party licensing details may differ. Use [pack/license.txt](pack/license.txt) and third-party dependency licenses when distributing derived or bundled builds.
+
+
+## Shaderpack compatibility and patching
+
+Softraced is being extended with a two-stage compatibility path: automatic adapters for recognized Iris/Oculus shader pipelines, plus a declarative patch system for shaderpacks that need targeted source or pipeline changes. The current patch-tool milestone can inspect shaderpack ZIPs, apply safe matching repairs, and write a separate patched archive without modifying the original.
+
+See [the injection architecture](docs/SHADERPACK_INJECTION_ARCHITECTURE.md) and [patch-tool guide](shaderpacks/patches/README.md). A successful patch or GLSL compile is not, by itself, proof that Softraced lighting is active; the matching ABI, buffer uploads, visible lighting, and stability must also be tested.

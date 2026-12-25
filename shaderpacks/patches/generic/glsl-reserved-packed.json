@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "id": "org.softraced.patch.glsl-reserved-packed",
+  "version": "1.0.0",
+  "description": "Rename the GLSL reserved identifier packed to srPacked when a shaderpack contains that token. This is a syntax repair only, not Softraced lighting integration. The transformer preserves GLSL layout qualifiers such as layout(std430, packed) and comments.",
+  "automatic": true,
+  "match": {
+    "requiredFiles": [
+      "shaders.properties"
+    ],
+    "textMode": "any",
+    "text": [
+      {
+        "glob": "**/*.csh",
+        "identifier": "packed"
+      },
+      {
+        "glob": "**/*.comp",
+        "identifier": "packed"
+      },
+      {
+        "glob": "**/*.glsl",
+        "identifier": "packed"
+      },
+      {
+        "glob": "**/*.inc",
+        "identifier": "packed"
+      },
+      {
+        "glob": "**/*.fsh",
+        "identifier": "packed"
+      },
+      {
+        "glob": "**/*.frag",
+        "identifier": "packed"
+      },
+      {
+        "glob": "**/*.vsh",
+        "identifier": "packed"
+      },
+      {
+        "glob": "**/*.vert",
+        "identifier": "packed"
+      },
+      {
+        "glob": "**/*.geom",
+        "identifier": "packed"
+      },
+      {
+        "glob": "**/*.tcs",
+        "identifier": "packed"
+      },
+      {
+        "glob": "**/*.tesc",
+        "identifier": "packed"
+      },
+      {
+        "glob": "**/*.tes",
+        "identifier": "packed"
+      },
+      {
+        "glob": "**/*.tese",
+        "identifier": "packed"
+      }
+    ]
+  },
+  "operations": [
+    {
+      "type": "rename_glsl_identifier",
+      "globs": [
+        "**/*.csh",
+        "**/*.comp",
+        "**/*.glsl",
+        "**/*.inc",
+        "**/*.fsh",
+        "**/*.frag",
+        "**/*.vsh",
+        "**/*.vert",
+        "**/*.geom",
+        "**/*.tcs",
+        "**/*.tesc",
+        "**/*.tes",
+        "**/*.tese"
+      ],
+      "from": "packed",
+      "to": "srPacked",
+      "minimumMatches": 1
+    }
+  ]
+}
