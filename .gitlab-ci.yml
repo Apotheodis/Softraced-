@@ -839,6 +839,121 @@ runtime_test_fabric_263:
       grep -F "Softraced initialised (voxel window" "$LOG"
       grep -F "Softraced Sodium/Embeddium terrain hook active" "$LOG"
 
+.shaderpack_runtime_fabric_263:
+  extends: .runtime_base
+  needs: [fabric, shaders]
+  variables:
+    MC_VERSION: "26.3"
+    MODLOADER: fabric
+    MCRT_LOADER: fabric
+    GAME_JAVA_VERSION: "25"
+    SR_LIGHTING_MODE: "2"
+    MESA_EXTENSION_OVERRIDE: "-GL_NVX_gpu_memory_info"
+  script:
+    - mkdir -p run/mods run/shaderpacks run/config
+    - cp dist/fabric-26.3/*.jar run/mods/
+    - find run/mods -name '*-sources.jar' -delete
+    - find run/mods -name '*-dev.jar' -delete
+    - |
+      set -euo pipefail
+      VERSION=$(grep '^fabric_api_version=' fabric/gradle.properties | cut -d= -f2 | sed 's/+26\.3$//')
+      test -n "$VERSION"
+      URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/iris/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%2226.3%22%5D' | jq -er '[.[] | select(.version_number | contains("1.12.3")) | select(any(.game_versions[]; . == "26.3"))][0].files[0].url')
+      echo "Iris URL: $URL"
+      curl -fL --retry 3 "$URL" -o run/mods/iris-fabric-26.3.jar
+      jar tf run/mods/iris-fabric-26.3.jar >/dev/null
+      URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/sodium/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%2226.3%22%5D' | jq -er '[.[] | select(.version_number == "mc26.3-0.9.4-fabric") | select(any(.game_versions[]; . == "26.3"))][0].files[0].url')
+      echo "Sodium URL: $URL"
+      curl -fL --retry 3 "$URL" -o run/mods/sodium-fabric-26.3.jar
+      jar tf run/mods/sodium-fabric-26.3.jar >/dev/null
+      curl -fL --retry 3 "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/${VERSION}+26.3/fabric-api-${VERSION}+26.3.jar" -o "run/mods/fabric-api-${VERSION}+26.3.jar"
+      (cd pack && zip -qr "$CI_PROJECT_DIR/run/shaderpacks/Softraced.zip" .)
+      test -s run/shaderpacks/Softraced.zip
+      unzip -t run/shaderpacks/Softraced.zip
+      cat > run/config/iris.properties <<'EOF'
+      shaderPack=Softraced.zip
+      enableShaders=true
+      enableDebugOptions=true
+      EOF
+      # Sodium defaults performance.use_no_error_g_l_context=true. Combined with Iris
+      # enableDebugOptions=true, Iris opens a modal tinyfd/xmessage dialog ("Due to a
+      # configuration issue, Iris may crash on this launch...") that blocks headless CI
+      # forever. Pre-set the value Iris writes after that dialog is dismissed.
+      cat > run/config/sodium-options.json <<'EOF'
+      {
+        "performance": {
+          "use_no_error_g_l_context": false
+        }
+      }
+      EOF
+      cat > run/shaderpacks/Softraced.zip.txt <<EOF
+      shadowMapResolution=512
+      shadowDistance=64.0
+      VOLUMETRIC_CLOUDS=false
+      PLANAR_CLOUDS=false
+      VOLUMETRIC_FOG=false
+      DOF_ENABLED=false
+      BLOOM_ENABLED=false
+      SR_LIGHTING_MODE=${SR_LIGHTING_MODE}
+      SR_SVGF_PASSES=3
+      EOF
+      cat run/shaderpacks/Softraced.zip.txt
+    - java -jar headlessmc.jar version install fabric 26.3
+    - download_mcrt
+    - launch_hmc
+    - |
+      set -euo pipefail
+      LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
+      test -s "$LOG"
+      grep -F "Softraced initialised (voxel window" "$LOG"
+      grep -F "Softraced Sodium/Embeddium terrain hook active" "$LOG"
+      grep -F "Using shaderpack: Softraced.zip" "$LOG"
+      grep -F "Softraced shaderpack integration detected." "$LOG"
+      grep -F "Softraced Iris 26.3 source-provider injection active" "$LOG"
+      grep -F "Softraced SSBO upload submitted" "$LOG"
+      grep -F "shaderPack=Softraced.zip" run/config/iris.properties
+      grep -F "SR_LIGHTING_MODE=${SR_LIGHTING_MODE}" run/shaderpacks/Softraced.zip.txt
+      if grep -F "Close the existing render pass" "$LOG"; then
+        echo "Softraced tried to upload SSBOs while a RenderPearl render pass was open"
+        exit 1
+      fi
+      if grep -F "Softraced disabled" "$LOG"; then
+        echo "Softraced disabled itself during the Minecraft 26.3 shaderpack run"
+        exit 1
+      fi
+      if grep -F "no image registered for sr_gi_normal_image" "$LOG"; then
+        echo "Iris dropped image.sr_gi_normal_image for SR_LIGHTING_MODE=${SR_LIGHTING_MODE}"
+        exit 1
+      fi
+      if grep -Ei "Failed to load the shaderpack|Falling back to normal rendering without shaders|Failed to compile shaders|Error while reloading Shaders for Iris|ShaderCompileException|OutOfVideoMemoryError|Only up to 16 images|Bad token in expression|compatibility profile is not supported|Failed to create shader rendering pipeline" "$LOG"; then
+        echo "Iris failed to load or compile the Softraced shaderpack"
+        exit 1
+      fi
+      if grep -E "FATAL|\[ERROR\].*(Softraced|Mixin|Fabric Loader)" "$LOG"; then
+        echo "Runtime log contains a fatal or Softraced integration error"
+        exit 1
+      fi
+
+shaderpack_runtime_test_fabric_263:
+  extends: .shaderpack_runtime_fabric_263
+  variables:
+    MC_VERSION: "26.3"
+    MODLOADER: fabric
+    MCRT_LOADER: fabric
+    GAME_JAVA_VERSION: "25"
+    SR_LIGHTING_MODE: "2"
+    MESA_EXTENSION_OVERRIDE: "-GL_NVX_gpu_memory_info"
+
+shaderpack_basic_runtime_test_fabric_263:
+  extends: .shaderpack_runtime_fabric_263
+  variables:
+    MC_VERSION: "26.3"
+    MODLOADER: fabric
+    MCRT_LOADER: fabric
+    GAME_JAVA_VERSION: "25"
+    SR_LIGHTING_MODE: "1"
+    MESA_EXTENSION_OVERRIDE: "-GL_NVX_gpu_memory_info"
+
 runtime_test_vitrail_262:
   extends: .runtime_base
   needs: [vitrail]
@@ -917,6 +1032,10 @@ release:
     - job: runtime_test_neoforge_1211
       optional: true
     - job: runtime_test_fabric_263
+      optional: true
+    - job: shaderpack_runtime_test_fabric_263
+      optional: true
+    - job: shaderpack_basic_runtime_test_fabric_263
       optional: true
     - job: runtime_test_vitrail_262
       optional: true
