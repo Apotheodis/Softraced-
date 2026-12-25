@@ -1,41 +1,62 @@
 plugins {
     id 'java'
-    id 'net.neoforged.moddev' version '2.0.78'
+    id 'net.neoforged.moddev' version '2.0.151'
 }
+
+def target2612 = project.hasProperty('target2612') && project.property('target2612').toString().toBoolean()
+def mcVersion = target2612 ? project.target2612_minecraft_version : project.minecraft_version
+def nfVersion = target2612 ? project.target2612_neoforge_version : project.neoforge_version
+def javaVersion = target2612 ? 25 : 21
+def mcVersionRange = target2612 ? '[26.1.2,26.2)' : '[1.21.1,1.21.2)'
+def nfVersionRange = target2612 ? '[26.1.2,)' : '[21.1,)'
+def irisModrinthVersion = target2612 ? 'qE5Y7GrZ' : 'KduFYu4t'
 
 version = mod_version
 group = 'dev.softraced'
-base { archivesName = "softraced-neoforge-${minecraft_version}" }
+base { archivesName = "softraced-neoforge-${mcVersion}" }
 
-java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+java.toolchain.languageVersion = JavaLanguageVersion.of(javaVersion)
 
 neoForge {
-    version = project.neoforge_version
+    version = nfVersion
     runs { client { client() } }
     mods { "${mod_id}" { sourceSet sourceSets.main } }
 }
 
 // Iris is runtime-required; its compile-only artifact supplies Mixin target metadata and is never bundled.
-// Put iris-neoforge-1.8.14-beta.1_mc1.21.1.jar and sodium-neoforge-0.8.15-mc1.21.1.jar in run/mods/ to test the dev client.
+// 1.21.1: iris-neoforge-1.8.14-beta.1_mc1.21.1.jar + sodium-neoforge-0.8.15-mc1.21.1.jar
+// 26.1.2: iris-neoforge-1.11.4+mc26.1.2.jar + sodium-neoforge-0.9.2+mc26.1.2.jar
 
 tasks.named('processResources', ProcessResources).configure {
     from('../pack/shaders/softraced_lights.json') { rename { 'softraced_lights.json' } }
-    var props = [mod_id: mod_id, mod_version: mod_version, minecraft_version: minecraft_version]
+    var props = [
+        mod_id: mod_id,
+        mod_version: mod_version,
+        minecraft_version: mcVersion,
+        minecraft_version_range: mcVersionRange,
+        neoforge_version_range: nfVersionRange
+    ]
     inputs.properties props
     filesMatching(['META-INF/neoforge.mods.toml']) { expand props }
 }
 
-tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 21 }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = javaVersion }
 
 // Plain-main tests (no JUnit): ./gradlew selfTest (includes bundled light definitions)
-sourceSets { test { java { srcDir 'src/test/java' } } }
+sourceSets {
+    main {
+        java { srcDir(target2612 ? 'src/2612/java' : 'src/1211/java') }
+        resources { srcDir(target2612 ? 'src/2612/resources' : 'src/1211/resources') }
+    }
+    test { java { srcDir 'src/test/java' } }
+}
 repositories {
     maven { url = 'https://maven-central.storage-download.googleapis.com/maven2/' }
     mavenCentral()
     maven { url = 'https://api.modrinth.com/maven' }
 }
 dependencies {
-    compileOnly 'maven.modrinth:YL57xq9U:KduFYu4t' // Iris 1.8.14-beta.1 for NeoForge 1.21.1
+    compileOnly "maven.modrinth:YL57xq9U:${irisModrinthVersion}"
     compileOnly 'org.spongepowered:mixin:0.8.7'
     annotationProcessor 'org.spongepowered:mixin:0.8.7:processor'
     testImplementation 'com.google.code.gson:gson:2.10.1'

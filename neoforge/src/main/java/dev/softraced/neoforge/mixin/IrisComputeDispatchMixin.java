@@ -1,6 +1,7 @@
 package dev.softraced.neoforge.mixin;
 
 import dev.softraced.neoforge.NeoForgeGpuPassProfiler;
+import net.irisshaders.iris.gl.program.ComputeProgram;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -8,7 +9,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /** Brackets Iris' actual OpenGL compute dispatch with asynchronous timestamp queries. */
-@Mixin(targets = "net.irisshaders.iris.gl.program.ComputeProgram", remap = false)
+@Mixin(value = ComputeProgram.class, remap = false)
 abstract class IrisComputeDispatchMixin {
     @Shadow
     public abstract int getProgramId();
