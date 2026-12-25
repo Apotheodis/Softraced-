@@ -694,6 +694,7 @@ jobs:
           grep -F "Using shaderpack: Softraced.zip" "$LOG"
           grep -F "Softraced Oculus source-provider injection active" "$LOG"
           grep -F "Softraced-enabled shader pack detected; uploading voxel data." "$LOG"
+          grep -F "Softraced SSBO upload submitted" "$LOG"
           grep -F "Softraced worker-side section palette snapshot capture completed" "$LOG"
           if grep -Ei "Failed to load the shaderpack|Falling back to normal rendering without shaders|Failed to compile shaders|Error while reloading Shaders for Iris|ShaderCompileException|OutOfVideoMemoryError|Failed to create shader rendering pipeline" "$LOG"; then
             echo "Oculus failed to load or compile the Softraced shaderpack"
