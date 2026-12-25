@@ -11,17 +11,17 @@ public final class GpuUploader {
 
     /** CPU latency from oldest snapshot capture in a completed batch to render-thread upload submission. */
     private static final class PipelineTiming {
-        private static final int WINDOW = 120;
+        private static final int WINDOW = 600;
         private final long[] samples = new long[WINDOW];
         private int size;
         synchronized void record(long nanos) {
             samples[size++] = Math.max(0L, nanos);
-            if (size < WINDOW) return;
+            if (size < telemetryWindow()) return;
             long[] sorted = java.util.Arrays.copyOf(samples, size);
             java.util.Arrays.sort(sorted);
             long sum = 0L;
             for (long sample : sorted) sum += sample;
-            SoftracedClient.LOG.info("Snapshot capture-to-render-upload latency over {} uploads: p50={} ms, p95={} ms, p99={} ms, avg={} ms", WINDOW, sorted[59] / 1_000_000L, sorted[113] / 1_000_000L, sorted[118] / 1_000_000L, sum / WINDOW / 1_000_000L);
+            if (telemetryLogs()) SoftracedClient.LOG.info("Snapshot capture-to-render-upload latency over {} uploads: p50={} ms, p95={} ms, p99={} ms, avg={} ms", sorted.length, sorted[pct(sorted.length, 50)] / 1_000_000L, sorted[pct(sorted.length, 95)] / 1_000_000L, sorted[pct(sorted.length, 99)] / 1_000_000L, sum / sorted.length / 1_000_000L);
             size = 0;
         }
     }
@@ -29,17 +29,17 @@ public final class GpuUploader {
 
     /** Measures publication-to-upload queue delay, not GPU execution time. */
     private static final class QueueTiming {
-        private static final int WINDOW = 120;
+        private static final int WINDOW = 600;
         private final long[] samples = new long[WINDOW];
         private int size;
         synchronized void record(long nanos) {
             samples[size++] = Math.max(0L, nanos);
-            if (size < WINDOW) return;
+            if (size < telemetryWindow()) return;
             long[] sorted = java.util.Arrays.copyOf(samples, size);
             java.util.Arrays.sort(sorted);
             long sum = 0L;
             for (long sample : sorted) sum += sample;
-            SoftracedClient.LOG.info("Worker publish-to-render upload queue delay over {} uploads: p50={} us, p95={} us, p99={} us, avg={} us", WINDOW, sorted[59] / 1000L, sorted[113] / 1000L, sorted[118] / 1000L, sum / WINDOW / 1000L);
+            if (telemetryLogs()) SoftracedClient.LOG.info("Worker publish-to-render upload queue delay over {} uploads: p50={} us, p95={} us, p99={} us, avg={} us", sorted.length, sorted[pct(sorted.length, 50)] / 1000L, sorted[pct(sorted.length, 95)] / 1000L, sorted[pct(sorted.length, 99)] / 1000L, sum / sorted.length / 1000L);
             size = 0;
         }
     }
@@ -53,7 +53,7 @@ public final class GpuUploader {
 
     /** Fixed-size rolling sample window; reports CPU-side durations only, never GPU execution time. */
     private static final class TimingWindow {
-        private static final int WINDOW = 120;
+        private static final int WINDOW = 600;
         private final String label;
         private final long[] samples = new long[WINDOW];
         private int size;
@@ -66,13 +66,13 @@ public final class GpuUploader {
             samples[size++] = Math.max(0L, nanos);
             totalBytes += bytes;
             totalBuffers += buffers;
-            if (size < WINDOW) return;
+            if (size < telemetryWindow()) return;
             long[] sorted = java.util.Arrays.copyOf(samples, size);
             java.util.Arrays.sort(sorted);
-            logger.info("{} over {} samples: p50={} us, p95={} us, p99={} us, avg={} us, avgBytes={}, avgBuffers={}",
-                    label, WINDOW, sorted[59] / 1000L, sorted[113] / 1000L, sorted[118] / 1000L,
-                    (java.util.Arrays.stream(sorted).sum() / WINDOW) / 1000L,
-                    totalBytes / WINDOW, totalBuffers / WINDOW);
+            if (telemetryLogs()) logger.info("{} over {} samples: p50={} us, p95={} us, p99={} us, avg={} us, avgBytes={}, avgBuffers={}",
+                    label, sorted.length, sorted[pct(sorted.length, 50)] / 1000L, sorted[pct(sorted.length, 95)] / 1000L, sorted[pct(sorted.length, 99)] / 1000L,
+                    (java.util.Arrays.stream(sorted).sum() / sorted.length) / 1000L,
+                    totalBytes / sorted.length, totalBuffers / sorted.length);
             size = 0;
             totalBytes = 0L;
             totalBuffers = 0L;
@@ -90,7 +90,7 @@ public final class GpuUploader {
     private int originX, originY, originZ;
 
     public boolean isLive() { return everUploaded && !disabled; }
-    public void invalidate() { pending.set(null); everUploaded = false; ready = false; disabled = false; lastHolder = null; epoch++; }
+    public void invalidate() { inactiveScenePublished = false;  pending.set(null); everUploaded = false; ready = false; disabled = false; lastHolder = null; epoch++; }
 
     public boolean syncHolder() {
         Object holder = IrisBridge.holder();
@@ -130,7 +130,7 @@ public final class GpuUploader {
                 || grid.occupancyVersion() != uploadedVersions[3]
                 || grid.blockIdVersion() != uploadedVersions[4]
                 || palette.paletteVersion() != uploadedVersions[5];
-        if (dirty && ticksSinceFull >= engine.config.uploadMinTicks(SrLayout.wide())) {
+        if (dirty && ticksSinceFull >= dev.softraced.config.SoftracedConfig.active().effectiveUploadMinTicks(engine.config.uploadMinTicks(SrLayout.wide()))) {
             packed = new Packed();
             
                 for (GpuPacker.PreparedBuffer prepared : GpuPacker.packDirtyBuffers(grid, palette, uploadedVersions)) {
@@ -186,6 +186,7 @@ public final class GpuUploader {
     }
 
     public void uploadPending() {
+        if (!dev.softraced.config.SoftracedConfig.active().enabled && !masterToggleBypass) return;
         Packed packed = pending.getAndSet(null);
         if (packed != null && packed.epoch == epoch && ready && !disabled) upload(packed);
     }
@@ -198,6 +199,7 @@ public final class GpuUploader {
         long bytes = 0L;
         int buffers = 0;
         boolean firstUpload = !everUploaded;
+        Packed deferred = applyUploadBudget(packed);
         try {
             for (int i = 0; i < packed.data.length; i++) {
                 if (packed.data[i] != null) {
@@ -214,11 +216,13 @@ public final class GpuUploader {
             if (buffers > 0) {
                 everUploaded = true;
                 if (firstUpload) SoftracedClient.LOG.info("Softraced SSBO upload submitted ({} buffers, {} bytes)", buffers, bytes);
+                else if (dev.softraced.config.SoftracedConfig.active().logSsboUploads) SoftracedClient.LOG.info("Softraced SSBO upload submitted ({} buffers, {} bytes)", buffers, bytes);
             }
         } catch (Throwable t) {
             if (!disabled) SoftracedClient.LOG.error("Softraced upload failed", t); disabled = true;
         } finally {
             UPLOAD_TIMING.record(System.nanoTime() - startedNanos, bytes, buffers, SoftracedClient.LOG);
+            requeue(deferred);
         }
     }
 
@@ -226,7 +230,13 @@ public final class GpuUploader {
         ShaderIntegrationContract.Assessment contract = ShaderIntegrationContract.parse(
                 PackFiles.read("shaders/softraced_integration.json").orElse(null));
         if (!contract.compatible()) { SoftracedClient.LOG.warn("Softraced shader contract rejected: {}", contract.reason()); return false; }
-        if (contract.legacy()) { SoftracedClient.LOG.info("Legacy shader pack: optional capabilities are unknown; using legacy ABI gates."); }
+        if (contract.legacy()) {
+            if (!dev.softraced.config.SoftracedConfig.active().acceptsLegacyShaderpack()) {
+                SoftracedClient.LOG.info("Shader pack has no shaders/softraced_integration.json and legacy auto-detection is disabled (autoDetectShaderpack/irisBridgeStrictMode) - Softraced idle.");
+                return false;
+            }
+            SoftracedClient.LOG.info("Legacy shader pack: optional capabilities are unknown; using legacy ABI gates.");
+        }
         contract.missingOptionalCapabilities().forEach((name, fallback) -> SoftracedClient.LOG.info(
                 "Shader pack does not declare optional capability '{}'; fallback: {}", name, fallback));
         int[] indices = {SrLayout.BUF_FACES, SrLayout.BUF_SHAPES, SrLayout.BUF_BRICK_INDEX,
@@ -240,4 +250,81 @@ public final class GpuUploader {
         }
         return true;
     }
+
+
+    /** Applies the configured per-upload byte budget, returning the deferred remainder (or null). */
+    private Packed applyUploadBudget(Packed p) {
+        long budget = dev.softraced.config.SoftracedConfig.active().ssboUploadBudgetBytes();
+        if (budget == Long.MAX_VALUE || !everUploaded) return null;
+        long used = 0L;
+        int kept = 0;
+        Packed rest = null;
+        for (int i = 0; i < p.data.length; i++) {
+            if (p.data[i] == null) continue;
+            long len = p.data[i].remaining();
+            if (kept > 0 && used + len > budget) {
+                if (rest == null) rest = new Packed();
+                rest.data[i] = p.data[i];
+                p.data[i] = null;
+            } else { used += len; kept++; }
+        }
+        java.util.Iterator<GpuPacker.BufferUpdate> it = p.updates.iterator();
+        while (it.hasNext()) {
+            GpuPacker.BufferUpdate u = it.next();
+            long len = u.data().remaining();
+            if (kept > 0 && used + len > budget) {
+                if (rest == null) rest = new Packed();
+                rest.updates.add(u);
+                it.remove();
+            } else { used += len; kept++; }
+        }
+        if (rest != null) { rest.epoch = p.epoch; rest.publishedNanos = p.publishedNanos; }
+        return rest;
+    }
+
+    private void requeue(Packed rest) {
+        if (rest == null) return;
+        pending.updateAndGet(old -> {
+            if (old == null || old.epoch != rest.epoch) return rest;
+            for (int i = 0; i < rest.data.length; i++) if (rest.data[i] != null && old.data[i] == null) old.data[i] = rest.data[i];
+            for (GpuPacker.BufferUpdate u : rest.updates) if (old.data[u.bufferIndex()] == null) old.updates.add(u);
+            return old;
+        });
+    }
+
+
+    private boolean inactiveScenePublished;
+
+    /**
+     * Master toggle off: uploads only the scene SSBO with scene.enabled = false so the shader stops tracing.
+     * Published once per disable transition (and again after the holder changes).
+     */
+    public void clearInactiveScenePublished() { inactiveScenePublished = false; }
+
+    public void publishInactiveScene(SrEngine engine) {
+        if (disabled || !ready || lastHolder == null) return;
+        if (inactiveScenePublished) return;
+        Packed p = new Packed();
+        p.data[SrLayout.BUF_SCENE] = GpuPacker.scene(engine.scene);
+        p.epoch = epoch;
+        pending.set(p);
+        uploadPendingIgnoringMasterToggle();
+        if (pending.get() == null) inactiveScenePublished = true;
+    }
+
+    private void uploadPendingIgnoringMasterToggle() {
+        boolean saved = masterToggleBypass;
+        masterToggleBypass = true;
+        try { uploadPending(); } finally { masterToggleBypass = saved; }
+    }
+
+    private boolean masterToggleBypass;
+
+    private static int telemetryWindow() {
+        return Math.max(10, Math.min(600, dev.softraced.config.SoftracedConfig.active().telemetrySamplingInterval));
+    }
+
+    private static int pct(int n, int p) { return Math.max(0, Math.min(n - 1, n * p / 100)); }
+
+    private static boolean telemetryLogs() { return dev.softraced.config.SoftracedConfig.active().debugTelemetry; }
 }
