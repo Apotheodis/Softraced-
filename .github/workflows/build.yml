@@ -343,7 +343,7 @@ jobs:
             exit 1
           fi
           if grep -E "FATAL|\[ERROR\].*(Softraced|Mixin|Fabric Loader)" "$LOG"; then
-            echo "Runtime log contains a fatal or Softraced integration error"
+            echo "Runtime log contains a fatal, OpenGL, or Softraced integration error"
             exit 1
           fi
       - name: Upload shaderpack runtime diagnostics
@@ -620,6 +620,100 @@ jobs:
             run/logs/
             run/crash-reports/
             run/config/
+            run/mods/
+  shaderpack_runtime_test_forge_1201:
+    name: Minecraft 1.20.1 Oculus Softraced shaderpack injection test
+    needs: [forge, shaders]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the tested Forge JAR
+        uses: actions/download-artifact@v4
+        with:
+          name: softraced-forge-1.20.1-jar
+          path: run/mods
+      - name: Fetch Oculus for Forge 1.20.1
+        run: |
+          set -euo pipefail
+          URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/GchcoXML/version?loaders=%5B%22forge%22%5D&game_versions=%5B%221.20.1%22%5D' | jq -er '[.[] | .files[] | select(.primary == true)][0].url')
+          curl -fL --retry 3 "$URL" -o run/mods/oculus-forge-1.20.1.jar
+          jar tf run/mods/oculus-forge-1.20.1.jar >/dev/null
+      - name: Fetch Embeddium for Forge 1.20.1
+        run: |
+          set -euo pipefail
+          URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/sk9rgfiA/version?loaders=%5B%22forge%22%5D&game_versions=%5B%221.20.1%22%5D' | jq -er '[.[] | .files[] | select(.primary == true)][0].url')
+          curl -fL --retry 3 "$URL" -o run/mods/embeddium-forge-1.20.1.jar
+          jar tf run/mods/embeddium-forge-1.20.1.jar >/dev/null
+      - name: Package and select the actual Softraced shaderpack in Oculus
+        run: |
+          set -euo pipefail
+          mkdir -p run/shaderpacks run/config
+          (cd pack && zip -qr "$GITHUB_WORKSPACE/run/shaderpacks/Softraced.zip" .)
+          test -s run/shaderpacks/Softraced.zip
+          unzip -t run/shaderpacks/Softraced.zip
+          cat > run/config/oculus.properties <<'EOF'
+          shaderPack=Softraced.zip
+          enableShaders=true
+          enableDebugOptions=true
+          EOF
+          cat > run/shaderpacks/Softraced.zip.txt <<'EOF'
+          shadowMapResolution=512
+          shadowDistance=64.0
+          VOLUMETRIC_CLOUDS=false
+          PLANAR_CLOUDS=false
+          VOLUMETRIC_FOG=false
+          DOF_ENABLED=false
+          BLOOM_ENABLED=false
+          SR_LIGHTING_MODE=1
+          SR_SVGF_PASSES=3
+          EOF
+          unzip -l run/shaderpacks/Softraced.zip | grep -F 'shaders/shaders.properties'
+          unzip -l run/shaderpacks/Softraced.zip | grep -F 'shaders/softraced_integration.json'
+          grep -F 'shaderPack=Softraced.zip' run/config/oculus.properties
+      - name: Run Minecraft 1.20.1 with Forge, Oculus, Embeddium and Softraced shaders
+        uses: headlesshq/mc-runtime-test@5.0.0
+        env:
+          MESA_EXTENSION_OVERRIDE: "-GL_NVX_gpu_memory_info"
+        with:
+          mc: 1.20.1
+          modloader: forge
+          mc-runtime-test: forge
+          mc-runtime-test-version: latest
+          java: 17
+          dummy-assets: false
+          xvfb: true
+          cache-mc: github
+      - name: Verify Oculus loaded the pack and Softraced attached its source injector
+        if: success()
+        run: |
+          set -euo pipefail
+          LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
+          test -s "$LOG"
+          grep -F "Softraced (Forge 1.20.1) initialised" "$LOG"
+          grep -F "Using shaderpack: Softraced.zip" "$LOG"
+          grep -F "Softraced Oculus source-provider injection active" "$LOG"
+          grep -F "Softraced-enabled shader pack detected; uploading voxel data." "$LOG"
+          grep -F "Softraced worker-side section palette snapshot capture completed" "$LOG"
+          if grep -Ei "Failed to load the shaderpack|Falling back to normal rendering without shaders|Failed to compile shaders|Error while reloading Shaders for Iris|ShaderCompileException|OutOfVideoMemoryError|Failed to create shader rendering pipeline" "$LOG"; then
+            echo "Oculus failed to load or compile the Softraced shaderpack"
+            exit 1
+          fi
+          if grep -E "FATAL|\[ERROR\].*(Softraced|Mixin|Forge Loader)|GL_INVALID_OPERATION|GL_INVALID_VALUE|GL_OUT_OF_MEMORY" "$LOG"; then
+            echo "Runtime log contains a fatal or Softraced integration error"
+            exit 1
+          fi
+      - name: Upload Oculus shaderpack runtime diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minecraft-1.20.1-oculus-shaderpack-runtime-diagnostics
+          if-no-files-found: warn
+          path: |
+            run/logs/
+            run/crash-reports/
+            run/config/
+            run/shaderpacks/
             run/mods/
   runtime_test_neoforge_1211:
     name: Minecraft 1.21.1 NeoForge client runtime smoke test

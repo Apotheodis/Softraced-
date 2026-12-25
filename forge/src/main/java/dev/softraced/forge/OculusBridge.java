@@ -1,7 +1,11 @@
 package dev.softraced.forge;
 
+import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL15C;
+import org.lwjgl.opengl.GL31C;
 import org.lwjgl.opengl.GL43C;
+import org.lwjgl.opengl.GL44C;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -26,6 +30,8 @@ final class OculusBridge {
     private static Method getPipelineManager, getPipelineNullable, getBufferIndex, getCurrentPackName, getShaderpacksDirectory;
     private static Field holderField;
     private static boolean resolved, available;
+    private static int stagingBuffer;
+    private static boolean reportedImmutableFallback;
 
     private static synchronized void resolve() {
         if (resolved) return;
@@ -64,20 +70,63 @@ final class OculusBridge {
     }
 
     static long bufferSize(int id) {
-        GL15C.glBindBuffer(GL43C.GL_SHADER_STORAGE_BUFFER, id);
-        long size = GL15C.glGetBufferParameteri(GL43C.GL_SHADER_STORAGE_BUFFER, GL15C.GL_BUFFER_SIZE);
-        GL15C.glBindBuffer(GL43C.GL_SHADER_STORAGE_BUFFER, 0);
-        return size;
+        int previous = GL11C.glGetInteger(GL43C.GL_SHADER_STORAGE_BUFFER_BINDING);
+        try {
+            GL15C.glBindBuffer(GL43C.GL_SHADER_STORAGE_BUFFER, id);
+            return GL15C.glGetBufferParameteri(GL43C.GL_SHADER_STORAGE_BUFFER, GL15C.GL_BUFFER_SIZE);
+        } finally {
+            GL15C.glBindBuffer(GL43C.GL_SHADER_STORAGE_BUFFER, previous);
+        }
     }
 
     static void write(int id, ByteBuffer data) { writeRange(id, 0L, data); }
 
     static void writeRange(int id, long offset, ByteBuffer data) {
-        if (id <= 0 || offset < 0L || data.remaining() <= 0)
+        if (id <= 0 || offset < 0L || data == null || data.remaining() <= 0)
             throw new IllegalArgumentException("invalid SSBO range");
+        int bytes = data.remaining();
+        int previousSsbo = GL11C.glGetInteger(GL43C.GL_SHADER_STORAGE_BUFFER_BINDING);
         GL15C.glBindBuffer(GL43C.GL_SHADER_STORAGE_BUFFER, id);
-        GL15C.glBufferSubData(GL43C.GL_SHADER_STORAGE_BUFFER, offset, data);
-        GL15C.glBindBuffer(GL43C.GL_SHADER_STORAGE_BUFFER, 0);
+        boolean immutable;
+        int storageFlags;
+        try {
+            long capacity = GL15C.glGetBufferParameteri(GL43C.GL_SHADER_STORAGE_BUFFER, GL15C.GL_BUFFER_SIZE);
+            if (offset > capacity || bytes > capacity - offset)
+                throw new IllegalArgumentException("SSBO " + id + " write [" + offset + ", " + (offset + bytes)
+                        + ") exceeds allocated size " + capacity);
+            boolean supportsImmutableStorage = GL.getCapabilities().OpenGL44
+                    || GL.getCapabilities().GL_ARB_buffer_storage;
+            immutable = supportsImmutableStorage && GL15C.glGetBufferParameteri(GL43C.GL_SHADER_STORAGE_BUFFER,
+                    GL44C.GL_BUFFER_IMMUTABLE_STORAGE) != 0;
+            storageFlags = immutable ? GL15C.glGetBufferParameteri(GL43C.GL_SHADER_STORAGE_BUFFER,
+                    GL44C.GL_BUFFER_STORAGE_FLAGS) : GL44C.GL_DYNAMIC_STORAGE_BIT;
+            if (!immutable || (storageFlags & GL44C.GL_DYNAMIC_STORAGE_BIT) != 0) {
+                GL15C.glBufferSubData(GL43C.GL_SHADER_STORAGE_BUFFER, offset, data);
+                return;
+            }
+        } finally {
+            GL15C.glBindBuffer(GL43C.GL_SHADER_STORAGE_BUFFER, previousSsbo);
+        }
+
+        // Iris can allocate immutable SSBO storage without DYNAMIC_STORAGE_BIT.
+        // glBufferSubData is illegal for that storage; a server-side buffer copy remains legal.
+        if (stagingBuffer == 0) stagingBuffer = GL15C.glGenBuffers();
+        if (stagingBuffer == 0) throw new IllegalStateException("could not allocate Softraced SSBO staging buffer");
+        int previousCopyRead = GL11C.glGetInteger(GL31C.GL_COPY_READ_BUFFER);
+        int previousCopyWrite = GL11C.glGetInteger(GL31C.GL_COPY_WRITE_BUFFER);
+        try {
+            GL15C.glBindBuffer(GL31C.GL_COPY_READ_BUFFER, stagingBuffer);
+            GL15C.glBufferData(GL31C.GL_COPY_READ_BUFFER, data, GL15C.GL_STREAM_DRAW);
+            GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, id);
+            GL31C.glCopyBufferSubData(GL31C.GL_COPY_READ_BUFFER, GL31C.GL_COPY_WRITE_BUFFER, 0L, offset, bytes);
+        } finally {
+            GL15C.glBindBuffer(GL31C.GL_COPY_READ_BUFFER, previousCopyRead);
+            GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, previousCopyWrite);
+        }
+        if (!reportedImmutableFallback) {
+            reportedImmutableFallback = true;
+            SoftracedForge.LOGGER.info("Iris exposes immutable SSBO storage without dynamic-update permission; using a staging-buffer copy path.");
+        }
     }
 
     static String currentPackName() {

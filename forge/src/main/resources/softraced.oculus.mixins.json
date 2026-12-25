@@ -6,7 +6,8 @@
   "mixins": [
     "OculusProgramNameMixin",
     "OculusComputeDispatchMixin",
-    "EmbeddiumWorldRendererMixin"
+    "EmbeddiumWorldRendererMixin",
+    "OculusShaderSourceProviderMixin"
   ],
   "injectors": {
     "defaultRequire": 0
