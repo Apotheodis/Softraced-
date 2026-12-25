@@ -59,6 +59,21 @@ public final class SrTaskPool implements AutoCloseable {
         return Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
     }
 
+    public static int automaticWorkerCount() { return defaultWorkerCount(); }
+
+    /** Applies the configured worker cap (0 = automatic) and mobile safe mode to this pool. */
+    public synchronized void applyConfiguredWorkerLimit() {
+        int want = dev.softraced.config.SoftracedConfig.active().effectiveWorkerThreads(defaultWorkerCount());
+        if (want == executor.getCorePoolSize() && want == executor.getMaximumPoolSize()) return;
+        if (want > executor.getMaximumPoolSize()) {
+            executor.setMaximumPoolSize(want);
+            executor.setCorePoolSize(want);
+        } else {
+            executor.setCorePoolSize(want);
+            executor.setMaximumPoolSize(want);
+        }
+    }
+
     /** Runs independent CPU tasks and returns results in submission order. */
     public <T> List<T> invokeAll(List<? extends Callable<T>> tasks) {
         if (tasks == null || tasks.isEmpty()) return List.of();
@@ -92,7 +107,8 @@ public final class SrTaskPool implements AutoCloseable {
             }
         }
         long batches = completedBatches.incrementAndGet();
-        if (batches % 120L == 0L) {
+        dev.softraced.config.SoftracedConfig ext = dev.softraced.config.SoftracedConfig.active();
+        if (ext.debugTelemetry && batches % Math.max(10, ext.telemetrySamplingInterval) == 0L) {
             PERF_LOG.log(System.Logger.Level.INFO,
                     "CPU preparation pool: workers={0}, peakConcurrentTasks={1}, completedTasks={2}, queuedTasks={3}",
                     workerCount(), peakConcurrentTaskCount(), completedTaskCount(), queuedTaskCount());

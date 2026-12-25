@@ -77,7 +77,8 @@ public final class SrEngine {
     private static final System.Logger LOG = System.getLogger("Softraced/engine");
     private static final AtomicBoolean PALETTE_COPY_LOGGED = new AtomicBoolean();
     private static final AtomicBoolean WORKER_CAPTURE_LOGGED = new AtomicBoolean();
-    private static final int SCAN_METRIC_WINDOW = 120;
+    private static final int SCAN_METRIC_WINDOW = 600; // capacity; active window = SoftracedConfig.telemetrySamplingInterval
+    private int scanMetricWindow() { return Math.max(10, Math.min(SCAN_METRIC_WINDOW, dev.softraced.config.SoftracedConfig.active().telemetrySamplingInterval)); }
     private final long[] scanLoopSamples = new long[SCAN_METRIC_WINDOW];
     private final long[] scanColumnSamples = new long[SCAN_METRIC_WINDOW];
     private final int[] scanColumnCounts = new int[SCAN_METRIC_WINDOW];
@@ -112,17 +113,20 @@ public final class SrEngine {
         scanColumnNanosThisTick = 0L;
         scanBlocksThisTick = 0L;
         scanCacheMissesThisTick = 0;
-        if (scanMetricSize < SCAN_METRIC_WINDOW) return;
-        long[] loop = scanLoopSamples.clone();
-        long[] column = scanColumnSamples.clone();
-        long[] blocks = scanBlockCounts.clone();
-        int[] columns = scanColumnCounts.clone();
-        int[] visited = scanVisitedCounts.clone();
-        int[] misses = scanCacheMissCounts.clone();
-        long[] capture = snapshotCaptureSamples.clone();
-        long[] processing = snapshotProcessingSamples.clone();
-        int[] processed = snapshotProcessedCounts.clone();
-        int[] queueHighWater = snapshotQueueHighWaterSamples.clone();
+        final int window = scanMetricWindow();
+        if (scanMetricSize < window) return;
+        if (!dev.softraced.config.SoftracedConfig.active().debugTelemetry) { scanMetricSize = 0; return; }
+        final int p50 = Math.min(window - 1, window * 50 / 100), p95 = Math.min(window - 1, window * 95 / 100), p99 = Math.min(window - 1, window * 99 / 100);
+        long[] loop = java.util.Arrays.copyOf(scanLoopSamples, window);
+        long[] column = java.util.Arrays.copyOf(scanColumnSamples, window);
+        long[] blocks = java.util.Arrays.copyOf(scanBlockCounts, window);
+        int[] columns = java.util.Arrays.copyOf(scanColumnCounts, window);
+        int[] visited = java.util.Arrays.copyOf(scanVisitedCounts, window);
+        int[] misses = java.util.Arrays.copyOf(scanCacheMissCounts, window);
+        long[] capture = java.util.Arrays.copyOf(snapshotCaptureSamples, window);
+        long[] processing = java.util.Arrays.copyOf(snapshotProcessingSamples, window);
+        int[] processed = java.util.Arrays.copyOf(snapshotProcessedCounts, window);
+        int[] queueHighWater = java.util.Arrays.copyOf(snapshotQueueHighWaterSamples, window);
         Arrays.sort(loop);
         Arrays.sort(column);
         Arrays.sort(blocks);
@@ -136,26 +140,26 @@ public final class SrEngine {
         long loopAvg = 0L, columnAvg = 0L, blockAvg = 0L;
         long columnsAvg = 0L, visitedAvg = 0L, missesAvg = 0L;
         long captureAvg = 0L, processingAvg = 0L, processedAvg = 0L;
-        for (int n = 0; n < SCAN_METRIC_WINDOW; n++) {
+        for (int n = 0; n < window; n++) {
             loopAvg += loop[n]; columnAvg += column[n]; blockAvg += blocks[n];
             columnsAvg += columns[n]; visitedAvg += visited[n]; missesAvg += misses[n];
             captureAvg += capture[n]; processingAvg += processing[n]; processedAvg += processed[n];
         }
         PERF_LOG.log(System.Logger.Level.INFO,
                 "World scan over {0} ticks: loop p50/p95/p99={1}/{2}/{3} us avg={4} us; column-work p50/p95/p99={5}/{6}/{7} us avg={8} us; avgScannedColumns={9}, avgVisitedColumns={10}, avgBlocks={11}, avgClassifyCacheMisses={12}, pendingSnapshots={13}, cpuQueueDepth={14}; capacity lights={15}/{16} candidates={17} dropped(chunk/global/invalid/range)={18}/{19}/{20}/{21}; palette={22}/{23} overflow={24}; shapes={25}/{26} overflow={27}; bricks={28}/{29} dropped={30}; main-thread palette-copy/capture-work/tick p50/p95/p99={31}/{32}/{33} us avg={34} us; worker snapshot-build/geometry/commit-work/tick p50/p95/p99={35}/{36}/{37} us avg={38} us; avgProcessedSnapshots={39}, queueHighWaterMax={40}",
-                SCAN_METRIC_WINDOW,
-                loop[59] / 1000L, loop[113] / 1000L, loop[118] / 1000L, loopAvg / SCAN_METRIC_WINDOW / 1000L,
-                column[59] / 1000L, column[113] / 1000L, column[118] / 1000L, columnAvg / SCAN_METRIC_WINDOW / 1000L,
-                columnsAvg / SCAN_METRIC_WINDOW, visitedAvg / SCAN_METRIC_WINDOW, blockAvg / SCAN_METRIC_WINDOW, missesAvg / SCAN_METRIC_WINDOW,
+                window,
+                loop[p50] / 1000L, loop[p95] / 1000L, loop[p99] / 1000L, loopAvg / window / 1000L,
+                column[p50] / 1000L, column[p95] / 1000L, column[p99] / 1000L, columnAvg / window / 1000L,
+                columnsAvg / window, visitedAvg / window, blockAvg / window, missesAvg / window,
                 pendingSnapshots.size() + pendingCaptures.size(), SrTaskPool.shared().queuedTaskCount(),
                 scene.activeLights(), scene.slots.length, lastLightCandidates,
                 lastLightPerChunkDropped, lastLightGlobalDropped, lastInvalidLights, lastLightRangeCulled,
                 Math.min(paletteIds.size(), SrLayout.MAX_PALETTE - 1), SrLayout.MAX_PALETTE - 1, paletteOverflowCount,
                 Math.max(0, grid.shapes.count() - 1), ShapeTable.MAX_SHAPES - 1, grid.shapes.droppedRegistrations(),
                 grid.usedBricks(), SrLayout.MAX_SLOTS, grid.droppedBricks(),
-                capture[59] / 1000L, capture[113] / 1000L, capture[118] / 1000L, captureAvg / SCAN_METRIC_WINDOW / 1000L,
-                processing[59] / 1000L, processing[113] / 1000L, processing[118] / 1000L, processingAvg / SCAN_METRIC_WINDOW / 1000L,
-                processedAvg / SCAN_METRIC_WINDOW, queueHighWater[SCAN_METRIC_WINDOW - 1]);
+                capture[p50] / 1000L, capture[p95] / 1000L, capture[p99] / 1000L, captureAvg / window / 1000L,
+                processing[p50] / 1000L, processing[p95] / 1000L, processing[p99] / 1000L, processingAvg / window / 1000L,
+                processedAvg / window, queueHighWater[window - 1]);
         scanMetricSize = 0;
     }
 
@@ -299,7 +303,8 @@ public final class SrEngine {
             colActive = new boolean[columns()];
             scene.assign(List.of()); scanCursor = 0; tickCounter = 0;
         }
-        int scanBudget = config.effScanColumns(SrLayout.wide());
+        dev.softraced.config.SoftracedConfig ext = dev.softraced.config.SoftracedConfig.active();
+        int scanBudget = ext.effectiveScanColumns(config.effScanColumns(SrLayout.wide()));
         int rad = config.effTraceRadius(SrLayout.WINDOW_X);
         boolean limited = rad < SrLayout.WINDOW_X / 2;                      // trace area smaller than the voxel window
         int cols = columns(), wcols = SrLayout.WINDOW_X / 8, px = (int) Math.floor(p.x()), pz = (int) Math.floor(p.z());
@@ -323,7 +328,7 @@ public final class SrEngine {
                 }
                 continue;
             }
-            if (pendingSnapshots.size() + pendingCaptures.size() >= MAX_PENDING_SNAPSHOTS) {
+            if (pendingSnapshots.size() + pendingCaptures.size() >= ext.effectivePendingSnapshotLimit()) {
                 if (asyncSnapshotProcessing) break;
                 processPendingSnapshots();
             }
@@ -354,7 +359,7 @@ public final class SrEngine {
         recordScanMetrics(System.nanoTime() - scanStarted, scanned, visited);
         scene.eyeX = (float) p.x(); scene.eyeY = (float) p.eyeY(); scene.eyeZ = (float) p.z();
 
-        if (tickCounter++ % config.lightReselectTicks() == 0) {          // re-select world lights (5x per second at full quality)
+        if (tickCounter++ % ext.effectiveLightReselectTicks(config.lightReselectTicks()) == 0) {          // re-select world lights (5x per second at full quality)
             Collection<SceneState.LightRec> pool = worldLights.values();
             if (limited) {
                 final int r = rad + 8;
@@ -560,11 +565,19 @@ public final class SrEngine {
             snapshotProcessingNanosThisTick.addAndGet(System.nanoTime() - geometryStartedNanos);
         }
 
+        int commitLimit = dev.softraced.config.SoftracedConfig.active().dirtySectionRebuildLimit;
+        int committed = 0;
         try {
             for (ColumnSnapshot snapshot : batch) {
+                if (committed >= commitLimit) {
+                    // Dirty-section rebuild limit reached: keep the rest queued (in order) for the next pass.
+                    pendingSnapshots.addLast(snapshot);
+                    continue;
+                }
+                committed++;
                 if (snapshot.generation() != snapshotGeneration
-                        || snapshot.originY() != grid.originY()
-                        || !grid.contains(snapshot.blockX(), grid.originY(), snapshot.blockZ())) continue;
+                    || snapshot.originY() != grid.originY()
+                    || !grid.contains(snapshot.blockX(), grid.originY(), snapshot.blockZ())) continue;
                 long processStarted = System.nanoTime();
                 try {
                     scanColumn(snapshot, snapshot.blockX(), snapshot.blockZ());
@@ -689,7 +702,7 @@ public final class SrEngine {
         boolean lava = path.contains("lava") || path.contains("molten");
         boolean water = !lava && d.fluid() && !isWaterlogged(d.stateKey());
         boolean glass = path.contains("glass") || path.equals("ice") || path.equals("frosted_ice");
-        int kind = (glass || water) ? VoxelGrid.TRANSLUCENT : (lava || d.opaqueCube()) ? VoxelGrid.OPAQUE : VoxelGrid.AIR;
+        int kind = (glass || water) ? (dev.softraced.config.SoftracedConfig.active().translucentBlockSync ? VoxelGrid.TRANSLUCENT : VoxelGrid.OPAQUE) : (lava || d.opaqueCube()) ? VoxelGrid.OPAQUE : VoxelGrid.AIR;
         return kind == VoxelGrid.AIR
                 && ((d.boxes() != null && !d.boxes().isEmpty())
                     || PlantVoxelizer.supports(d.key()) || CutoutVoxelizer.supports(d.key()));
@@ -702,7 +715,7 @@ public final class SrEngine {
         boolean lava = path.contains("lava") || path.contains("molten");
         boolean water = !lava && d.fluid() && !isWaterlogged(d.stateKey());
         boolean glass = path.contains("glass") || path.equals("ice") || path.equals("frosted_ice");
-        int kind = (glass || water) ? VoxelGrid.TRANSLUCENT : (lava || d.opaqueCube()) ? VoxelGrid.OPAQUE : VoxelGrid.AIR;
+        int kind = (glass || water) ? (dev.softraced.config.SoftracedConfig.active().translucentBlockSync ? VoxelGrid.TRANSLUCENT : VoxelGrid.OPAQUE) : (lava || d.opaqueCube()) ? VoxelGrid.OPAQUE : VoxelGrid.AIR;
         int[] mask = null, overflowMask = null;
         if (kind == VoxelGrid.AIR && d.boxes() != null && !d.boxes().isEmpty()) {
             mask = ShapeRaster.rasterize(d.boxes());
@@ -727,7 +740,7 @@ public final class SrEngine {
         }
         // Emitters without a definition (modded lights, unlisted blocks): coloured from the block's own texture colours instead of
         // staying dark (the pack replaces the lightmap block light by the traced one) or turning orange.
-        if (light == null && shouldCreateAutomaticEmitter(d.emission())) {
+        if (light == null && shouldCreateAutomaticEmitter(d.emission()) && dev.softraced.config.SoftracedConfig.active().emissiveBlockSync) {
             float[] ec = emitterColour(d);
             light = new SceneState.LightRec(0, 0, 0, 0, 1.0f, ec[0], ec[1], ec[2], d.emission() * d.emission() * 0.87f, false, true);
         }
@@ -745,7 +758,7 @@ public final class SrEngine {
         boolean lava = path.contains("lava") || path.contains("molten");
         boolean water = !lava && d.fluid() && !isWaterlogged(d.stateKey());
         boolean glass = path.contains("glass") || path.equals("ice") || path.equals("frosted_ice");
-        int kind = (glass || water) ? VoxelGrid.TRANSLUCENT : (lava || d.opaqueCube()) ? VoxelGrid.OPAQUE : VoxelGrid.AIR;
+        int kind = (glass || water) ? (dev.softraced.config.SoftracedConfig.active().translucentBlockSync ? VoxelGrid.TRANSLUCENT : VoxelGrid.OPAQUE) : (lava || d.opaqueCube()) ? VoxelGrid.OPAQUE : VoxelGrid.AIR;
 
         SceneState.LightRec light = lightFor(d);
 
