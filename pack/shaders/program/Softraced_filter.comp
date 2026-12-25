@@ -1,20 +1,26 @@
 // Softraced pass B: depth/normal-aware spatial filter + temporal accumulation (ping-pong by frame parity).
 //   writes sr_dir_{a,b} and sr_gi_{a,b}; consumers read the pair for the CURRENT parity (frameCounter & 1 == 0 -> a).
 layout (local_size_x = 8, local_size_y = 8) in;
-const vec2 workGroupsRender = vec2(1.0, 1.0);
 
 #include "/lib/Head/Common.inc"
+#if SR_EFFECTIVE_LIGHTING_SCALE == 50
+const vec2 workGroupsRender = vec2(0.5, 0.5);
+#elif SR_EFFECTIVE_LIGHTING_SCALE == 75
+const vec2 workGroupsRender = vec2(0.75, 0.75);
+#else
+const vec2 workGroupsRender = vec2(1.0, 1.0);
+#endif
 uniform vec2 screenSize;
 #include "/softraced/sr_gi_resolution.glsl"
-
-// History images hold both ping-pong halves side by side (A: x in [0,W), B: x in [W,2W)); old Oculus/Iris allow only 16 images per pack.
-ivec2 srPA(ivec2 p) { return p; }
-ivec2 srPB(ivec2 p) { return p + ivec2(int(screenSize.x), 0); }
 
 #ifdef SR_IN_USE
 #include "/softraced/sr_buffers.glsl"
 
 layout (rgba16f) uniform image2D sr_raw_dir_image;
+#include "/softraced/sr_lighting_scale.glsl"
+// History images hold both ping-pong halves side by side (A: x in [0,W), B: x in [W,2W)); old Oculus/Iris allow only 16 images per pack.
+ivec2 srPA(ivec2 p) { return p; }
+ivec2 srPB(ivec2 p) { return p + ivec2(srBufferSize().x, 0); }
 layout (rgba16f) uniform image2D sr_raw_gi_image;
 layout (rgba16f) uniform image2D sr_dir_image;
 layout (rgba16f) uniform image2D sr_gi_image;
@@ -60,20 +66,22 @@ bool srSpatialMaterialMatches(vec4 materialA, ivec2 b) {
 vec3 srReconstructGi(ivec2 px, vec4 receiverRawDir) {
 #if SR_GI_REDUCED_RESOLUTION
 	if (receiverRawDir.a <= 0.0) return vec3(0.0);
-	if (srGiIsRepresentativePixel(px, screenSize)) return imageLoad(sr_raw_gi_image, px).rgb;
-	ivec2 gridSize = srGiGridSize(screenSize);
+	ivec2 lightSize = srBufferSize();
+	vec2 lightSizeF = vec2(lightSize);
+	if (srGiIsRepresentativePixel(px, lightSizeF)) return imageLoad(sr_raw_gi_image, px).rgb;
+	ivec2 gridSize = srGiGridSize(lightSizeF);
 	vec2 gridPos = (vec2(px) + 0.5) * SR_GI_EFFECTIVE_SCALE - 0.5;
 	ivec2 base = ivec2(floor(gridPos));
 	vec4 receiverMaterial = srMaterialCurrent(px);
-	vec3 receiverNormal = SrDecodeNormal(texelFetch(colortex3, px, 0).xy);
+	vec3 receiverNormal = SrDecodeNormal(texelFetch(colortex3, srLightToFullPx(px, lightSize), 0).xy);
 	vec3 sum = vec3(0.0);
 	float totalWeight = 0.0;
 	for (int y = 0; y <= 1; y++) for (int x = 0; x <= 1; x++) {
 		ivec2 gridSample = clamp(base + ivec2(x, y), ivec2(0), gridSize - 1);
-		ivec2 samplePx = srGiFullPixel(gridSample, screenSize);
+		ivec2 samplePx = srGiFullPixel(gridSample, lightSizeF);
 		vec4 sampleGi = imageLoad(sr_raw_gi_image, samplePx);
 		if (sampleGi.a <= 0.0 || !srGiSignatureMatches(receiverMaterial, srMaterialCurrent(samplePx))) continue;
-		vec3 sampleNormal = SrDecodeNormal(texelFetch(colortex3, samplePx, 0).xy);
+		vec3 sampleNormal = SrDecodeNormal(texelFetch(colortex3, srLightToFullPx(samplePx, lightSize), 0).xy);
 		float normalAgreement = dot(receiverNormal, sampleNormal);
 		if (normalAgreement < 0.90) continue;
 		float depthError = abs(sampleGi.a - receiverRawDir.a);
@@ -95,10 +103,10 @@ vec3 srReconstructGi(ivec2 px, vec4 receiverRawDir) {
 	ivec2 nearestGrid = ivec2(floor(gridPos + 0.5));
 	for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
 		ivec2 gridSample = clamp(nearestGrid + ivec2(x, y), ivec2(0), gridSize - 1);
-		ivec2 samplePx = srGiFullPixel(gridSample, screenSize);
+		ivec2 samplePx = srGiFullPixel(gridSample, lightSizeF);
 		vec4 sampleGi = imageLoad(sr_raw_gi_image, samplePx);
 		if (sampleGi.a <= 0.0 || !srGiSignatureMatches(receiverMaterial, srMaterialCurrent(samplePx))) continue;
-		vec3 sampleNormal = SrDecodeNormal(texelFetch(colortex3, samplePx, 0).xy);
+		vec3 sampleNormal = SrDecodeNormal(texelFetch(colortex3, srLightToFullPx(samplePx, lightSize), 0).xy);
 		if (dot(receiverNormal, sampleNormal) < 0.90) continue;
 		float depthError = abs(sampleGi.a - receiverRawDir.a);
 		if (depthError > max(0.1, 0.02 * receiverRawDir.a) || depthError >= bestDepthError) continue;
@@ -130,7 +138,7 @@ float srSpatialVariance(vec3 rawDir, ivec2 px, ivec2 size, vec4 centerMaterial) 
 		#else
 			// Estimate GI variance from actual representative samples only. Reconstructing
 			// each of the 3x3 taps here would multiply the upsample cost across the full screen.
-			if (srGiIsRepresentativePixel(q, screenSize)) {
+			if (srGiIsRepresentativePixel(q, vec2(size))) {
 				float gl = srLumF(imageLoad(sr_raw_gi_image, q).rgb);
 				giMoments += vec2(gl, gl * gl);
 				giCount += 1.0;
@@ -170,15 +178,18 @@ bool srHistoryDepthMatches(float historyDepth, float expectedDepth) {
 	return historyDepth > 0.0 && abs(historyDepth - expectedDepth) <= max(0.1, 0.02 * expectedDepth);
 }
 
-vec3 srClampHistory(vec3 history, vec3 neighborhoodMin, vec3 neighborhoodMax) {
-	vec3 margin = (neighborhoodMax - neighborhoodMin) * 0.1 + vec3(0.01);
-	return clamp(history, neighborhoodMin - margin, neighborhoodMax + margin);
+vec3 srClampHistoryVariance(vec3 history, vec3 mean, vec3 sigma, vec3 neighborhoodMin, vec3 neighborhoodMax, float kSigma) {
+	vec3 margin = (neighborhoodMax - neighborhoodMin) * 0.08 + vec3(0.008);
+	vec3 boxMin = max(neighborhoodMin - margin, mean - sigma * kSigma - vec3(0.005));
+	vec3 boxMax = min(neighborhoodMax + margin, mean + sigma * kSigma + vec3(0.005));
+	return clamp(history, min(boxMin, boxMax), max(boxMin, boxMax));
 }
 
 void main() {
 	ivec2 px = ivec2(gl_GlobalInvocationID.xy);
-	ivec2 size = ivec2(screenSize);
+	ivec2 size = srBufferSize();
 	if (any(greaterThanEqual(px, size))) return;
+	ivec2 gpx = srLightToFullPx(px, size);
 	bool even = (frameCounter & 1) == 0;
 
 	vec4 rawDir = imageLoad(sr_raw_dir_image, px);
@@ -198,8 +209,9 @@ void main() {
 	// Iteration 1/3: 5x5 binomial à-trous kernel at dilation 1.
 	// Iterations 2 and 3 run in deferred4_f/g and consume this output.
 	vec4 centerMaterial = srMaterialCurrent(px);
-	vec3 N0 = SrDecodeNormal(texelFetch(colortex3, px, 0).xy);
+	vec3 N0 = SrDecodeNormal(texelFetch(colortex3, gpx, 0).xy);
 	vec3 sumDir = rawDir.rgb, sumGi = rawGi.rgb;
+	vec3 sumDir2 = rawDir.rgb * rawDir.rgb, sumGi2 = rawGi.rgb * rawGi.rgb;
 	float wsum = 1.0, wsumGi = 1.0;
 	vec3 minDir = rawDir.rgb, maxDir = rawDir.rgb;
 	vec3 minGi = rawGi.rgb, maxGi = rawGi.rgb;
@@ -215,7 +227,7 @@ void main() {
 		bool sameAlbedo = srMaterialSignatureMatches(centerMaterial, qMaterial); // direct light only
 		vec4 d = imageLoad(sr_raw_dir_image, q);
 		if (d.a <= 0.0) continue;
-		vec3 N1 = SrDecodeNormal(texelFetch(colortex3, q, 0).xy);
+		vec3 N1 = SrDecodeNormal(texelFetch(colortex3, srLightToFullPx(q, size), 0).xy);
 		float geometryWeight = atrousKernel[kx + 2] * atrousKernel[ky + 2]
 			* pow(max(dot(N0, N1), 0.0), 16.0)
 			* exp(-abs(d.a - rawDir.a) / (0.05 * rawDir.a + 0.05));
@@ -226,7 +238,7 @@ void main() {
 		#endif
 		w *= exp(-abs(srLumF(rawDir.rgb) - srLumF(d.rgb)) / (varianceSigma * 4.0 + 0.03));
 		if (sameAlbedo) {
-			sumDir += d.rgb * w; wsum += w;
+			sumDir += d.rgb * w; sumDir2 += d.rgb * d.rgb * w; wsum += w;
 			if (w > 0.05) { minDir = min(minDir, d.rgb); maxDir = max(maxDir, d.rgb); }
 		}
 		vec3 giSample = imageLoad(sr_raw_gi_image, q).rgb;
@@ -235,15 +247,17 @@ void main() {
 			wg *= pow(max(dot(N0, N1), 0.0), 16.0);
 		#endif
 		wg *= exp(-abs(srLumF(rawGi.rgb) - srLumF(giSample)) / (varianceSigma * 4.0 + 0.03));
-		sumGi += giSample * wg; wsumGi += wg;
+		sumGi += giSample * wg; sumGi2 += giSample * giSample * wg; wsumGi += wg;
 		if (wg > 0.05) { minGi = min(minGi, giSample); maxGi = max(maxGi, giSample); }
 	}
 	vec3 curDir = sumDir / wsum, curGi = sumGi / wsumGi;
+	vec3 sigmaDir = sqrt(max(vec3(0.0), sumDir2 / wsum - curDir * curDir));
+	vec3 sigmaGi = sqrt(max(vec3(0.0), sumGi2 / wsumGi - curGi * curGi));
 
 	// --- temporal: reproject into last frame's result ---
-	float depth = texelFetch(depthtex1, px, 0).x;
+	float depth = texelFetch(depthtex1, gpx, 0).x;
 	depth += 0.38 * step(depth, 0.56);
-	vec3 ndc = vec3((vec2(px) + 0.5) / screenSize, depth) * 2.0 - 1.0;
+	vec3 ndc = vec3((vec2(gpx) + 0.5) / screenSize, depth) * 2.0 - 1.0;
 	#ifdef TAA_ENABLED
 		ndc.xy -= taaOffset;
 	#endif
@@ -260,9 +274,12 @@ void main() {
 	bool sameSurface = false, sameGiSurface = false;
 	float giBlend = 1.0;
 	float expectedDepth = length(prevView);
-	vec3 currentWorldNormal = normalize(mat3(gbufferModelViewInverse) * SrDecodeNormal(texelFetch(colortex3, px, 0).xy));
+	vec3 currentWorldNormal = normalize(mat3(gbufferModelViewInverse) * SrDecodeNormal(texelFetch(colortex3, gpx, 0).xy));
+	float clampSigma = 1.5;
+	ivec2 pqValid = ivec2(0);
 	if (prevClip.w > 0.0 && all(greaterThan(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0)))) {
-		ivec2 pq = ivec2(prevUv * screenSize);
+		ivec2 pq = clamp(ivec2(prevUv * vec2(size)), ivec2(0), size - 1);
+		pqValid = pq;
 		histDir = even ? imageLoad(sr_dir_image, srPB(pq)) : imageLoad(sr_dir_image, srPA(pq));
 		histGi  = even ? imageLoad(sr_gi_image, srPB(pq))  : imageLoad(sr_gi_image, srPA(pq));
 		bool historyNormalValid;
@@ -273,24 +290,25 @@ void main() {
 		sameGiSurface = geometryMatches && srGiMaterialMatches(pq, even, px) && srHistoryDepthMatches(histGi.a, expectedDepth);
 		if (sameSurface || sameGiSurface) {
 			momentHistory = even ? imageLoad(sr_moment_image, srPB(pq)) : imageLoad(sr_moment_image, srPA(pq));
-			float motionPixels = length((prevUv - (vec2(px) + 0.5) / screenSize) * screenSize);
+			float motionPixels = length((prevUv - (vec2(gpx) + 0.5) / screenSize) * screenSize);
+			clampSigma = mix(1.5, 0.85, clamp(motionPixels * 0.125, 0.0, 1.0));
 			float historyConfidence = SR_TEMPORAL * exp(-0.02 * motionPixels);
 			if (sameSurface) {
 				blend = 1.0 - historyConfidence;
-				histDir.rgb = srClampHistory(histDir.rgb, minDir, maxDir);
+				histDir.rgb = srClampHistoryVariance(histDir.rgb, curDir, sigmaDir, minDir, maxDir, clampSigma);
 			}
 			if (sameGiSurface) {
 				giBlend = 1.0 - historyConfidence;
-				histGi.rgb = srClampHistory(histGi.rgb, minGi, maxGi);
+				histGi.rgb = srClampHistoryVariance(histGi.rgb, curGi, sigmaGi, minGi, maxGi, clampSigma);
 			}
 		}
 	}
 	vec3 outDir = mix(histDir.rgb, curDir, blend);
 	// fast history: short-memory copy of the direct light; when it disagrees with the slow history (light or shadow changed) trust it
 	vec4 histFast = vec4(0.0);
-	if (blend < 1.0) histFast = even ? imageLoad(sr_dirf_image, srPB(ivec2(prevUv * screenSize))) : imageLoad(sr_dirf_image, srPA(ivec2(prevUv * screenSize)));
+	if (blend < 1.0) histFast = even ? imageLoad(sr_dirf_image, srPB(pqValid)) : imageLoad(sr_dirf_image, srPA(pqValid));
 	bool fastHistoryValid = blend < 1.0 && srHistoryDepthMatches(histFast.a, expectedDepth);
-	vec3 fastDir = fastHistoryValid ? mix(srClampHistory(histFast.rgb, minDir, maxDir), curDir, 0.5) : curDir;
+	vec3 fastDir = fastHistoryValid ? mix(srClampHistoryVariance(histFast.rgb, curDir, sigmaDir, minDir, maxDir, clampSigma), curDir, 0.5) : curDir;
 	float lumSlow = srLumF(outDir), lumFast = srLumF(fastDir);
 	float disagree = clamp(abs(lumSlow - lumFast) / (lumSlow + lumFast + 0.02) * 4.0, 0.0, 1.0);
 	outDir = mix(outDir, fastDir, disagree);

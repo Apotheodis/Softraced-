@@ -25,9 +25,8 @@ flat in vec3 blocklightColor;
 #ifdef SR_IN_USE
 	uniform sampler2D sr_dir;
 	uniform sampler2D sr_gi;
-	// result of the Softraced passes of THIS frame (parity matches deferred4_e); alpha < 0 = Softraced mod not active
-	vec4 SrFetchDirect(ivec2 t) { return texelFetch(sr_dir, (frameCounter & 1) == 0 ? t : t + ivec2(int(screenSize.x), 0), 0); }
-	vec4 SrFetchGI(ivec2 t)     { return texelFetch(sr_gi, (frameCounter & 1) == 0 ? t : t + ivec2(int(screenSize.x), 0), 0); }
+	// result of the Softraced passes of THIS frame (parity matches deferred4_g/k); alpha < 0 = Softraced mod not active
+	#include "/softraced/sr_upscale.glsl"
 #endif
 //----// STRUCTS //-------------------------------------------------------------------------------//
 
