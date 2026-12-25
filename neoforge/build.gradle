@@ -52,7 +52,12 @@ tasks.named('jar', Jar).configure {
     }
 }
 tasks.named('selfPackSelfTest') { args '../pack/shaders/softraced_lights.json' }
-tasks.register('selfTest') { dependsOn 'selfCoreSelfTest', 'selfFeatureSelfTest', 'selfPackSelfTest', 'selfRestirReference', 'selfRestirGiReference', 'selfTemporalFilterReference', 'selfTemporalMomentReference', 'selfProposalSamplingReference', 'selfReceiverProposalReference', 'selfGpuPassProfilerReference', 'selfNeoForgeGpuPassProfilerReference' }
+tasks.register('selfSoftracedConfigSelfTest', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.softraced.config.SoftracedConfigSelfTest'
+    workingDir = projectDir
+}
+tasks.register('selfTest') { dependsOn 'selfCoreSelfTest', 'selfFeatureSelfTest', 'selfPackSelfTest', 'selfRestirReference', 'selfRestirGiReference', 'selfTemporalFilterReference', 'selfTemporalMomentReference', 'selfProposalSamplingReference', 'selfReceiverProposalReference', 'selfGpuPassProfilerReference', 'selfNeoForgeGpuPassProfilerReference', 'selfSoftracedConfigSelfTest' }
 tasks.named('test') { enabled = false }
 
 
