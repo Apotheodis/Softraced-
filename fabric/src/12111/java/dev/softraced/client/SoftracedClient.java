@@ -47,6 +47,10 @@ public final class SoftracedClient implements ClientModInitializer {
     private final SrWorker worker = new SrWorker(50);
     private String lastPackName;
     private Object lastLevel;
+    private String lastDimensionKey;
+    private final java.util.concurrent.atomic.AtomicBoolean hookWorldLogged = new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicBoolean hookPipelineLogged = new java.util.concurrent.atomic.AtomicBoolean();
+    private boolean hookDirtyLogged;
     private boolean configLoaded;
     private Path configDir;
     private boolean keyWasDown, openSettingsNext;
@@ -89,6 +93,10 @@ public final class SoftracedClient implements ClientModInitializer {
         Level(ClientLevel level) { this.level = level; }
         public int minY() { return level.getMinY(); }
         public int maxYExclusive() { return level.getMinY() + level.getHeight(); }
+        @Override public String dimensionKey() { return level.dimension().identifier().toString(); }
+        @Override public boolean hasSkyLight() { return level.dimensionType().hasSkyLight(); }
+        @Override public boolean hasCeiling() { return level.dimensionType().hasCeiling(); }
+        @Override public float ambientLight() { return level.dimensionType().ambientLight(); }
 
         @Override public boolean isAirSection(int x, int y, int z) {
             return level.getChunk(x >> 4, z >> 4).getSection(level.getSectionIndex(y)).hasOnlyAir();
@@ -224,9 +232,11 @@ public final class SoftracedClient implements ClientModInitializer {
                     .toList();
             }
         }
-        BlockData data = new BlockData(key, stateKey(key, state), state.getLightEmission(), false, opaque,
+        BlockData data = new BlockData(key, stateKey(key, state), SrEmissiveColor.emission(null, state.getLightEmission()), false, opaque,
             !state.getFluidState().isEmpty(), state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).col, boxes);
-        return texturesOn ? BlockTextures.apply(data) : data;
+        if (texturesOn) data = BlockTextures.apply(data);
+        if (data.emission() > 0) data = BlockTextures.applyEmissiveColor(data, state);
+        return data;
     }
 
     private static String stateKey(String key, BlockState state) {
@@ -253,7 +263,7 @@ public final class SoftracedClient implements ClientModInitializer {
         if (level == null || player == null) {
             if (worker.isRunning()) worker.stop();
             engine.setAsyncSnapshotProcessing(false);
-            if (lastLevel != null) { lastLevel = null; uploader.invalidate(); }
+            if (lastLevel != null) { lastLevel = null; lastDimensionKey = null; engine.dimension.clear(); uploader.invalidate(); }
             return;
         }
         ensureConfig();
@@ -309,7 +319,28 @@ public final class SoftracedClient implements ClientModInitializer {
             return;
         }
         try {
-            if (level != lastLevel) { lastLevel = level; engine.onWorldChanged(); uploader.invalidate(); }
+            String dimensionKey = level.dimension().identifier().toString();
+            if (level != lastLevel || !dimensionKey.equals(lastDimensionKey)) {
+                lastLevel = level;
+                lastDimensionKey = dimensionKey;
+                engine.onWorldChanged();
+                uploader.invalidate();
+                LOG.info("Softraced dimension profile: {} minY={} maxY={} skyLight={} ceiling={} ambient={}",
+                        dimensionKey, level.getMinY(), level.getMinY() + level.getHeight(),
+                        level.dimensionType().hasSkyLight(), level.dimensionType().hasCeiling(), level.dimensionType().ambientLight());
+            }
+            if (SrHookRouter.consumeWorldReset()) {
+                // LevelRenderer/LevelExtractor.setLevel fired since the last tick. The identity check above already resets on a
+                // real level swap; this only records that the lifecycle hook is live.
+                if (hookWorldLogged.compareAndSet(false, true)) LOG.info("Softraced Minecraft world lifecycle hook active");
+            }
+            if (SrHookRouter.consumePipelineReload()) {
+                // Iris rebuilt or destroyed its pipeline (shaderpack reload/switch): re-read pack options next.
+                optsTimer = 39;
+                if (hookPipelineLogged.compareAndSet(false, true)) LOG.info("Softraced Iris pipeline lifecycle hook active");
+            }
+            engine.dimension.update(dimensionKey, level.getMinY(), level.getMinY() + level.getHeight(),
+                    level.dimensionType().hasSkyLight(), level.dimensionType().hasCeiling(), level.dimensionType().ambientLight());
             String pack = activePack;
             if (!Objects.equals(pack, lastPackName)) {
                 lastPackName = pack;
@@ -336,6 +367,14 @@ public final class SoftracedClient implements ClientModInitializer {
                 engine.scene.enabled = lightingMode != 0;
                 engine.setAsyncSnapshotProcessing(lightingMode != 0);
                 if (lightingMode != 0) engine.tick(new Level(level), view);
+                if (!hookDirtyLogged && (SrHookRouter.count(SrHookRouter.Source.MINECRAFT_SECTION) + SrHookRouter.count(SrHookRouter.Source.MINECRAFT_BLOCK) > 0
+                        || SrHookRouter.count(SrHookRouter.Source.SODIUM_REBUILD) > 0)) {
+                    hookDirtyLogged = true;
+                    LOG.info("Softraced dirty-section hooks active: minecraftSections={} minecraftBlocks={} chunkLoads={} chunkDrops={} sodiumRebuilds={} irisLevelBegins={}",
+                            SrHookRouter.count(SrHookRouter.Source.MINECRAFT_SECTION), SrHookRouter.count(SrHookRouter.Source.MINECRAFT_BLOCK),
+                            SrHookRouter.count(SrHookRouter.Source.MINECRAFT_CHUNK_LOAD), SrHookRouter.count(SrHookRouter.Source.MINECRAFT_CHUNK_DROP),
+                            SrHookRouter.count(SrHookRouter.Source.SODIUM_REBUILD), SrHookRouter.count(SrHookRouter.Source.IRIS_LEVEL_BEGIN));
+                }
             }
         } finally {
             worker.unlock();
