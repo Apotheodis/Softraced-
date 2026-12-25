@@ -51,6 +51,17 @@ float srPartialHit(uint shape, vec3 o, vec3 d, ivec3 v, float tEnter, float tExi
     float t = tEnter;
     for (int i = 0; i < 64; i++) {
         if (srShapeBit(shape, c)) return t;
+        // Near the ray origin, probe the midpoint of the first sub-voxel segment so a
+        // thin partial slab that starts just past the entry face is not skipped by the
+        // coarser first DDA step. Later steps keep the existing sub-voxel spacing.
+        if (i == 0) {
+            float firstNext = min(min(tMax.x, tMax.y), tMax.z);
+            float midT = 0.5 * (tEnter + min(firstNext, tExit));
+            if (midT > tEnter && midT < tExit) {
+                vec3 pm = clamp((o + d * midT - vec3(v)) * 16.0, vec3(0.0), vec3(15.999999));
+                if (srShapeBit(shape, ivec3(floor(pm)))) return midT;
+            }
+        }
         float nextT = min(min(tMax.x, tMax.y), tMax.z);
         float tieEpsilon = srDdaTieEpsilon(nextT);
         bvec3 crossed = lessThanEqual(tMax, vec3(nextT + tieEpsilon));
@@ -75,6 +86,45 @@ uint srBlockId(ivec3 v) {
     ivec3 l = v & 7;
     int idx = (l.z * 8 + l.y) * 8 + l.x;
     return (srBlockIds[slot * 256 + (idx >> 1)] >> uint((idx & 1) * 16)) & 0xFFFFu;
+}
+
+// Secondary-ray origin for GI bounces and hit-surface shadow rays.
+// The usual 0.02-block normal offset is kept unless it crosses a voxel boundary into
+// solid geometry, or crosses a corner (two or more axes). Either case can start the
+// next ray on the far side of a thin one-block wall, which leaks light through it.
+// Pulling the origin back keeps it on the lit side. Primary receiver origins are
+// unchanged so the ReSTIR GI proposal PDF stays tied to local + Ng * 0.02.
+vec3 srSecondaryOrigin(vec3 pos, vec3 N) {
+    float nLen2 = dot(N, N);
+    vec3 n = nLen2 > 1e-8 ? N * inversesqrt(nLen2) : vec3(0.0, 1.0, 0.0);
+    vec3 o = pos + n * 0.02;
+    ivec3 surfaceCell = ivec3(floor(pos - n * 1.0e-3));
+    ivec3 originCell = ivec3(floor(o));
+    if (all(equal(originCell, surfaceCell))) return o;
+    ivec3 delta = abs(originCell - surfaceCell);
+    int axes = delta.x + delta.y + delta.z;
+    bool solid = false;
+    if (srInWindow(originCell)) {
+        uint k = srKindAt(originCell);
+        solid = (k == SR_KIND_OPAQUE || k == SR_KIND_PARTIAL);
+    }
+    if (solid || axes > 1) {
+        vec3 pulled = pos + n * 0.002;
+        ivec3 pulledCell = ivec3(floor(pulled));
+        if (solid && any(notEqual(pulledCell, surfaceCell))) pulled = pos + n * 2.0e-4;
+        return pulled;
+    }
+    return o;
+}
+
+// Beer-Lambert attenuation through one stained-glass / translucent voxel.
+// colorOpacity.rgb is the filter colour and .a the opacity. A one-block axis-aligned
+// crossing matches the previous mix(1, colour, opacity); longer diagonal segments
+// absorb more, and the result stays finite because the filter is clamped away from 0.
+vec3 srGlassBeerLambert(vec4 colorOpacity, float segmentLength) {
+    vec3 filterColour = mix(vec3(1.0), clamp(colorOpacity.rgb, vec3(0.0), vec3(1.0)), clamp(colorOpacity.a, 0.0, 1.0));
+    vec3 sigma = -log(max(filterColour, vec3(1.0e-3)));
+    return exp(-sigma * max(segmentLength, 0.0));
 }
 
 struct SrWaterInterfaceHit { bool hit; bool enteringWater; vec3 position; vec3 normal; float t; };
@@ -372,11 +422,11 @@ vec3 srTransmittance(vec3 a, vec3 b) {
                         return vec3(0.0);
                     #elif !(SR_TRANSPARENCY_MODE - 1)
                         if (!translucentSeen) {
-                            tint *= mix(vec3(1.0), p.colorOpacity.rgb, p.colorOpacity.a);
+                            tint *= srGlassBeerLambert(p.colorOpacity, max(min(len, nextT) - t, 0.0));
                             translucentSeen = true;
                         }
                     #else
-                        tint *= mix(vec3(1.0), p.colorOpacity.rgb, p.colorOpacity.a);
+                        tint *= srGlassBeerLambert(p.colorOpacity, max(min(len, nextT) - t, 0.0));
                     #endif
                 }
             }
