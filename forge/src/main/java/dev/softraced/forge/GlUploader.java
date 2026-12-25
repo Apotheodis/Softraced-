@@ -171,8 +171,10 @@ final class GlUploader {
     }
 
     private void upload(Packed p) {
-        if (p.snapshotStartedNanos != 0L) PIPELINE_TIMING.record(System.nanoTime() - p.snapshotStartedNanos);
-        if (p.publishedNanos != 0L) QUEUE_TIMING.record(System.nanoTime() - p.publishedNanos);
+        if (dev.softraced.config.SoftracedConfig.uploadDiagnosticsEnabled()) {
+            if (p.snapshotStartedNanos != 0L) PIPELINE_TIMING.record(System.nanoTime() - p.snapshotStartedNanos);
+            if (p.publishedNanos != 0L) QUEUE_TIMING.record(System.nanoTime() - p.publishedNanos);
+        }
         long bytes = 0L;
         int buffers = 0;
         boolean firstUpload = !everUploaded;
