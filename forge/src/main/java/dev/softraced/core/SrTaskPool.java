@@ -56,7 +56,29 @@ public final class SrTaskPool implements AutoCloseable {
     }
 
     private static int defaultWorkerCount() {
+        return automaticWorkerCount();
+    }
+
+    /** Automatic CPU preparation worker count: 1..4 depending on available processors (mobile-safe on low-core CPUs). */
+    public static int automaticWorkerCount() {
         return Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
+    }
+
+    /**
+     * Resizes this pool live (config option {@code cpuWorkers}). Clamped to 1..8. Running tasks finish normally;
+     * threads above the new size retire after their keep-alive. Returns the applied worker count.
+     */
+    public synchronized int setWorkerCount(int workers) {
+        int count = Math.max(1, Math.min(8, workers));
+        if (executor.isShutdown()) return executor.getCorePoolSize();
+        if (count > executor.getMaximumPoolSize()) {
+            executor.setMaximumPoolSize(count);
+            executor.setCorePoolSize(count);
+        } else {
+            executor.setCorePoolSize(count);
+            executor.setMaximumPoolSize(count);
+        }
+        return count;
     }
 
     /** Runs independent CPU tasks and returns results in submission order. */
@@ -92,7 +114,7 @@ public final class SrTaskPool implements AutoCloseable {
             }
         }
         long batches = completedBatches.incrementAndGet();
-        if (batches % 120L == 0L) {
+        if (batches % 120L == 0L && dev.softraced.config.SoftracedConfig.poolDiagnosticsEnabled()) {
             PERF_LOG.log(System.Logger.Level.INFO,
                     "CPU preparation pool: workers={0}, peakConcurrentTasks={1}, completedTasks={2}, queuedTasks={3}",
                     workerCount(), peakConcurrentTaskCount(), completedTaskCount(), queuedTaskCount());

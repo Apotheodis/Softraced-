@@ -11,6 +11,7 @@ description='''
 Experimental client-side voxel scene data and lighting integration for compatible Oculus/Iris shader packs.
 Independent implementation - not affiliated with Photonics.
 '''
+displayURL="https://gitlab.com/leonardo.devrkart/softraced"
 
 [[dependencies.${mod_id}]]
 modId="forge"
@@ -32,3 +33,20 @@ mandatory=true
 versionRange="[1.6.0,)"
 ordering="AFTER"
 side="CLIENT"
+
+# Better ModList (mod id "mod_menu") is optional. Its config button, like the Forge Mods screen "Config" button,
+# opens the screen registered through Forge's ConfigScreenHandler.ConfigScreenFactory extension point.
+[[dependencies.${mod_id}]]
+modId="mod_menu"
+mandatory=false
+versionRange="[0,)"
+ordering="NONE"
+side="CLIENT"
+
+# Optional Better ModList presentation metadata (badges / links / sources). Ignored by Forge when Better ModList is absent.
+[modproperties.modmenu]
+badges=["client"]
+links=[
+    "softraced.sources=https://gitlab.com/leonardo.devrkart/softraced"
+]
+sources="https://gitlab.com/leonardo.devrkart/softraced"

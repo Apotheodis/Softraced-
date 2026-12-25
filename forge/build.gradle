@@ -51,15 +51,15 @@ tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.
 
 // Plain-main tests (no JUnit): ./gradlew selfTest (includes bundled light definitions)
 sourceSets { test { java { srcDir 'src/test/java' } } }
-['CoreSelfTest', 'FeatureSelfTest', 'PackSelfTest', 'RestirReference', 'RestirGiReference', 'TemporalFilterReference', 'TemporalMomentReference', 'ProposalSamplingReference', 'ReceiverProposalReference', 'GpuPassProfilerReference', 'OculusGpuProfilerReference', 'OculusShaderSourceRewriterReference'].each { name ->
+['CoreSelfTest', 'FeatureSelfTest', 'PackSelfTest', 'RestirReference', 'RestirGiReference', 'TemporalFilterReference', 'TemporalMomentReference', 'ProposalSamplingReference', 'ReceiverProposalReference', 'GpuPassProfilerReference', 'OculusGpuProfilerReference', 'OculusShaderSourceRewriterReference', 'SoftracedConfigSelfTest'].each { name ->
     tasks.register("self${name}", JavaExec) {
         classpath = sourceSets.test.runtimeClasspath
-        mainClass = name in ['OculusGpuProfilerReference', 'OculusShaderSourceRewriterReference'] ? "dev.softraced.forge.${name}" : "dev.softraced.core.${name}"
+        mainClass = name == 'SoftracedConfigSelfTest' ? "dev.softraced.config." + name : name in ['OculusGpuProfilerReference', 'OculusShaderSourceRewriterReference'] ? "dev.softraced.forge.${name}" : "dev.softraced.core.${name}"
         workingDir = projectDir
     }
 }
 tasks.register('selfTest') {
-    dependsOn 'selfCoreSelfTest', 'selfFeatureSelfTest', 'selfPackSelfTest', 'selfRestirReference', 'selfRestirGiReference', 'selfTemporalFilterReference', 'selfTemporalMomentReference', 'selfProposalSamplingReference', 'selfReceiverProposalReference', 'selfGpuPassProfilerReference', 'selfOculusGpuProfilerReference', 'selfOculusShaderSourceRewriterReference'
+    dependsOn 'selfSoftracedConfigSelfTest', 'selfCoreSelfTest', 'selfFeatureSelfTest', 'selfPackSelfTest', 'selfRestirReference', 'selfRestirGiReference', 'selfTemporalFilterReference', 'selfTemporalMomentReference', 'selfProposalSamplingReference', 'selfReceiverProposalReference', 'selfGpuPassProfilerReference', 'selfOculusGpuProfilerReference', 'selfOculusShaderSourceRewriterReference'
 }
 tasks.named('selfPackSelfTest') { args '../pack/shaders/softraced_lights.json' }
 
