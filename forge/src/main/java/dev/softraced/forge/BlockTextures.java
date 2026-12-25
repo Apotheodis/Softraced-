@@ -69,6 +69,67 @@ final class BlockTextures {
         return result;
     }
 
+    /**
+     * Recolours an emitter from the baked particle sprite average, then BlockColors tint,
+     * then the map colour already stored on the block. Does not consult a vanilla block list.
+     */
+    static BlockData applyEmissiveColor(BlockData d, net.minecraft.world.level.block.state.BlockState state,
+                                        net.minecraft.client.multiplayer.ClientLevel level, net.minecraft.core.BlockPos pos) {
+        if (d == null || d.air() || d.emission() <= 0) return d;
+        int sprite = spriteAverage(state);
+        int texture = -1;
+        if (d.faceColors() != null && d.faceColors().length == 6) {
+            long r = 0, g = 0, b = 0;
+            for (int c : d.faceColors()) { r += (c >> 16) & 255; g += (c >> 8) & 255; b += c & 255; }
+            texture = (int) ((r / 6) << 16 | (g / 6) << 8 | (b / 6));
+        }
+        int source = sprite >= 0 ? sprite : texture;
+        int tint = blockTint(state, level, pos);
+        int rgb = dev.softraced.core.SrEmissiveColor.resolveRgb(source, tint, d.mapColor());
+        if (rgb < 0) return d;
+        int[] faces = new int[]{rgb, rgb, rgb, rgb, rgb, rgb};
+        return d.withTextures(faces, d.material());
+    }
+
+    private static int spriteAverage(net.minecraft.world.level.block.state.BlockState state) {
+        try {
+            var sprite = Minecraft.getInstance().getBlockRenderer().getBlockModelShaper().getParticleIcon(state);
+            if (sprite == null) return -1;
+            var image = sprite.contents().getOriginalImage();
+            if (image == null) return -1;
+            int w = image.getWidth(), h = image.getHeight();
+            if (w <= 0 || h <= 0) return -1;
+            int n = Math.min(w, h);
+            double r = 0, g = 0, b = 0, a = 0;
+            for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+                int px = image.getPixelRGBA(x, y);
+                // NativeImage stores pixels as ABGR.
+                double al = ((px >>> 24) & 255) / 255.0;
+                r += (px & 255) * al;
+                g += ((px >> 8) & 255) * al;
+                b += ((px >> 16) & 255) * al;
+                a += al;
+            }
+            if (a < n * n * 0.2) return -1;
+            return (Math.round((float) (r / a)) << 16) | (Math.round((float) (g / a)) << 8) | Math.round((float) (b / a));
+        } catch (RuntimeException | LinkageError ignored) {
+            return -1;
+        }
+    }
+
+    private static int blockTint(net.minecraft.world.level.block.state.BlockState state,
+                                 net.minecraft.client.multiplayer.ClientLevel level, net.minecraft.core.BlockPos pos) {
+        try {
+            var colors = Minecraft.getInstance().getBlockColors();
+            int tint = level != null && pos != null
+                    ? colors.getColor(state, level, pos, 0)
+                    : colors.getColor(state, null, null, 0);
+            return tint < 0 ? -1 : tint & 0xFFFFFF;
+        } catch (RuntimeException | LinkageError ignored) {
+            return -1;
+        }
+    }
+
     static BlockData apply(BlockData d) {
         if (d.air()) return d;
         Object[] t = CACHE.computeIfAbsent(d.key(), k -> new Object[]{TextureColors.faces(SOURCE, k), TextureColors.material(SOURCE, k)});

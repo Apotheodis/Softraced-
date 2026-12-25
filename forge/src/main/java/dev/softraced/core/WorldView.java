@@ -5,6 +5,12 @@ public interface WorldView {
     int minY();
     /** Exclusive top. */
     int maxYExclusive();
+
+    /** Dimension registry id, e.g. "minecraft:overworld" or a modded id. Empty when unknown. */
+    default String dimensionKey() { return ""; }
+    default boolean hasSkyLight() { return true; }
+    default boolean hasCeiling() { return false; }
+    default float ambientLight() { return 0f; }
     /** Opaque, identity-comparable handle for the block state at the position (the engine caches per handle). */
     Object stateAt(int x, int y, int z);
     BlockData describe(Object state);
