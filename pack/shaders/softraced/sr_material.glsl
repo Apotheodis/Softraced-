@@ -21,8 +21,9 @@ bool srMaterialClassMatches(float a, float b) {
 }
 
 vec4 srMaterialCurrent(ivec2 p) {
-    vec3 albedo = SRGBtoLinear(texelFetch(colortex6, p, 0).rgb);
-    float materialCode = floor(texelFetch(colortex7, p, 0).z * 255.0 + 0.5);
+    ivec2 gp = srLightToFullPx(p, srBufferSize());
+    vec3 albedo = SRGBtoLinear(texelFetch(colortex6, gp, 0).rgb);
+    float materialCode = floor(texelFetch(colortex7, gp, 0).z * 255.0 + 0.5);
     float materialClass = materialCode / 255.0;
     return vec4(albedo, materialClass);
 }

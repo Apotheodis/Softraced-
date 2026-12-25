@@ -216,6 +216,8 @@ const ivec2 skyCaptureRes = ivec2(255, 256);
 //--// Softraced (mod) //----------------------------------------------------//
 
 #define SR_LIGHTING_MODE 1 // 0 = OFF, 1 = BASIC software voxel ray tracing (mobile-friendly), 2 = RESTIR software ray tracing + GI. [0 1 2]
+#define SR_LOW_RES_LIGHTING // Render Softraced lighting & GI at a lower resolution and bilaterally upscale to full screen for faster frame times with crisp edges.
+#define SR_LIGHTING_SCALE 75 // Lighting resolution scale when Lower-Res Lighting is enabled (50 = Half-Res 4x fewer rays, 75 = Balanced ~1.8x fewer rays, 100 = Native Full-Res). [50 75 100]
 #define SR_LIGHT_SCALE 1.0 // Scales Softraced's ray-traced block light. [0.25 0.5 0.75 1.0 1.5 2.0 3.0 4.0 6.0 8.0 12.0 16.0]
 #define SR_DIRECT_SAMPLES 1 // Shadow rays per pixel for BASIC block lighting. BASIC is intentionally capped at one sample. [1 2 3 4]
 #define SR_TRANSPARENCY_MODE 2 // 0 = opaque (fastest), 1 = first translucent boundary, 2 = accumulate all translucent voxels. [0 1 2]
@@ -328,6 +330,12 @@ const ivec2 skyCaptureRes = ivec2(255, 256);
 #endif
 
 //--// Softraced detection //-------------------------------------------------//
+
+#ifdef SR_LOW_RES_LIGHTING
+	#define SR_EFFECTIVE_LIGHTING_SCALE SR_LIGHTING_SCALE
+#else
+	#define SR_EFFECTIVE_LIGHTING_SCALE 100
+#endif
 
 #ifdef SOFTRACED_ENABLED
 	#define SR_IN_USE

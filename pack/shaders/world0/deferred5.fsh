@@ -29,9 +29,8 @@ uniform sampler2D shadowcolor1;
 #ifdef SR_IN_USE
 	uniform sampler2D sr_dir;
 	uniform sampler2D sr_gi;
-	// result of the Softraced passes of THIS frame (parity matches deferred4_e); alpha < 0 = Softraced mod not active
-	vec4 SrFetchDirect(ivec2 t) { return texelFetch(sr_dir, (frameCounter & 1) == 0 ? t : t + ivec2(int(screenSize.x), 0), 0); }
-	vec4 SrFetchGI(ivec2 t)     { return texelFetch(sr_gi, (frameCounter & 1) == 0 ? t : t + ivec2(int(screenSize.x), 0), 0); }
+	// result of the Softraced passes of THIS frame (parity matches deferred4_g/k); alpha < 0 = Softraced mod not active
+	#include "/softraced/sr_upscale.glsl"
 #endif
 #include "/lib/Atmosphere/Atmosphere.glsl"
 
@@ -398,7 +397,14 @@ void main() {
 			sceneData += bounce * sqr(mcLightmap.g) * sunlightMult;
 		#endif
 
-		sceneData *= ao;
+		#if defined SR_IN_USE && defined SR_GI_ENABLED && !defined GI_ENABLED
+			// Soft contact-shadow / multi-bounce AO refinement: indirect GI fills crevices more
+			// gently than flat skylight while preserving crisp contact darkening.
+			float srEffectiveAo = srGI ? mix(ao, sqrt(max(ao, 0.0)), 0.35) : ao;
+			sceneData *= srEffectiveAo;
+		#else
+			sceneData *= ao;
+		#endif
 
 		// Block light
 		#include "/lib/Lighting/BlockLighting.glsl"
