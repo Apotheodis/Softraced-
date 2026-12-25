@@ -340,6 +340,31 @@ def apply_operation(op, files, root, repo_root):
         files[target] = data
         return 1
 
+    if kind == "inject_properties":
+        target = pack_path(root, op.get("path", "shaders.properties"))
+        if target not in files:
+            raise PatchError(f"inject_properties target does not exist: {op.get('path', 'shaders.properties')}")
+        snippet = op.get("text")
+        if snippet is None:
+            source = (repo_root / op.get("source", "")).resolve()
+            try:
+                source.relative_to(repo_root.resolve())
+            except ValueError as exc:
+                raise PatchError("inject_properties source escapes repository") from exc
+            if not source.is_file() or source.stat().st_size > MAX_ENTRY:
+                raise PatchError(f"Invalid inject_properties source: {source}")
+            snippet = source.read_text(encoding="utf-8")
+        if not isinstance(snippet, str):
+            raise PatchError("inject_properties needs a string text or a snippet source")
+        try:
+            text = files[target].decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise PatchError("Cannot decode shaders.properties as UTF-8") from exc
+        updated, count = inject_softraced_properties(text, snippet)
+        if updated != text:
+            files[target] = updated.encode("utf-8")
+        return count
+
     if kind == "append_text":
         target, block = pack_path(root, op.get("path", "")), op.get("text")
         if target not in files or not isinstance(block, str):
@@ -350,6 +375,113 @@ def apply_operation(op, files, root, repo_root):
         files[target] = (text + ("" if text.endswith("\n") else "\n") + block).encode("utf-8")
         return 1
     raise PatchError(f"Unsupported operation: {kind!r}")
+
+
+PROPERTIES_BEGIN = "# BEGIN SOFTRACED PROPERTIES"
+PROPERTIES_END = "# END SOFTRACED PROPERTIES"
+OPTIONAL_FEATURES_RE = re.compile(r"^([ \t]*iris\.features\.optional[ \t]*=[ \t]*)(.*?)([ \t]*)$")
+BUFFER_DECL_RE = re.compile(r"^[ \t]*bufferObject\.(\d+)[ \t]*=")
+IMAGE_DECL_RE = re.compile(r"^[ \t]*(image\.[A-Za-z_]\w*)[ \t]*=")
+PROGRAM_DECL_RE = re.compile(r"^[ \t]*(program\.(?:(?:world-?\d+)/)?[A-Za-z0-9_]+\.enabled)[ \t]*=")
+
+
+def detect_newline(text: str) -> str:
+    """Return the dominant line ending of a properties file (CRLF, CR or LF)."""
+    crlf = text.count("\r\n")
+    cr = text.count("\r") - crlf
+    lf = text.count("\n") - crlf
+    if crlf and crlf >= lf and crlf >= cr:
+        return "\r\n"
+    if cr and cr > lf:
+        return "\r"
+    return "\n"
+
+
+def normalize_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _properties_key(line: str):
+    """Return a stable key for a declaration line, or None for comments/directives/blank lines."""
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#"):
+        return None
+    for regex, prefix in ((BUFFER_DECL_RE, "bufferObject."), (IMAGE_DECL_RE, ""), (PROGRAM_DECL_RE, "")):
+        m = regex.match(line)
+        if m:
+            return prefix + m.group(1)
+    return None
+
+
+def inject_softraced_properties(text: str, snippet: str) -> tuple[str, int]:
+    """Inject Softraced shaders.properties declarations idempotently.
+
+    The snippet's first declaration line must be ``iris.features.optional = ...``; the
+    remaining lines are the Softraced resource/program block appended to the file.
+    Existing ``iris.features.optional`` declarations are merged (missing feature tokens
+    appended) instead of duplicated. The block is appended between marker comments and
+    skipped when the markers, or every declaration it contains, are already present.
+    The file's own line ending style is preserved and the result always ends with a
+    newline, so CRLF packs and packs without a trailing newline are handled cleanly.
+    """
+    newline = detect_newline(text)
+    body = normalize_newlines(text)
+    lines = normalize_newlines(snippet).split("\n")
+    feature_index = next((i for i, l in enumerate(lines)
+                          if OPTIONAL_FEATURES_RE.match(l) and not l.strip().startswith("#")), None)
+    if feature_index is None:
+        raise PatchError("Softraced properties snippet must declare iris.features.optional")
+    wanted = OPTIONAL_FEATURES_RE.match(lines[feature_index]).group(2).split()
+    block = lines[feature_index + 1:]
+    while block and not block[0].strip():
+        block.pop(0)
+    while block and not block[-1].strip():
+        block.pop()
+    if not block:
+        raise PatchError("Softraced properties snippet has no resource declarations")
+
+    changed = 0
+    out = body.split("\n")
+    if body.endswith("\n"):
+        out.pop()
+
+    # 1) iris.features.optional: merge into existing declaration(s) or add one at the top.
+    existing = [i for i, l in enumerate(out)
+                if not l.strip().startswith("#") and OPTIONAL_FEATURES_RE.match(l)]
+    if existing:
+        present = set()
+        for i in existing:
+            present.update(OPTIONAL_FEATURES_RE.match(out[i]).group(2).split())
+        missing = [f for f in wanted if f not in present]
+        if missing:
+            i = existing[0]
+            m = OPTIONAL_FEATURES_RE.match(out[i])
+            value = m.group(2)
+            out[i] = m.group(1) + ((value + " ") if value else "") + " ".join(missing) + m.group(3)
+            changed += 1
+    else:
+        out.insert(0, "iris.features.optional = " + " ".join(wanted))
+        changed += 1
+
+    # 2) Resource/program block.
+    stripped = [l.strip() for l in out]
+    has_markers = PROPERTIES_BEGIN in stripped and PROPERTIES_END in stripped
+    declared = {k for k in (_properties_key(l) for l in out) if k}
+    block_keys = {k for k in (_properties_key(l) for l in block) if k}
+    block_text = "\n".join(l.strip() for l in block)
+    already = has_markers or bool(block_keys and block_keys <= declared) or block_text in "\n".join(stripped)
+    if not already:
+        if out and out[-1].strip():
+            out.append("")
+        out.extend([PROPERTIES_BEGIN] + block + [PROPERTIES_END])
+        changed += 1
+
+    result = "\n".join(out) + "\n"
+    if newline != "\n":
+        result = result.replace("\n", newline)
+    if result == text:
+        return text, 0
+    return result, changed
 
 
 def apply_patch(files, root, patch, repo_root):

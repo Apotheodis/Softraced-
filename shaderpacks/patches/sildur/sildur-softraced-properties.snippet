@@ -1,0 +1,94 @@
+iris.features.optional = COMPUTE_SHADERS CUSTOM_IMAGES SSBO
+
+# Softraced resources are enabled only when the active renderer exposes all
+# required Iris features. Otherwise Sildur's original rendering path remains active.
+# Keep the SSBO sizes synchronized with dev.softraced.core.SrLayout.
+# Activate the SOFTRACED_ENABLED guard for properties-only injection. Packs that ship
+# the Softraced Settings.glsl option define it themselves; shaders.properties is
+# preprocessed separately, so this define only affects the declarations below.
+#define SOFTRACED_ENABLED
+# Disable the compute stages first; they are re-enabled below only on a capable renderer.
+program.deferred4_a.enabled = false
+program.deferred4_b.enabled = false
+program.deferred4_c.enabled = false
+program.deferred4_d.enabled = false
+program.deferred4_e.enabled = false
+program.deferred4_f.enabled = false
+program.deferred4_g.enabled = false
+program.world-1/deferred4_a.enabled = false
+program.world-1/deferred4_b.enabled = false
+program.world-1/deferred4_c.enabled = false
+program.world-1/deferred4_d.enabled = false
+program.world-1/deferred4_e.enabled = false
+program.world-1/deferred4_f.enabled = false
+program.world-1/deferred4_g.enabled = false
+program.world1/deferred4_a.enabled = false
+program.world1/deferred4_b.enabled = false
+program.world1/deferred4_c.enabled = false
+program.world1/deferred4_d.enabled = false
+program.world1/deferred4_e.enabled = false
+program.world1/deferred4_f.enabled = false
+program.world1/deferred4_g.enabled = false
+
+#ifdef SOFTRACED_ENABLED
+#ifdef IRIS_FEATURE_COMPUTE_SHADERS
+#ifdef IRIS_FEATURE_CUSTOM_IMAGES
+#ifdef IRIS_FEATURE_SSBO
+bufferObject.2 = 393216
+bufferObject.3 = 135168
+#ifdef SR_WIDE_WINDOW
+bufferObject.4 = 262144
+bufferObject.5 = 3932160
+bufferObject.6 = 20971520
+#else
+bufferObject.4 = 65536
+bufferObject.5 = 1179648
+bufferObject.6 = 6291456
+#endif
+bufferObject.7 = 24624
+bufferObject.8 = 131072
+
+image.sr_raw_dir_image = sr_raw_dir RGBA RGBA16F FLOAT false true 1.0 1.0
+image.sr_raw_gi_image = sr_raw_gi RGBA RGBA16F FLOAT false true 1.0 1.0
+image.sr_dir_image = sr_dir RGBA RGBA16F FLOAT false true 2.0 1.0
+image.sr_dirf_image = sr_dirf RGBA RGBA16F FLOAT false true 2.0 1.0
+image.sr_gi_image = sr_gi RGBA RGBA16F FLOAT false true 2.0 1.0
+image.sr_moment_image = sr_moment RGBA RGBA16F FLOAT false true 2.0 1.0
+image.sr_material_image = sr_material RGBA RGBA8 UNSIGNED_BYTE false true 2.0 1.0
+image.sr_atrous_dir_image = sr_atrous_dir RGBA RGBA16F FLOAT false true 1.0 1.0
+image.sr_atrous_gi_image = sr_atrous_gi RGBA RGBA16F FLOAT false true 1.0 1.0
+#ifndef SR_RESTIR
+image.sr_gi_normal_image = sr_gi_normal RG RG16F HALF_FLOAT false true 2.0 1.0
+#endif
+#ifdef SR_RESTIR
+image.sr_res_image = sr_res RGBA RGBA32F FLOAT false true 2.0 1.0
+#endif
+image.sr_gres0_image = sr_gres0 RGBA RGBA32F FLOAT false true 2.0 1.0
+image.sr_gres1_image = sr_gres1 RGBA RGBA32F FLOAT false true 2.0 1.0
+
+# Compute dispatch for Overworld, Nether and End.
+program.deferred4_a.enabled = true
+program.deferred4_b.enabled = SR_RESTIR
+program.deferred4_c.enabled = SR_RESTIR
+program.deferred4_d.enabled = SR_RESTIR_GI && SR_GI_ENABLED
+program.deferred4_e.enabled = true
+program.deferred4_f.enabled = SR_SVGF_PASSES >= 2
+program.deferred4_g.enabled = SR_SVGF_PASSES >= 3
+program.world-1/deferred4_a.enabled = true
+program.world-1/deferred4_b.enabled = SR_RESTIR
+program.world-1/deferred4_c.enabled = SR_RESTIR
+program.world-1/deferred4_d.enabled = SR_RESTIR_GI && SR_GI_ENABLED
+program.world-1/deferred4_e.enabled = true
+program.world-1/deferred4_f.enabled = SR_SVGF_PASSES >= 2
+program.world-1/deferred4_g.enabled = SR_SVGF_PASSES >= 3
+program.world1/deferred4_a.enabled = true
+program.world1/deferred4_b.enabled = SR_RESTIR
+program.world1/deferred4_c.enabled = SR_RESTIR
+program.world1/deferred4_d.enabled = SR_RESTIR_GI && SR_GI_ENABLED
+program.world1/deferred4_e.enabled = true
+program.world1/deferred4_f.enabled = SR_SVGF_PASSES >= 2
+program.world1/deferred4_g.enabled = SR_SVGF_PASSES >= 3
+#endif
+#endif
+#endif
+#endif

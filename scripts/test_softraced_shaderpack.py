@@ -1,4 +1,5 @@
 from __future__ import annotations
+import re
 import json
 import tempfile
 import unittest
@@ -172,6 +173,197 @@ class ShaderpackToolTests(unittest.TestCase):
             z.writestr("Sample/shaders/shaders.properties", "b")
         with self.assertRaises(tool.PatchError): tool.inspect_pack(bad)
 
+
+
+SILDUR_SNIPPET = Path(__file__).resolve().parents[1] / "shaderpacks/patches/sildur/sildur-softraced-properties.snippet"
+SILDUR_MANIFEST = Path(__file__).resolve().parents[1] / "shaderpacks/patches/sildur/sildur-properties-injection.json"
+SILDUR_PACK = Path(__file__).resolve().parents[1] / "shaderpacks/incoming/Sildur's Vibrant Shaders v2.02 Extreme-VL.zip"
+REPO = Path(__file__).resolve().parents[1]
+
+
+class SildurPropertiesInjectionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.snippet = SILDUR_SNIPPET.read_text(encoding="utf-8")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def inject(self, text):
+        return tool.inject_softraced_properties(text, self.snippet)
+
+    def keys(self, text):
+        found = []
+        for line in tool.normalize_newlines(text).split("\n"):
+            key = tool._properties_key(line)
+            if key:
+                found.append(key)
+        return found
+
+    def assert_declarations(self, text):
+        norm = tool.normalize_newlines(text)
+        self.assertEqual(len(re.findall(r"(?m)^\s*iris\.features\.optional\s*=", norm)), 1)
+        features = re.search(r"(?m)^\s*iris\.features\.optional\s*=(.*)$", norm).group(1).split()
+        for feature in ("COMPUTE_SHADERS", "CUSTOM_IMAGES", "SSBO"):
+            self.assertEqual(features.count(feature), 1, feature)
+        for index in range(2, 9):
+            self.assertIn(f"bufferObject.{index}", self.keys(text))
+        for image in ("image.sr_raw_dir_image", "image.sr_raw_gi_image", "image.sr_dir_image",
+                      "image.sr_dirf_image", "image.sr_gi_image", "image.sr_moment_image",
+                      "image.sr_material_image", "image.sr_atrous_dir_image", "image.sr_atrous_gi_image",
+                      "image.sr_gi_normal_image", "image.sr_res_image", "image.sr_gres0_image",
+                      "image.sr_gres1_image"):
+            self.assertIn(image, self.keys(text))
+        for prefix in ("program.", "program.world-1/", "program.world1/"):
+            for stage in "abcdefg":
+                self.assertIn(f"{prefix}deferred4_{stage}.enabled", self.keys(text))
+        self.assertIn("bufferObject.6 = 6291456", norm)
+        self.assertIn("bufferObject.6 = 20971520", norm)
+        self.assertIn("#ifdef SOFTRACED_ENABLED", norm)
+
+    def test_lf_injection_adds_every_declaration(self):
+        updated, changed = self.inject("# properties\nuniform.int.framemod8=fmod(frameCounter, 8)\n")
+        self.assertEqual(changed, 2)
+        self.assert_declarations(updated)
+        self.assertTrue(updated.startswith("iris.features.optional = COMPUTE_SHADERS CUSTOM_IMAGES SSBO\n"))
+        self.assertNotIn("\r", updated)
+        self.assertTrue(updated.endswith("\n"))
+
+    def test_crlf_line_endings_are_preserved(self):
+        source = "# properties\r\nuniform.int.framemod8=fmod(frameCounter, 8)\r\n"
+        updated, changed = self.inject(source)
+        self.assertEqual(changed, 2)
+        self.assert_declarations(updated)
+        self.assertNotIn("\n", updated.replace("\r\n", ""))
+        self.assertEqual(updated.count("\r\n"), updated.count("\n"))
+        self.assertIn("# properties\r\n", updated)
+
+    def test_missing_eof_newline_is_repaired_without_joining_lines(self):
+        for source, ending in (("a=1\r\nuniform.int.framemod8=fmod(frameCounter, 8)", "\r\n"),
+                               ("a=1\nuniform.int.framemod8=fmod(frameCounter, 8)", "\n")):
+            updated, _ = self.inject(source)
+            norm = tool.normalize_newlines(updated)
+            self.assertIn("uniform.int.framemod8=fmod(frameCounter, 8)\n", norm)
+            self.assertNotIn("8)#", norm)
+            self.assertTrue(updated.endswith(ending))
+            self.assert_declarations(updated)
+            if ending == "\r\n":
+                self.assertNotIn("\n", updated.replace("\r\n", ""))
+
+    def test_existing_optional_features_are_merged_not_duplicated(self):
+        source = "# header\r\niris.features.optional = ENTITY_TRANSLUCENT CUSTOM_IMAGES\r\nfoo=bar\r\n"
+        updated, _ = self.inject(source)
+        norm = tool.normalize_newlines(updated)
+        self.assertEqual(norm.count("iris.features.optional"), 1)
+        self.assertIn("iris.features.optional = ENTITY_TRANSLUCENT CUSTOM_IMAGES COMPUTE_SHADERS SSBO\n", norm)
+        self.assertTrue(norm.startswith("# header\n"))
+        self.assert_declarations(updated)
+
+    def test_existing_complete_optional_features_line_is_untouched(self):
+        source = "iris.features.optional=SSBO COMPUTE_SHADERS CUSTOM_IMAGES\nfoo=bar\n"
+        updated, _ = self.inject(source)
+        self.assertTrue(updated.startswith("iris.features.optional=SSBO COMPUTE_SHADERS CUSTOM_IMAGES\n"))
+        self.assertEqual(updated.count("iris.features.optional"), 1)
+
+    def test_commented_optional_features_line_is_not_treated_as_declaration(self):
+        source = "#iris.features.optional = SSBO\nfoo=bar\n"
+        updated, _ = self.inject(source)
+        self.assertTrue(updated.startswith("iris.features.optional = COMPUTE_SHADERS CUSTOM_IMAGES SSBO\n"))
+        self.assertIn("#iris.features.optional = SSBO\n", updated)
+
+    def test_injection_is_idempotent_for_crlf_and_lf(self):
+        for source in ("a=1\r\nb=2", "a=1\nb=2\n", "iris.features.optional = SSBO\r\nb=2"):
+            once, _ = self.inject(source)
+            twice, changed = self.inject(once)
+            self.assertEqual(changed, 0)
+            self.assertEqual(once, twice)
+            thrice, _ = self.inject(twice)
+            self.assertEqual(twice, thrice)
+            self.assertEqual(once.count(tool.PROPERTIES_BEGIN), 1)
+
+    def test_block_already_present_without_markers_is_not_duplicated(self):
+        block = self.snippet.split("\n", 2)[2].strip("\n")
+        source = "iris.features.optional = COMPUTE_SHADERS CUSTOM_IMAGES SSBO\n\nfoo=bar\n\n" + block + "\n"
+        updated, changed = self.inject(source)
+        self.assertEqual(changed, 0)
+        self.assertEqual(updated, source)
+        self.assertEqual(updated.count("bufferObject.2 = 393216"), 1)
+
+    def make_pack(self, properties, settings=b"Sildur's Vibrant Shaders\n"):
+        source = self.root / "pack.zip"
+        with zipfile.ZipFile(source, "w", compression=zipfile.ZIP_DEFLATED) as z:
+            z.writestr("shaders/shaders.properties", properties)
+            z.writestr("shaders/shaders.settings", settings)
+            z.writestr("shaders/composite1.fsh", "#version 120\n")
+        return source
+
+    def read_properties(self, archive):
+        with zipfile.ZipFile(archive) as z:
+            return z.read("shaders/shaders.properties").decode("utf-8")
+
+    def test_manifest_patches_crlf_archive_and_second_apply_is_identical(self):
+        source = self.make_pack(b"# sildur\r\nuniform.int.framemod8=fmod(frameCounter, 8)")
+        original = source.read_bytes()
+        output = self.root / "out.zip"
+        result = tool.patch_archive(source, output, [SILDUR_MANIFEST], REPO)
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(result["applied"][0]["changedItems"], 2)
+        props = self.read_properties(output)
+        self.assert_declarations(props)
+        self.assertNotIn("\n", props.replace("\r\n", ""))
+        self.assertTrue(props.endswith("\r\n"))
+        second = self.root / "out2.zip"
+        again = tool.patch_archive(output, second, [SILDUR_MANIFEST], REPO)
+        self.assertEqual(again["applied"], [])
+        self.assertEqual(again["alreadyApplied"][0]["id"], "org.softraced.sildur.properties-injection")
+        self.assertEqual(output.read_bytes(), second.read_bytes())
+
+    def test_manifest_does_not_match_non_sildur_pack(self):
+        source = self.make_pack(b"foo=bar\n", settings=b"// other pack\n")
+        with self.assertRaises(tool.PatchError):
+            tool.patch_archive(source, self.root / "out.zip", [SILDUR_MANIFEST], REPO)
+
+    def test_reinjection_without_ledger_does_not_duplicate_keys(self):
+        source = self.make_pack(b"foo=bar\r\nlast=1")
+        output = self.root / "out.zip"
+        tool.patch_archive(source, output, [SILDUR_MANIFEST], REPO)
+        files, _ = tool.read_zip(output)
+        del files["shaders/softraced-patches.json"]
+        stripped = self.root / "stripped.zip"
+        tool.write_zip(stripped, files, {})
+        again = self.root / "again.zip"
+        tool.patch_archive(stripped, again, [SILDUR_MANIFEST], REPO)
+        before, after = self.read_properties(stripped), self.read_properties(again)
+        self.assertEqual(before, after)
+        self.assertEqual(after.count("iris.features.optional"), 1)
+        self.assertEqual(after.count("bufferObject.2"), 1)
+
+    @unittest.skipUnless(SILDUR_PACK.is_file(), "real Sildur pack not present")
+    def test_real_sildur_properties_injection(self):
+        with zipfile.ZipFile(SILDUR_PACK) as z:
+            original = z.read("shaders/shaders.properties").decode("utf-8")
+        self.assertIn("\r\n", original)
+        self.assertFalse(original.endswith("\n"))
+        output = self.root / "sildur-patched.zip"
+        result = tool.patch_archive(SILDUR_PACK, output, [SILDUR_MANIFEST], REPO)
+        self.assertEqual(result["applied"][0]["id"], "org.softraced.sildur.properties-injection")
+        props = self.read_properties(output)
+        self.assert_declarations(props)
+        self.assertNotIn("\n", props.replace("\r\n", ""))
+        self.assertTrue(props.endswith("\r\n"))
+        # Every original line survives unchanged and in order.
+        original_lines = tool.normalize_newlines(original).split("\n")
+        patched_lines = tool.normalize_newlines(props).split("\n")
+        cursor = iter(patched_lines)
+        self.assertTrue(all(line in cursor for line in original_lines))
+        with zipfile.ZipFile(SILDUR_PACK) as a, zipfile.ZipFile(output) as b:
+            for name in a.namelist():
+                if name != "shaders/shaders.properties":
+                    self.assertEqual(a.read(name), b.read(name), name)
+        second = self.root / "sildur-patched2.zip"
+        tool.patch_archive(output, second, [SILDUR_MANIFEST], REPO)
+        self.assertEqual(output.read_bytes(), second.read_bytes())
 
 if __name__ == "__main__":
     unittest.main()
