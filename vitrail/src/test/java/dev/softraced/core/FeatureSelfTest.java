@@ -931,6 +931,19 @@ public final class FeatureSelfTest {
         }
         check(kinds.toString().equals("" + VoxelGrid.AIR + VoxelGrid.OPAQUE + VoxelGrid.AIR),
                 "a block placed in and removed from the sky is tracked (kinds " + kinds + ")");
+
+        // ---- per-state light definitions match states that carry further properties ----
+        java.util.function.Function<String, LightDefinitions> parseLights = json -> LightDefinitions.parse(
+                new java.io.StringReader("{\"format\":\"softraced\",\"lights\":{" + json + "}}"));
+        LightDefinitions stateDefs = parseLights.apply("\"m:fire[lit=true]\":{\"intensity\":1},\"m:fire[lit=true,soul=true]\":{\"intensity\":2}");
+        var plainFire = stateDefs.lookup("m:fire", "m:fire[facing=north,lit=true,soul=false]");
+        var soulFire = stateDefs.lookup("m:fire", "m:fire[facing=north,lit=true,soul=true]");
+        check(plainFire != null && plainFire.intensity() == 1f && soulFire != null && soulFire.intensity() == 2f
+                        && stateDefs.lookup("m:fire", "m:fire[facing=north,lit=false,soul=false]") == null,
+                "a state definition matches on the properties it names, most specific first");
+        stateDefs.putAll(parseLights.apply("\"m:fire[lit=true]\":{\"intensity\":3}"));
+        check(stateDefs.lookup("m:fire", "m:fire[facing=north,lit=true,soul=true]").intensity() == 3f,
+                "a user state definition overrides narrower pack definitions");
         System.out.println(fails == 0 ? "ALL PASSED" : fails + " FAILED");
         if (fails > 0) System.exit(1);
     }
