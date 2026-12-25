@@ -82,26 +82,26 @@
     {
       "id": "miniature-shader",
       "name": "CaptTatsu's Miniature Shader",
-      "family": "bsl_family",
-      "glslProfile": "GLSL 120 (BSL-derived, expected)",
-      "ssboAbiStatus": "Expected 0 collisions",
-      "analysisStatus": "UNTESTED",
-      "headlessRuntimeStatus": "UNTESTED",
+      "family": "legacy_glsl120",
+      "glslProfile": "GLSL 120 (program sources under program/*.fsh; no composite stage)",
+      "ssboAbiStatus": "0 collisions; 7 SSBO ABI verified; no composite pass, so the inert hook falls back to world0/world-1/world1 final.fsh",
+      "analysisStatus": "VERIFIED",
+      "headlessRuntimeStatus": "VERIFIED",
       "visualStatus": "UNTESTED",
-      "evidence": "No archive tested yet",
-      "nextStep": "Analyze archive and verify BSL family adapter compatibility"
+      "evidence": "Miniature Shader 2.19 (Modrinth, sha256 5f224e90...) analyzed, adapted with legacy_glsl120 adapter, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (91s), 0 GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes)",
+      "nextStep": "Design a final-pass G-buffer composite adapter for packs without composite stages and validate visual lighting on physical GPU"
     },
     {
       "id": "solas-shader",
       "name": "Solas Shader",
-      "family": "bsl_family",
-      "glslProfile": "GLSL 120 / 330 compatibility (expected)",
-      "ssboAbiStatus": "Unknown until analyzed (check custom images / SSBOs)",
-      "analysisStatus": "UNTESTED",
-      "headlessRuntimeStatus": "UNTESTED",
+      "family": "unknown",
+      "glslProfile": "GLSL 130 + 430 compatibility compute",
+      "ssboAbiStatus": "0 SSBO collisions (custom images floodfill_img, floodfill_img_copy, voxel_img do not overlap Softraced images); generic adapter",
+      "analysisStatus": "VERIFIED",
+      "headlessRuntimeStatus": "VERIFIED",
       "visualStatus": "UNTESTED",
-      "evidence": "No archive tested yet",
-      "nextStep": "Analyze archive, verify collision-free SSBO slots, adapt and test on headless Iris"
+      "evidence": "Solas Shader V3.10 (Modrinth, sha256 4e0bc081...) analyzed as unknown family (no BSL signature), adapted with generic adapter, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (105s), 0 GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes)",
+      "nextStep": "Build a Solas G-buffer composite adapter (SR_COMPAT_COMPOSITE) and validate visual lighting on physical GPU"
     },
     {
       "id": "insanity-shader",
@@ -141,15 +141,15 @@
     },
     {
       "id": "complementary-unbound",
-      "name": "Complementary Unbound r5.x",
+      "name": "Complementary Unbound r5.10.1",
       "family": "complementary_family",
-      "glslProfile": "GLSL 130 / 430 + compute (expected)",
-      "ssboAbiStatus": "Expected bufferObject.3 collision; supported via --remap-ssbo (3->9)",
-      "analysisStatus": "UNTESTED",
-      "headlessRuntimeStatus": "UNTESTED",
+      "glslProfile": "GLSL 130 + 400/430 compatibility",
+      "ssboAbiStatus": "bufferObject.3 collision (player-vertex SSBO, 5376 bytes) relocated to bufferObject.9 with --remap-ssbo; 7 SSBO ABI verified",
+      "analysisStatus": "VERIFIED",
+      "headlessRuntimeStatus": "VERIFIED",
       "visualStatus": "UNTESTED",
-      "evidence": "No archive tested yet (shares Reimagined r5.x codebase)",
-      "nextStep": "Analyze archive, adapt with --remap-ssbo, and run headless Fabric 1.21.11 + Iris test"
+      "evidence": "Complementary Unbound r5.10.1 (Modrinth, sha256 1e0f191d...) analyzed as complementary_family, adapted with --remap-ssbo (3->9), idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (85s), 0 GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes)",
+      "nextStep": "Build Complementary G-buffer composite adapter (SR_COMPAT_COMPOSITE) and validate visual lighting on physical GPU"
     },
     {
       "id": "euphoria-patches",
@@ -191,13 +191,13 @@
       "id": "bliss-shader",
       "name": "Bliss Shader",
       "family": "chocapic_family",
-      "glslProfile": "GLSL 330 / 430 compatibility (expected)",
-      "ssboAbiStatus": "Unknown until analyzed (check custom images / deferred4 slots)",
-      "analysisStatus": "UNTESTED",
-      "headlessRuntimeStatus": "UNTESTED",
+      "glslProfile": "GLSL 120 + 330/430 compatibility compute",
+      "ssboAbiStatus": "0 SSBO collisions (custom images imgBlockData, imgLpv1, imgLpv2, imgVoxelMask do not overlap Softraced images)",
+      "analysisStatus": "VERIFIED",
+      "headlessRuntimeStatus": "VERIFIED",
       "visualStatus": "UNTESTED",
-      "evidence": "No archive tested yet",
-      "nextStep": "Analyze archive, verify Chocapic family detection and deferred4 slot availability"
+      "evidence": "Bliss v2.1.2 Chocapic13 edit (Modrinth, sha256 f41db92a...) analyzed as chocapic_family, adapted, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (93s), 0 GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes)",
+      "nextStep": "Build a Chocapic-family G-buffer composite adapter and validate visual lighting on physical GPU"
     },
     {
       "id": "kappa-shader",
@@ -226,26 +226,26 @@
     {
       "id": "makeup-ultra-fast",
       "name": "MakeUp - Ultra Fast",
-      "family": "chocapic_family",
-      "glslProfile": "GLSL 120 / 130 (expected)",
-      "ssboAbiStatus": "Expected 0 collisions",
-      "analysisStatus": "UNTESTED",
-      "headlessRuntimeStatus": "UNTESTED",
+      "family": "legacy_glsl120",
+      "glslProfile": "GLSL 120",
+      "ssboAbiStatus": "0 collisions; 7 SSBO ABI verified",
+      "analysisStatus": "VERIFIED",
+      "headlessRuntimeStatus": "VERIFIED",
       "visualStatus": "UNTESTED",
-      "evidence": "No archive tested yet",
-      "nextStep": "Analyze archive, verify family detection and mobile-friendly GLSL compatibility"
+      "evidence": "MakeUp - Ultra Fast 9.6b (Modrinth, sha256 c5c864c7...) analyzed as legacy_glsl120, adapted, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (77s), 0 GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes)",
+      "nextStep": "Build a legacy GLSL 120 G-buffer composite adapter and validate visual lighting on physical GPU"
     },
     {
       "id": "photon-shader",
       "name": "Photon Shader",
       "family": "unknown",
-      "glslProfile": "GLSL 430 / 450 + compute (expected)",
-      "ssboAbiStatus": "Unknown until analyzed (modern compute pipeline; check SSBO/deferred4 slots)",
-      "analysisStatus": "UNTESTED",
+      "glslProfile": "GLSL 400/430 compatibility + compute",
+      "ssboAbiStatus": "0 SSBO collisions, but world0/deferred4_a.csh is occupied by Photon's own sky-SH compute (shared vec3[256][9]); Softraced deferred4_a stage collides with it",
+      "analysisStatus": "VERIFIED",
       "headlessRuntimeStatus": "UNTESTED",
       "visualStatus": "UNTESTED",
-      "evidence": "No archive tested yet",
-      "nextStep": "Analyze archive, check for SSBO/deferred4 collisions, design dedicated adapter if needed"
+      "evidence": "Photon v1.4 (Modrinth, sha256 da0929b3...) analyzed as unknown family, adapted with generic adapter, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 but pipeline failed: deferred4_a link error 'Too much shared memory used (36860/32768)' and Iris disabled shaders; Softraced integration was not detected",
+      "nextStep": "Relocate Softraced compute stages away from Photon's deferred4_a sky-SH program (stage-slot remap) and re-test on headless Iris"
     },
     {
       "id": "seus-renewed",

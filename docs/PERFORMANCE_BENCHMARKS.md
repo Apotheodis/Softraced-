@@ -150,3 +150,82 @@ metric only, affected by host load from concurrent runs):
 - Mobile Java launchers (PojavLauncher / Zink / GL4ES) with the new presets:
   `[UNTESTED - requires mobile launcher]`. The presets do not change BASIC, which
   remains the default mode.
+
+## 5. Wave 4: conditional `sr_spatial_res` allocation
+
+`sr_spatial_res` is the full-resolution `rgba32f` intermediate reservoir between
+spatial rounds. Round 1 writes it only when it is not the final round, and only
+round 2 reads it. With one spatial round it is never read or written.
+
+`shaders.properties` is preprocessed with the raw option values, before the
+`Settings.glsl` preset overrides apply, so the allocation gate mirrors those
+overrides explicitly:
+
+```properties
+#if SR_LIGHTING_MODE == 2
+image.sr_res_image = sr_res RGBA RGBA32F FLOAT false true 2.0 1.0
+#if SR_RESTIR_PRESET == 2 || (SR_RESTIR_PRESET != 1 && SR_RESTIR_SPATIAL_ROUNDS > 1)
+image.sr_spatial_res_image = sr_spatial_res RGBA RGBA32F FLOAT false true 1.0 1.0
+#endif
+#endif
+```
+
+- Preset 2 (Photonics Parity) forces 3 rounds, so the image stays allocated.
+- Preset 1 (Mobile / Low-VRAM) forces 1 round, so the image is skipped even if
+  the rounds slider says 2 or 3.
+- Preset 0 (Custom) follows the `SR_RESTIR_SPATIAL_ROUNDS` slider.
+
+`Softraced_restir_b.comp` declares and touches `sr_spatial_res_image` only when
+`SR_RESTIR_SPATIAL_ROUNDS > 1`, using the resolved (preset-overridden) value, so
+the shader and the allocation always agree. Rounds 2 and 3 still compile when
+only one round runs; their unreachable read of the intermediate image now
+returns an empty reservoir instead of referencing the undeclared image.
+
+The injected properties snippet and the Derivative 26.5 standalone patch use the
+same gate, but only when both `SR_RESTIR_PRESET` and `SR_RESTIR_SPATIAL_ROUNDS`
+are visible to that pack's properties preprocessor. Otherwise they keep the
+previous unconditional allocation.
+
+### Verified allocation delta (Iris `run/preprocessed.properties` and patched shader dumps)
+
+| Configuration | Effective spatial rounds | `sr_spatial_res` allocated | Bytes / pixel | 1920x1080 | 1280x720 |
+| --- | --- | --- | --- | --- | --- |
+| BASIC (`SR_LIGHTING_MODE=1`) | n/a | no (unchanged) | 160 | 316.406 MiB | 140.625 MiB |
+| Default ReSTIR, Custom, 1 round | 1 | no (was yes) | 184 (was 200) | 363.867 MiB (was 395.508 MiB) | 161.719 MiB (was 175.781 MiB) |
+| Mobile / Low-VRAM preset | 1 | no (was yes) | 184 (was 200) | 363.867 MiB (was 395.508 MiB) | 161.719 MiB (was 175.781 MiB) |
+| Custom, `SR_RESTIR_SPATIAL_ROUNDS=3` | 3 | yes | 200 | 395.508 MiB | 175.781 MiB |
+| Photonics Parity preset | 3 | yes | 200 | 395.508 MiB | 175.781 MiB |
+
+Savings for every one-round ReSTIR configuration: 16 bytes/pixel, which is
+31.641 MiB at 1920x1080 and 14.062 MiB at 1280x720 (8.0% of the previous
+ReSTIR image budget).
+
+| Run | Exit | Wall | Integration detected | SSBO upload | `sr_spatial_res` in preprocessed properties | Declaration in spatial dumps | Shader compile/link failures |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Fabric 1.21.11 BASIC | 0 | 43 s | yes | 7 buffers, 8220720 bytes | no | no | 0 |
+| Fabric 1.21.11 ReSTIR + Mobile / Low-VRAM | 0 | 89 s | yes | 7 buffers, 8220720 bytes | no | no | 0 |
+| Fabric 1.21.11 ReSTIR + Photonics Parity | 0 | 93 s | yes | 7 buffers, 8220720 bytes | yes | yes | 0 |
+| Fabric 1.21.11 ReSTIR Custom, 3 rounds | 0 | 69 s | yes | 7 buffers, 8220720 bytes | yes | yes | 0 |
+| Fabric 26.3 BASIC | 0 | 53 s | yes | 7 buffers, 8220720 bytes | no | no | 0 |
+| Fabric 26.3 ReSTIR + Mobile / Low-VRAM | 0 | 98 s | yes | 7 buffers, 8220720 bytes | no | no | 0 |
+| Fabric 26.3 ReSTIR + Photonics Parity | 0 | 56 s | yes | 7 buffers, 8220720 bytes | yes | yes (rounds 1 and 2; round 3 does not reference it) | 0 |
+
+All Fabric 26.3 runs logged `Iris 26.3 source-provider injection active`. The
+26.3 logs also contain one startup `Failed to create backend OpenGL` /
+`Couldn't find matching GLX visual` message before the Vulkan backend starts;
+it appears in BASIC as well and is not a shader error.
+
+## 6. Wave 4: lighting changes
+
+- **GI sky occlusion (Roadmap A, opt-in, off by default):**
+  `SR_GI_SKY_OCCLUSION` multiplies the cheap skylight term in `srShadeHit()` by
+  a vertical `srTransmittance()` march of `SR_GI_DISTANCE` blocks. Covered hits
+  lose open-sky indirect light, and skylight that passes through stained glass
+  or water is tinted by that transmittance (Roadmap C coloured transmission).
+  Default off keeps the previous image. Static validation and a headless Fabric
+  1.21.11 ReSTIR run with the option enabled both passed (exit 0, 0 shader
+  compile/link failures); the patched dumps contain the vertical march.
+- **Multi-bounce energy conservation (Roadmap A):** extra GI bounces multiply
+  throughput by `clamp(albedo, 0, 1)`, so a palette albedo above 1 cannot add
+  energy. Multi-bounce remains off by default (`SR_GI_BOUNCES 1`).
+- Visual quality of both changes is `[UNTESTED]` on physical GPUs.

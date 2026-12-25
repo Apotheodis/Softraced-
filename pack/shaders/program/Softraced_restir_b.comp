@@ -12,7 +12,13 @@ ivec2 srPB(ivec2 p) { return p + ivec2(int(screenSize.x), 0); }
 
 #if defined SR_IN_USE && defined SR_RESTIR
 layout (rgba32f) uniform image2D sr_res_image;
+// Allocated only when 2-3 spatial rounds run (shaders.properties); with one round nothing reads or writes it.
+#if SR_RESTIR_SPATIAL_ROUNDS > 1
 layout (rgba32f) uniform image2D sr_spatial_res_image;
+#define SR_SPATIAL_RES_AVAILABLE 1
+#else
+#define SR_SPATIAL_RES_AVAILABLE 0
+#endif
 layout (rgba16f) uniform image2D sr_raw_dir_image;
 uniform sampler2D depthtex1;
 uniform sampler2D colortex3;
@@ -28,13 +34,15 @@ uniform int frameCounter;
 SrReservoir srLoadSpatial(ivec2 p, bool even) {
 #if !(SR_RESTIR_SPATIAL_ROUND - 1) || !(SR_RESTIR_SPATIAL_ROUND - 3)
     return srResLoad(even ? imageLoad(sr_res_image, srPA(p)) : imageLoad(sr_res_image, srPB(p)));
-#else
+#elif SR_SPATIAL_RES_AVAILABLE
     return srResLoad(imageLoad(sr_spatial_res_image, p));
+#else
+    return srResEmpty(); // round 2 never executes with a single spatial round
 #endif
 }
 void srStoreSpatial(ivec2 p, bool even, SrReservoir r, vec3 N) {
 #if (SR_RESTIR_SPATIAL_ROUND - SR_RESTIR_SPATIAL_ROUNDS)
-    #if !(SR_RESTIR_SPATIAL_ROUND - 1)
+    #if !(SR_RESTIR_SPATIAL_ROUND - 1) && SR_SPATIAL_RES_AVAILABLE
         imageStore(sr_spatial_res_image, p, srResStore(r, N));
     #else
         if (even) imageStore(sr_res_image, srPA(p), srResStore(r, N));

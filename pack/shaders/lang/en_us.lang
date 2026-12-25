@@ -567,3 +567,5 @@ option.SR_MOD_TEXTURE_COLORS.comment=Softraced mod: per-face colours and roughne
 option.SR_MOD_BLOCK_UPDATE_SPEED=Block Update Speed
 option.SR_MOD_BLOCK_UPDATE_SPEED.comment=Brick columns rescanned per tick. Higher = block changes show sooner, more CPU.
 option.SR_RESTIR_GI_SPATIAL=ReSTIR GI Spatial Reuse
+option.SR_GI_SKY_OCCLUSION=GI Sky Occlusion
+option.SR_GI_SKY_OCCLUSION.comment=Opt-in. Marches upward from each GI hit to test sky visibility, darkening indirect skylight in caves and under cover and tinting it through stained glass and water. Off keeps the previous unoccluded skylight term.

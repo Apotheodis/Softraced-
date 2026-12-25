@@ -276,7 +276,14 @@ vec3 srShadeHit(SrHit h, vec3 hitPos, SrSky sky, float lightScale) {
 	// No sunlight (Nether, End) means nothing for the shadow ray to attenuate, so don't march it.
 	if (sunNdl > 0.0 && any(greaterThan(sky.sunRadiance, vec3(0.0))))
 		rad += albedo * sky.sunRadiance * sunNdl * srTransmittance(P, P + sky.sunDir * 96.0);
+#ifdef SR_GI_SKY_OCCLUSION
+	// Sky visibility: march straight up from the hit face and attenuate the skylight term by the
+	// transmittance, so caves and covered surfaces stop receiving open-sky indirect light and
+	// skylight arriving through stained glass or water picks up its colour.
+	rad += albedo * srSkyAt(N, sky) * 0.5 * srTransmittance(P, P + vec3(0.0, float(SR_GI_DISTANCE), 0.0));
+#else
 	rad += albedo * srSkyAt(N, sky) * 0.5;                          // cheap skylight term (no sky visibility test)
+#endif
 	// blocklight GI: resampled importance sampling (RIS) over ALL lights in the scene, one shadow ray for the chosen one
 	#ifdef SR_BLOCKLIGHT_GI
 	int n = int(srHeader.y);
@@ -404,7 +411,9 @@ vec3 srGIExtraBounces(SrHit h, vec3 hitPos, SrSky sky, float maxDist, float ligh
 	vec3 throughput = vec3(1.0);
 	for (int bounce = 1; bounce < SR_GI_BOUNCES; bounce++) {
 		vec3 N = normalize(vec3(h.normal));
-		throughput *= srHitAlbedo(h, srHitPaletteId(h), N);
+		// Diffuse reflectance cannot exceed 1; clamping keeps multi-bounce throughput from gaining energy
+		// if a palette entry stores an albedo above 1.
+		throughput *= clamp(srHitAlbedo(h, srHitPaletteId(h), N), vec3(0.0), vec3(1.0));
 		if (bounce > 1) {
 			float survive = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.05, 0.95);
 			if (srRand() >= survive) break;
