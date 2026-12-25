@@ -11,6 +11,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Pseudo
 @Mixin(targets = "net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer", remap = false)
 abstract class SodiumWorldRendererMixin {
+    /** MC 26.3+ / Sodium 0.9.4+: runs per frame outside any active RenderPass before terrain drawing. */
+    @Inject(method = "prepareChunkRendering", at = @At("HEAD"), remap = false, require = 0)
+    private void softraced$beforeChunkRendering(CallbackInfo ci) {
+        SodiumRenderHook.onTerrainLayer();
+    }
+
+    /** MC 1.21.x / Sodium 0.8.x: runs before terrain layer drawing (deferred on 26.3+ if a RenderPass is open). */
     @Inject(method = "drawChunkLayer", at = @At("HEAD"), remap = false, require = 0)
     private void softraced$beforeTerrainLayer(CallbackInfo ci) {
         SodiumRenderHook.onTerrainLayer();

@@ -1,6 +1,7 @@
 package dev.softraced.iris;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.frontend.FrontendCommandEncoder;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.gl.buffer.ShaderStorageBuffer;
 import net.irisshaders.iris.gl.buffer.ShaderStorageBufferHolder;
@@ -20,6 +21,19 @@ import java.nio.ByteBuffer;
  */
 public final class IrisBridge {
     private IrisBridge() {}
+
+    /**
+     * Returns true when RenderPearl's command encoder can accept buffer writes right now.
+     * Both Vulkan and OpenGL RenderPearl backends reject {@code writeToBuffer} while a
+     * {@code RenderPass} is open ({@link FrontendCommandEncoder#isInRenderPass()}).
+     */
+    public static boolean canWriteNow() {
+        if (!RenderSystem.isOnRenderThread()) return false;
+        var device = RenderSystem.tryGetDevice();
+        if (device == null) return false;
+        var encoder = device.createCommandEncoder();
+        return !(encoder instanceof FrontendCommandEncoder frontend) || !frontend.isInRenderPass();
+    }
 
     /** The pack's SSBO holder, or null when no shader pack (or no pack with bufferObjects) is active. */
     public static ShaderStorageBufferHolder holder() {
