@@ -9,9 +9,10 @@
   "environment": "client",
   "mixins": ["softraced.iris.mixins.json", "softraced.sodium12111.mixins.json"],
   "entrypoints": {
-    "client": ["dev.softraced.client.SoftracedClient"]
+    "client": ["dev.softraced.client.SoftracedClient"],
+    "modmenu": ["dev.softraced.client.ModMenuIntegration"]
   },
-  "suggests": {},
+  "suggests": { "modmenu": "*" },
   "depends": {
     "fabricloader": ">=${loader_version}",
     "minecraft": "${minecraft_requirement}",

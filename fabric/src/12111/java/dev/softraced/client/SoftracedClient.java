@@ -60,6 +60,7 @@ public final class SoftracedClient implements ClientModInitializer {
         INSTANCE = this;
         SodiumRenderHook.install(() -> { if (INSTANCE != null) INSTANCE.uploader.uploadPending(); });
         configDir = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir();
+        loadExpandedConfig();
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(
             ClientCommandManager.literal("softraced")
@@ -76,7 +77,7 @@ public final class SoftracedClient implements ClientModInitializer {
                     .executes(source -> export(engine.config.exportRadius))
                     .then(ClientCommandManager.argument("radius", IntegerArgumentType.integer(1, 127))
                         .executes(source -> export(IntegerArgumentType.getInteger(source, "radius")))))));
-        LOG.info("Softraced Minecraft 1.21.11 foundation initialized");
+        if (dev.softraced.config.SoftracedConfig.active().showStartupBanner) LOG.info("Softraced Minecraft 1.21.11 foundation initialized");
     }
 
     private static final class Level implements WorldView {
@@ -256,6 +257,22 @@ public final class SoftracedClient implements ClientModInitializer {
             return;
         }
         ensureConfig();
+        if (!dev.softraced.config.SoftracedConfig.active().enabled) {
+            // Master toggle off: publish an inactive scene so the shader stops tracing, then stay idle.
+            if (worker.isRunning()) worker.stop();
+            engine.setAsyncSnapshotProcessing(false);
+            if (worker.tryLock()) {
+                try { engine.scene.enabled = false; } finally { worker.unlock(); }
+            }
+            if (integrationReady) {
+                if (worker.tryLock()) {
+                    try { uploader.publishInactiveScene(engine); } finally { worker.unlock(); }
+                }
+                uploader.tick(engine);
+            }
+            return;
+        }
+        uploader.clearInactiveScenePublished();
         String activePack = PackFiles.currentPackName();
         if (activePack == null) {
             integrationReady = false;
@@ -359,14 +376,48 @@ public final class SoftracedClient implements ClientModInitializer {
         try {
             if (Files.isRegularFile(file)) {
                 try (Reader reader = Files.newBufferedReader(file)) { engine.setConfig(reader); }
-            } else {
-                Files.writeString(file, engine.config.toJson());
             }
+            loadExpandedConfig();
+            if (!Files.isRegularFile(file) || !jsonHasExpandedKeys(file))
+                dev.softraced.config.SoftracedConfig.save(file, engine.config, dev.softraced.config.SoftracedConfig.active());
         } catch (IOException | RuntimeException e) {
             LOG.warn("Could not read softraced.json", e);
         }
+        loadExpandedConfig();
         engine.loadMaterials(readConfigFile("softraced_materials.json"));
         loadAllModels();
+    }
+
+
+    private void loadExpandedConfig() {
+        dev.softraced.config.SoftracedConfig.setActive(dev.softraced.config.SoftracedConfig.load(configDir.resolve("softraced.json")));
+        dev.softraced.core.SrTaskPool.shared().applyConfiguredWorkerLimit();
+    }
+
+    private static boolean jsonHasExpandedKeys(Path file) {
+        try {
+            var root = com.google.gson.JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8));
+            return !root.isJsonObject() || root.getAsJsonObject().has("schemaVersion");
+        } catch (IOException | RuntimeException e) { return true; }
+    }
+
+    private void saveExpandedSettings(dev.softraced.config.ConfigMenuModel model) {
+        boolean restart;
+        worker.lock();
+        try {
+            boolean beforeEmissive = dev.softraced.config.SoftracedConfig.active().emissiveBlockSync;
+            boolean beforeTranslucent = dev.softraced.config.SoftracedConfig.active().translucentBlockSync;
+            restart = engine.applySettings(model.legacy);
+            dev.softraced.config.SoftracedConfig.setActive(model.expanded);
+            if (beforeEmissive != model.expanded.emissiveBlockSync || beforeTranslucent != model.expanded.translucentBlockSync) {
+                engine.resetWorld();
+                uploader.invalidate();
+            }
+        } finally { worker.unlock(); }
+        dev.softraced.core.SrTaskPool.shared().applyConfiguredWorkerLimit();
+        try { dev.softraced.config.SoftracedConfig.save(configDir.resolve("softraced.json"), engine.config, dev.softraced.config.SoftracedConfig.active()); }
+        catch (IOException e) { LOG.warn("Could not save softraced.json", e); }
+        if (restart) say("Window size changes after restart");
     }
 
     private void loadAllModels() {
@@ -397,10 +448,13 @@ public final class SoftracedClient implements ClientModInitializer {
         } catch (Throwable t) { keyWasDown = false; }
     }
 
+    /** Used by the Mod Menu integration ("Configure" button). */
+    static Screen openSettings(Screen parent) { return INSTANCE == null ? parent : INSTANCE.settingsScreen(parent); }
+
     private Screen settingsScreen(Screen parent) {
         ensureConfig();
-        return new SettingsScreen(parent, new SettingsModel(engine.config, SrLayout.wide(), engine.packControlled()),
-            this::saveSettings, packStatus());
+        return new SoftracedConfigScreen(parent, new dev.softraced.config.ConfigMenuModel(engine.config, dev.softraced.config.SoftracedConfig.active(), engine.packControlled()),
+            this::saveExpandedSettings, packStatus());
     }
 
     private void refreshPackOptions(boolean force) {
@@ -423,7 +477,7 @@ public final class SoftracedClient implements ClientModInitializer {
         boolean restart;
         try { restart = model.apply(engine); }
         finally { worker.unlock(); }
-        try { Files.writeString(configDir.resolve("softraced.json"), model.json()); }
+        try { dev.softraced.config.SoftracedConfig.save(configDir.resolve("softraced.json"), engine.config, dev.softraced.config.SoftracedConfig.active()); }
         catch (IOException e) { LOG.warn("Could not save softraced.json", e); }
         if (restart) say("Window size changes after restart");
     }

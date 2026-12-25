@@ -57,7 +57,8 @@ abstract class IrisShaderSourceProviderMixin263 {
             CallbackInfo ci
     ) {
         Function<AbsolutePackPath, String> current = sourceProvider;
-        if (current != null) {
+        dev.softraced.config.SoftracedConfig.ensureLoaded();
+        if (current != null && dev.softraced.config.SoftracedConfig.active().allowSourceProviderInjection) {
             sourceProvider = IrisShaderSourceRewriter263.wrap(current);
         }
     }
