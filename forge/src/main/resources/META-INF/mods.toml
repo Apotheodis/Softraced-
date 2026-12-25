@@ -6,6 +6,8 @@ license="LGPL-3.0-only"
 modId="${mod_id}"
 version="${mod_version}"
 displayName="Softraced"
+logoFile="assets/softraced/icon.png"
+logoBlur=false
 authors="Softraced contributors"
 description='''
 Experimental client-side voxel scene data and lighting integration for compatible Oculus/Iris shader packs.
@@ -50,3 +52,4 @@ links=[
     "softraced.sources=https://gitlab.com/leonardo.devrkart/softraced"
 ]
 sources="https://gitlab.com/leonardo.devrkart/softraced"
+

@@ -8,6 +8,7 @@
     "Softraced contributors"
   ],
   "license": "LGPL-3.0-only",
+  "icon": "assets/softraced/icon.png",
   "environment": "client",
   "mixins": [
     "softraced.iris.mixins.json",
@@ -33,3 +34,4 @@
     "java": ">=${java_version}"
   }
 }
+

@@ -52,16 +52,35 @@ bool srLightCastsShadow(int slot, SrLight l) {
 }
 
 // Unshadowed radiance reaching `pos` from light `l` (without the N.L term). 0 outside the light's range.
+// Early-out distance culling skips sqrt/division and negligible tail contributions outside effective range.
 vec3 srLightIrradiance(SrLight l, vec3 pos, out vec3 dir, out float dist) {
+	float intensity = l.colorIntensity.a;
+	if (intensity <= 0.0) {
+		dir = vec3(0.0, 1.0, 0.0);
+		dist = 0.0;
+		return vec3(0.0);
+	}
+	float R = srLightRange(intensity);
 	vec3 d = l.posRadius.xyz - pos;
 	float d2 = dot(d, d);
+	float R2 = R * R;
+	if (d2 >= R2) {
+		dir = vec3(0.0, 1.0, 0.0);
+		dist = R;
+		return vec3(0.0);
+	}
+	float x = d2 / R2;
+	float window = 1.0 - x * x;
+	float r = max(l.posRadius.w, 0.3);
+	float atten = intensity * SR_LIGHT_UNIT * window * window / (d2 + r * r);
+	if (atten < 1e-5) {
+		dir = vec3(0.0, 1.0, 0.0);
+		dist = R;
+		return vec3(0.0);
+	}
 	dist = sqrt(d2);
 	dir = d / max(dist, 1e-4);
-	float R = srLightRange(l.colorIntensity.a);
-	float x = d2 / (R * R);
-	float window = clamp(1.0 - x * x, 0.0, 1.0);
-	float r = max(l.posRadius.w, 0.3);
-	return l.colorIntensity.rgb * (l.colorIntensity.a * SR_LIGHT_UNIT * window * window / (d2 + r * r));
+	return l.colorIntensity.rgb * atten;
 }
 
 
@@ -276,7 +295,14 @@ vec3 srShadeHit(SrHit h, vec3 hitPos, SrSky sky, float lightScale) {
 	// No sunlight (Nether, End) means nothing for the shadow ray to attenuate, so don't march it.
 	if (sunNdl > 0.0 && any(greaterThan(sky.sunRadiance, vec3(0.0))))
 		rad += albedo * sky.sunRadiance * sunNdl * srTransmittance(P, P + sky.sunDir * 96.0);
+#ifdef SR_GI_SKY_OCCLUSION
+	// Sky visibility: march straight up from the hit face and attenuate the skylight term by the
+	// transmittance, so caves and covered surfaces stop receiving open-sky indirect light and
+	// skylight arriving through stained glass or water picks up its colour.
+	rad += albedo * srSkyAt(N, sky) * 0.5 * srTransmittance(P, P + vec3(0.0, float(SR_GI_DISTANCE), 0.0));
+#else
 	rad += albedo * srSkyAt(N, sky) * 0.5;                          // cheap skylight term (no sky visibility test)
+#endif
 	// blocklight GI: resampled importance sampling (RIS) over ALL lights in the scene, one shadow ray for the chosen one
 	#ifdef SR_BLOCKLIGHT_GI
 	int n = int(srHeader.y);
@@ -290,8 +316,7 @@ vec3 srShadeHit(SrHit h, vec3 hitPos, SrSky sky, float lightScale) {
 			float proposalPdf;
 			int i = srSampleLight(proposalPdf);
 			if (i < 0 || proposalPdf <= 0.0) continue;
-			vec3 d; float ds;
-			vec3 ec = srLightIrradiance(srLights[i], P, d, ds) * max(dot(N, d), 0.0);
+			vec3 d; float ds;			vec3 ec = srLightIrradiance(srLights[i], P, d, ds) * max(dot(N, d), 0.0);
 			float pc = (ec.r + ec.g + ec.b) / proposalPdf;
 			if (pc <= 0.0) continue;
 			sumP += pc;
@@ -404,7 +429,9 @@ vec3 srGIExtraBounces(SrHit h, vec3 hitPos, SrSky sky, float maxDist, float ligh
 	vec3 throughput = vec3(1.0);
 	for (int bounce = 1; bounce < SR_GI_BOUNCES; bounce++) {
 		vec3 N = normalize(vec3(h.normal));
-		throughput *= srHitAlbedo(h, srHitPaletteId(h), N);
+		// Diffuse reflectance cannot exceed 1; clamping keeps multi-bounce throughput from gaining energy
+		// if a palette entry stores an albedo above 1.
+		throughput *= clamp(srHitAlbedo(h, srHitPaletteId(h), N), vec3(0.0), vec3(1.0));
 		if (bounce > 1) {
 			float survive = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.05, 0.95);
 			if (srRand() >= survive) break;
@@ -465,3 +492,4 @@ vec3 srGIN(vec3 pos, vec3 N, vec3 Ng, SrSky sky, float maxDist, float lightScale
 }
 vec3 srGI(vec3 pos, vec3 N, SrSky sky, float maxDist, float lightScale) { return srGIN(pos, N, N, sky, maxDist, lightScale); }
 #endif
+
