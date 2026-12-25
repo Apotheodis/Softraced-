@@ -238,3 +238,102 @@ the same native JSON format.
 - [x] Headless Minecraft client smoke tests passed for all five targets, including single-player world entry.
 - [x] Fabric 1.21.11 loaded the bundled Softraced shader pack with Iris 1.10.8 and Sodium 0.8.x. Iris selected the pack and created the Overworld pipeline without shader preprocessor or shader compilation errors.
 - [ ] Validate rendered image quality, GPU timings, and stability on physical desktop GPUs and on MobileGL/MobileGlues devices. The CI renderer is Mesa llvmpipe software rendering and is not a substitute for target-device validation.
+
+
+## 10. Lighting improvements: next engineering priorities
+
+Development direction for lighting quality. Existing checked items in sections
+2–6 remain the baseline; none of the items below is complete until rendered
+image and temporal-stability validation passes on real hardware.
+
+### A. Global illumination
+
+- [ ] Improve multi-bounce light transport.
+- [ ] Improve colored indirect illumination.
+- [ ] Improve emissive-light sampling.
+- [ ] Reduce GI noise and light leaks.
+- [ ] Improve ReSTIR temporal and spatial reuse.
+
+### B. Shadows and ambient occlusion
+
+- [ ] More accurate contact shadows.
+- [ ] Better partial-block shadows.
+- [ ] Improved translucent and colored shadows.
+- [ ] More stable temporal AO.
+- [ ] Better fine-detail preservation.
+
+### C. Reflections and transparency
+
+- [ ] Better water reflections and refraction.
+- [ ] Colored glass light transmission.
+- [ ] Improved water caustics.
+- [ ] More accurate Fresnel effects.
+- [ ] Better reflective material handling.
+
+### D. Emissive and dynamic lighting
+
+- [ ] Stronger emissive surface integration.
+- [ ] More accurate colored block lighting.
+- [ ] Improved handheld and enchantment lighting.
+- [ ] Animated and modded light sources.
+- [ ] Better light-source importance sampling.
+
+### E. Atmospheric effects
+
+- [ ] Volumetric lighting integration.
+- [ ] Better light scattering.
+- [ ] Improved fog illumination.
+- [ ] Better integration with existing shaderpack atmosphere.
+
+## 11. Performance engineering priorities
+
+Prioritize these optimizations without sacrificing the lighting algorithms:
+
+1. [ ] Adaptive GI resolution based on GPU timing. Opt-in 0.5x/0.75x GI receiver scales exist (section 7); driving the scale from measured GPU pass time is still open.
+2. [ ] GPU pass-level profiling and bottleneck identification. Pass-timing adapters exist for every loader (section 7); collecting and analysing real device captures is still open.
+3. [ ] Reduce unnecessary voxel traversal.
+4. [ ] Improve spatial reservoir reuse without introducing estimator bias.
+5. [ ] Reduce GPU buffer transfers and synchronization.
+6. [ ] Improve asynchronous CPU scene preparation.
+7. [ ] Tune worker scheduling for low-core mobile processors.
+8. [ ] Reduce temporal-history memory requirements where possible.
+
+### Photonics-level ReSTIR parity configuration
+
+The parity documentation (`docs/PHOTONICS_FEATURE_PARITY.md`) identifies a
+high-quality configuration with 32 candidates, three spatial reuse rounds,
+five neighbors per round, and five SVGF iterations. It remains opt-in pending
+GPU profiling and visual validation.
+
+- [ ] Investigate adaptive allocation and mobile-specific alternatives for the
+  extra full-resolution reservoir buffer, which can consume approximately
+  31.6 MiB at 1080p, before making this configuration the default.
+
+## 12. Softraced Compatibility Engine architecture
+
+Recommended development architecture for integrating Softraced into existing
+Iris/Oculus/Vitrail shaderpacks (see `docs/SHADERPACK_INJECTION_ARCHITECTURE.md`):
+
+1. **Shaderpack detection:** identify format, version, pipeline and capabilities.
+2. **Compatibility analysis:** GLSL parsing, resource discovery and ABI inspection.
+3. Two parallel adaptation paths:
+   - **Automatic injection:** known pipeline adapters and runtime source transformations.
+   - **Patch engine:** versioned manifests and isolated shaderpack patches.
+4. **ABI and rendering validation:** seven SSBOs, shader compilation, pass ordering and lighting activation.
+5. **Target: compatible Softraced shaderpack:** original rendering preserved, Softraced lighting integrated.
+
+## 13. Next execution priorities
+
+Recommended order:
+
+1. [ ] Fix the Sildur properties-injection problem.
+2. [ ] Retest PR #157 with actual SSBO upload assertions.
+3. [ ] Diagnose the Iris 26.3 runtime timeout in PR #151.
+4. [ ] Extend automatic source transformations to additional shaderpack families.
+5. [ ] Implement reusable pipeline adapters.
+6. [ ] Expand the compatibility matrix across the original 24 shaderpack targets.
+7. [ ] Validate visual output and stability separately from successful compilation.
+
+Successful compilation or a headless world-entry smoke test is not visual
+compatibility proof. No shaderpack is newly certified as visually compatible
+by this roadmap update.
