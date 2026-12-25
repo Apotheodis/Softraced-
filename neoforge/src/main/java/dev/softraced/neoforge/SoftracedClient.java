@@ -124,7 +124,10 @@ final class SoftracedClient {
             var chunk = level.getChunk(chunkX, chunkZ);
             var section = chunk.getSection(level.getSectionIndex(sectionY << 4));
             net.minecraft.world.level.chunk.PalettedContainer<BlockState> states = section.getStates().copy();
-            states.getAll(state -> { descriptions.computeIfAbsent(state, describer); });
+            // Visit palette entries only. getAll() walks all 4096 cells; maybeHas() returns true without
+            // visiting anything for a global palette, and only that case needs the full walk.
+            if (states.maybeHas(state -> { descriptions.computeIfAbsent(state, describer); return false; }))
+                states.getAll(state -> { descriptions.computeIfAbsent(state, describer); });
             SectionCopy copied = new SectionCopy(states, section.hasOnlyAir());
             sectionCopies.put(key, copied);
             return copied;
