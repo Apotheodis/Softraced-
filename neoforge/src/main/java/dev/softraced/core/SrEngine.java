@@ -228,7 +228,7 @@ public final class SrEngine {
             SrLayout.setWide(config.wideWindow);
             grid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
             cache.clear(); snapshotDescriptions.clear(); snapshotInfoCache.clear(); preparedGeometryCache.clear(); pendingSnapshots.clear(); pendingCaptures.clear(); snapshotGeneration++;
-            worldLights.clear(); litColumns.clear(); scanCursor = 0; colActive = new boolean[0];
+            worldLights.clear(); litColumns.clear(); scanCursor = 0; colActive = new boolean[0]; colSwept = new boolean[0]; colHookDirty = new boolean[0]; hookDirtyColumns = 0;
         }
     }
 
@@ -277,7 +277,7 @@ public final class SrEngine {
 
     public void resetWorld() {
         cache.clear(); snapshotDescriptions.clear(); snapshotInfoCache.clear(); pendingSnapshots.clear(); pendingCaptures.clear(); snapshotGeneration++;
-        worldLights.clear(); litColumns.clear(); grid.clear(); grid.shapes.clear(); scanCursor = 0; colActive = new boolean[0];
+        worldLights.clear(); litColumns.clear(); grid.clear(); grid.shapes.clear(); scanCursor = 0; colActive = new boolean[0]; colSwept = new boolean[0]; colHookDirty = new boolean[0]; hookDirtyColumns = 0;
         scene.clearLights();
     }
 
@@ -288,6 +288,12 @@ public final class SrEngine {
 
     // ------------------------------------------------------------------ per tick
     public void tick(WorldView world, PlayerView p) {
+        if (world != null) {
+            boolean dimensionChanged = dimension.update(world.dimensionKey(), world.minY(), world.maxYExclusive(),
+                    world.hasSkyLight(), world.hasCeiling(), world.ambientLight());
+            if (dimensionChanged && lastDimensionSeen) onWorldChanged();
+            lastDimensionSeen = true;
+        }
         int ox = Math.floorDiv((int) Math.floor(p.x()) - SrLayout.WINDOW_X / 2, 8) * 8;
         int oz = Math.floorDiv((int) Math.floor(p.z()) - SrLayout.WINDOW_Z / 2, 8) * 8;
         int oy = chooseOriginY(world, p.eyeY());
@@ -297,6 +303,8 @@ public final class SrEngine {
             // Snapshots captured for the previous window cannot be committed into the shifted grid.
             pendingSnapshots.clear(); pendingCaptures.clear(); snapshotGeneration++;
             colActive = new boolean[columns()];
+            colSwept = new boolean[columns()];
+            colHookDirty = new boolean[columns()]; hookDirtyColumns = 0;
             scene.assign(List.of()); scanCursor = 0; tickCounter = 0;
         }
         int scanBudget = config.effScanColumns(SrLayout.wide());
@@ -304,16 +312,44 @@ public final class SrEngine {
         boolean limited = rad < SrLayout.WINDOW_X / 2;                      // trace area smaller than the voxel window
         int cols = columns(), wcols = SrLayout.WINDOW_X / 8, px = (int) Math.floor(p.x()), pz = (int) Math.floor(p.z());
         if (colActive.length != cols) colActive = new boolean[cols];
+        if (colSwept.length != cols) colSwept = new boolean[cols];
+        if (colHookDirty.length != cols) { colHookDirty = new boolean[cols]; hookDirtyColumns = 0; }
         int scanned = 0, visited = 0;
         long scanStarted = System.nanoTime();
+        applyHookDirtySections();
+        // Immediate dirty-section notifications (Minecraft/Sodium hooks) are rescanned first, nearest to the
+        // camera, within the same per-tick column and time budget. The periodic sweep below remains the fallback.
+        while (hookDirtyColumns > 0 && scanned < scanBudget
+                && (scanned == 0 || System.nanoTime() - scanStarted < config.scanBudgetNanos())) {
+            int col = SrSectionPriority.nearestUnswept(null, colHookDirty, cols, wcols, ox, oz, px, pz);
+            if (col < 0) { java.util.Arrays.fill(colHookDirty, false); hookDirtyColumns = 0; break; }
+            int cx = ox + (col % wcols) * 8, cz = oz + (col / wcols) * 8;
+            if (limited && Math.max(Math.abs(cx + 4 - px), Math.abs(cz + 4 - pz)) > rad) {
+                colHookDirty[col] = false; hookDirtyColumns--;
+                continue;
+            }
+            if (pendingSnapshots.size() + pendingCaptures.size() >= MAX_PENDING_SNAPSHOTS) {
+                if (asyncSnapshotProcessing) break;
+                processPendingSnapshots();
+            }
+            colHookDirty[col] = false; hookDirtyColumns--;
+            scanned++;
+            captureColumn(world, cx, cz);
+            colActive[col] = true;
+        }
         while (scanned < scanBudget && visited < cols
                 && (scanned == 0 || System.nanoTime() - scanStarted < config.scanBudgetNanos())) {                    // out-of-area columns do not use up the scan budget
             // Inspect the next column without consuming it. Out-of-area columns can still be
             // retired under backpressure; in-area columns are deferred without cursor loss.
-            int col = scanCursor % cols;
+            // Camera-distance priority: within one sweep, extract the nearest column that has
+            // not been visited yet. Per-frame budget is scanBudget plus the existing time cap.
+            if (SrSectionPriority.allSwept(colSwept, cols)) java.util.Arrays.fill(colSwept, false);
+            int col = SrSectionPriority.nearestUnswept(colSwept, null, cols, wcols, ox, oz, px, pz);
+            if (col < 0) break;
             int cx = ox + (col % wcols) * 8, cz = oz + (col / wcols) * 8;
             if (limited && Math.max(Math.abs(cx + 4 - px), Math.abs(cz + 4 - pz)) > rad) {
                 visited++;
+                colSwept[col] = true;
                 scanCursor++;
                 if (colActive[col]) {
                     pendingSnapshots.removeIf(snapshot -> snapshot.blockX() == cx && snapshot.blockZ() == cz);
@@ -328,25 +364,9 @@ public final class SrEngine {
                 processPendingSnapshots();
             }
             visited++;
+            colSwept[col] = true;
             scanCursor++;
-            int top = Math.min(grid.originY() + SrLayout.WINDOW_Y, world.maxYExclusive());
-            long captureStarted = System.nanoTime();
-            WorldView workerView = asyncSnapshotProcessing
-                    ? world.copyForWorker(cx, cz, grid.originY(), top, bigModels > 0,
-                            state -> snapshotDescriptions.computeIfAbsent(state, world::describe)) : null;
-            snapshotCaptureNanosThisTick.addAndGet(System.nanoTime() - captureStarted);
-            if (pendingSnapshots.isEmpty() && pendingCaptures.isEmpty()) pendingSnapshotBatchStartedNanos = captureStarted;
-            if (workerView != null) {
-                if (PALETTE_COPY_LOGGED.compareAndSet(false, true)) LOG.log(System.Logger.Level.INFO, "Softraced immutable section palette copy active");
-                pendingCaptures.addLast(new PendingCapture(workerView, cx, cz, grid.originY(), top, snapshotGeneration, bigModels > 0));
-            } else {
-                long synchronousCaptureStarted = System.nanoTime();
-                ColumnSnapshot snapshot = ColumnSnapshot.capture(world, cx, cz, grid.originY(), top,
-                        snapshotDescriptions, snapshotGeneration, bigModels > 0);
-                snapshotCaptureNanosThisTick.addAndGet(System.nanoTime() - synchronousCaptureStarted);
-                pendingSnapshots.addLast(snapshot);
-            }
-            snapshotQueueHighWater.accumulateAndGet(pendingSnapshots.size() + pendingCaptures.size(), Math::max);
+            captureColumn(world, cx, cz);
             colActive[col] = true;
             scanned++;
         }
@@ -395,6 +415,87 @@ public final class SrEngine {
     }
 
     private boolean[] colActive = new boolean[0];
+    private boolean[] colSwept = new boolean[0];
+    public final SrDimensionProfile dimension = new SrDimensionProfile();
+    private boolean lastDimensionSeen;
+
+    /** Applies live dimension bounds and sky flags. Returns true when the dimension key changed. */
+    public boolean applyDimension(WorldView world) {
+        if (world == null) return false;
+        boolean changed = dimension.update(world.dimensionKey(), world.minY(), world.maxYExclusive(),
+                world.hasSkyLight(), world.hasCeiling(), world.ambientLight());
+        if (changed && !dimension.key().isEmpty()) {
+            // Caller may already have reset on ClientLevel identity change; resetting again is safe.
+            onWorldChanged();
+        }
+        return changed;
+    }
+
+    /** Captures one 8x8 column snapshot (worker-side palette copy when async processing is active). */
+    private void captureColumn(WorldView world, int cx, int cz) {
+        int top = Math.min(grid.originY() + SrLayout.WINDOW_Y, world.maxYExclusive());
+        top = Math.min(top, Math.max(world.minY(), dimension.maxYExclusive() == 0 ? world.maxYExclusive() : dimension.maxYExclusive()));
+        long captureStarted = System.nanoTime();
+        WorldView workerView = asyncSnapshotProcessing
+                ? world.copyForWorker(cx, cz, grid.originY(), top, bigModels > 0,
+                        state -> snapshotDescriptions.computeIfAbsent(state, world::describe)) : null;
+        snapshotCaptureNanosThisTick.addAndGet(System.nanoTime() - captureStarted);
+        if (pendingSnapshots.isEmpty() && pendingCaptures.isEmpty()) pendingSnapshotBatchStartedNanos = captureStarted;
+        if (workerView != null) {
+            if (PALETTE_COPY_LOGGED.compareAndSet(false, true)) LOG.log(System.Logger.Level.INFO, "Softraced immutable section palette copy active");
+            pendingCaptures.addLast(new PendingCapture(workerView, cx, cz, grid.originY(), top, snapshotGeneration, bigModels > 0));
+        } else {
+            long synchronousCaptureStarted = System.nanoTime();
+            ColumnSnapshot snapshot = ColumnSnapshot.capture(world, cx, cz, grid.originY(), top,
+                    snapshotDescriptions, snapshotGeneration, bigModels > 0);
+            snapshotCaptureNanosThisTick.addAndGet(System.nanoTime() - synchronousCaptureStarted);
+            pendingSnapshots.addLast(snapshot);
+        }
+        snapshotQueueHighWater.accumulateAndGet(pendingSnapshots.size() + pendingCaptures.size(), Math::max);
+    }
+
+    // Columns flagged by hook notifications since they were last rescanned.
+    private boolean[] colHookDirty = new boolean[0];
+    private int hookDirtyColumns;
+    private long hookRescannedColumns;
+
+    /** Number of column rescans triggered by Minecraft/Sodium dirty-section hooks. */
+    public long hookRescannedColumns() { return hookRescannedColumns; }
+
+    /**
+     * Drains queued hook notifications into per-column dirty flags. Each dirty 16-wide section marks the
+     * 8x8 columns it overlaps plus a one-column (8 block) halo, because light and shape edges cross columns.
+     * Caller holds the engine lock (client tick).
+     */
+    public int applyHookDirtySections() {
+        int cols = columns(), wcols = SrLayout.WINDOW_X / 8;
+        if (colHookDirty.length != cols) { colHookDirty = new boolean[cols]; hookDirtyColumns = 0; }
+        if (SrHookRouter.consumeOverflow()) {
+            for (int c = 0; c < cols; c++) colHookDirty[c] = true;
+            hookDirtyColumns = cols;
+            while (SrHookRouter.pollSection() != null) { /* overflow already covers every column */ }
+            return cols;
+        }
+        int ox = grid.originX(), oz = grid.originZ(), oy = grid.originY();
+        int marked = 0;
+        Long key;
+        while ((key = SrHookRouter.pollSection()) != null) {
+            long k = key;
+            int sx = SrHookRouter.unpackX(k) << 4, sy = SrHookRouter.unpackY(k) << 4, sz = SrHookRouter.unpackZ(k) << 4;
+            if (sy + 16 <= oy - 8 || sy >= oy + SrLayout.WINDOW_Y + 8) continue;
+            int cx0 = Math.floorDiv(sx - 8 - ox, 8), cx1 = Math.floorDiv(sx + 16 + 7 - ox, 8);
+            int cz0 = Math.floorDiv(sz - 8 - oz, 8), cz1 = Math.floorDiv(sz + 16 + 7 - oz, 8);
+            if (cx1 < 0 || cz1 < 0 || cx0 >= wcols || cz0 >= SrLayout.WINDOW_Z / 8) continue;
+            cx0 = Math.max(cx0, 0); cz0 = Math.max(cz0, 0);
+            cx1 = Math.min(cx1, wcols - 1); cz1 = Math.min(cz1, SrLayout.WINDOW_Z / 8 - 1);
+            for (int z = cz0; z <= cz1; z++) for (int x = cx0; x <= cx1; x++) {
+                int col = z * wcols + x;
+                if (!colHookDirty[col]) { colHookDirty[col] = true; hookDirtyColumns++; marked++; }
+            }
+        }
+        hookRescannedColumns += marked;
+        return marked;
+    }
 
     /** Empties a brick column that left the trace area (and forgets its lights). */
     private void clearColumn(int bx, int bz) {

@@ -58,4 +58,48 @@ final class NeoForgeCompat {
     private static <T extends Comparable<T>> String valueName(Property<T> p, Comparable<?> v) {
         return p.getName((T) v);
     }
+
+    static String dimensionKey(ClientLevel level) {
+        return level.dimension().location().toString();
+    }
+
+    static int chunkX(net.minecraft.world.level.ChunkPos pos) { return pos.x; }
+    static int chunkZ(net.minecraft.world.level.ChunkPos pos) { return pos.z; }
+
+    /** Average sRGB colour of the baked particle sprite's first frame, or -1 when unavailable. */
+    static int particleSpriteAverage(BlockState state, ClientLevel level, BlockPos pos) {
+        try {
+            var sprite = Minecraft.getInstance().getBlockRenderer().getBlockModelShaper().getParticleIcon(state);
+            if (sprite == null) return -1;
+            var image = sprite.contents().getOriginalImage();
+            if (image == null) return -1;
+            int w = image.getWidth(), h = image.getHeight();
+            if (w <= 0 || h <= 0) return -1;
+            int n = Math.min(w, h);
+            double r = 0, g = 0, b = 0, a = 0;
+            for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+                int px = image.getPixelRGBA(x, y);          // NativeImage stores ABGR on 1.21.1
+                double al = ((px >>> 24) & 255) / 255.0;
+                r += (px & 255) * al;
+                g += ((px >> 8) & 255) * al;
+                b += ((px >> 16) & 255) * al;
+                a += al;
+            }
+            if (a < n * n * 0.2) return -1;
+            return (Math.round((float) (r / a)) << 16) | (Math.round((float) (g / a)) << 8) | Math.round((float) (b / a));
+        } catch (RuntimeException | LinkageError ignored) {
+            return -1;
+        }
+    }
+
+    /** BlockColors tint (0xRRGGBB) or -1 when the block has no tint. */
+    static int blockTint(BlockState state, ClientLevel level, BlockPos pos) {
+        try {
+            var colors = Minecraft.getInstance().getBlockColors();
+            int tint = level != null && pos != null ? colors.getColor(state, level, pos, 0) : colors.getColor(state, null, null, 0);
+            return tint < 0 ? -1 : tint & 0xFFFFFF;
+        } catch (RuntimeException | LinkageError ignored) {
+            return -1;
+        }
+    }
 }
