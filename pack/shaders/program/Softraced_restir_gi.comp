@@ -180,6 +180,14 @@ void main() {
 	// ------------------------------------------------------------------ spatial reuse (adaptive radius)
 	// Strong history → tighter neighbourhood; weak / missing history → wider search.
 	float spatialRadius = (hasTemporal && acc.M > 4.0 ? 10.0 : (acc.M > 2.0 ? 14.0 : 20.0)) * SR_RESTIR_GI_RADIUS_SCALE * SR_GI_EFFECTIVE_SCALE;
+	// Tighten GI reuse near normal edges and widen it on flat receivers.
+	ivec2 giEdgePx = srLightToFullPx(px, size);
+	vec3 giEdgeN = SrDecodeNormal(texelFetch(colortex3, giEdgePx, 0).xy);
+	ivec2 giFullMax = max(ivec2(1), ivec2(screenSize)) - 1;
+	vec3 giEdgeNx = SrDecodeNormal(texelFetch(colortex3, clamp(giEdgePx + ivec2(1, 0), ivec2(0), giFullMax), 0).xy);
+	vec3 giEdgeNy = SrDecodeNormal(texelFetch(colortex3, clamp(giEdgePx + ivec2(0, 1), ivec2(0), giFullMax), 0).xy);
+	float giEdgeAmount = (1.0 - clamp(dot(giEdgeN, giEdgeNx), 0.0, 1.0)) + (1.0 - clamp(dot(giEdgeN, giEdgeNy), 0.0, 1.0));
+	spatialRadius *= clamp(1.0 - giEdgeAmount * 1.5, 0.35, 1.15);
 	for (int i = 0; i < SR_RESTIR_GI_SPATIAL; i++) {
 		if (cameraCut) break; // do not pull stale previous-frame samples across a camera cut
 		vec2 o = (vec2(srRand(), srRand()) * 2.0 - 1.0) * spatialRadius;

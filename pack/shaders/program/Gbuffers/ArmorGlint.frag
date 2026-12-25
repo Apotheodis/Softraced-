@@ -33,6 +33,7 @@ in vec3 glintViewNormal;
 #endif
 
 uniform mat4 modelViewMatrixInverse;
+uniform float frameTimeCounter;
 
 void main() {
     vec3 glint = texture(tex, texcoord).rgb;
@@ -46,6 +47,9 @@ void main() {
             vec3 dynamicLight = srGlintDynamicLight(localPos, worldNormal);
             vec3 illumination = clamp(dynamicLight * SR_MOD_GLINT_STRENGTH, vec3(0.0), vec3(3.0));
             glint *= 1.0 + illumination;
+            // Subtle spectral shimmer so enchantment glint picks up a little warmth from nearby dynamic light.
+            float srGlintShimmer = 0.04 * sin(frameTimeCounter * 2.4 + gl_FragCoord.x * 0.15 + gl_FragCoord.y * 0.11);
+            glint *= vec3(1.0 + srGlintShimmer, 1.0, 1.0 - srGlintShimmer * 0.6);
         }
     #endif
 

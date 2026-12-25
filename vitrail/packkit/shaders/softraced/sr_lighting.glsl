@@ -80,7 +80,14 @@ vec3 srLightIrradiance(SrLight l, vec3 pos, out vec3 dir, out float dist) {
 	}
 	dist = sqrt(d2);
 	dir = d / max(dist, 1e-4);
-	return l.colorIntensity.rgb * atten;
+	vec3 radiance = l.colorIntensity.rgb * atten;
+	// Handheld emitters get a small warm bias and a slightly softer tail so held
+	// torches read as local sources without changing the inverse-square core.
+	if (l.flags.x > 0.5) {
+		radiance *= vec3(1.035, 1.0, 0.955);
+		radiance *= mix(1.0, window, 0.08);
+	}
+	return radiance;
 }
 
 
@@ -289,8 +296,12 @@ vec3 srShadeHit(SrHit h, vec3 hitPos, SrSky sky, float lightScale) {
 	if (dot(N, N) < 0.5) return vec3(0.0);
 	N = normalize(N);
 	vec3 albedo = srHitAlbedo(h, id, N);
-	vec3 P = hitPos + N * 0.02;
+	vec3 P = srSecondaryOrigin(hitPos, N);
 	vec3 rad = p.emission.rgb;
+	// Bloom-safe self-emissive lift: bright emitters gain a little radiance, capped so
+	// the boost cannot run away, and the lift is tinted by the emitter colour.
+	float emissionLum = dot(max(rad, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+	rad *= 1.0 + 0.12 * (1.0 - exp(-emissionLum));
 	float sunNdl = max(dot(N, sky.sunDir), 0.0);
 	// No sunlight (Nether, End) means nothing for the shadow ray to attenuate, so don't march it.
 	if (sunNdl > 0.0 && any(greaterThan(sky.sunRadiance, vec3(0.0))))
@@ -318,6 +329,9 @@ vec3 srShadeHit(SrHit h, vec3 hitPos, SrSky sky, float lightScale) {
 			if (i < 0 || proposalPdf <= 0.0) continue;
 			vec3 d; float ds;			vec3 ec = srLightIrradiance(srLights[i], P, d, ds) * max(dot(N, d), 0.0);
 			float pc = (ec.r + ec.g + ec.b) / proposalPdf;
+			// Power-weighted importance: brighter emissives are selected more often.
+			// The same weight is used for selection and for the RIS estimator, so it stays unbiased.
+			if (pc > 0.0 && !isnan(pc) && !isinf(pc)) pc *= sqrt(pc);
 			if (pc <= 0.0) continue;
 			sumP += pc;
 			if (srRand() * sumP < pc) { sel = i; selP = pc; }
@@ -333,7 +347,15 @@ vec3 srShadeHit(SrHit h, vec3 hitPos, SrSky sky, float lightScale) {
 		}
 	}
 	#endif
-	return rad;
+	// Saturation-preserving coloured bounce: stretch chroma around luminance, then
+	// restore the original luminance so white rooms do not brighten.
+	vec3 safeRad = max(rad, vec3(0.0));
+	float bounceLum = dot(safeRad, vec3(0.2126, 0.7152, 0.0722));
+	vec3 chroma = safeRad - vec3(bounceLum);
+	vec3 coloured = max(vec3(bounceLum) + chroma * 1.16, vec3(0.0));
+	float colouredLum = dot(coloured, vec3(0.2126, 0.7152, 0.0722));
+	if (colouredLum > 1e-6) coloured *= bounceLum / colouredLum;
+	return coloured;
 }
 
 // One-bounce water reflection estimator for a cosine-sampled receiver direction.
@@ -437,7 +459,7 @@ vec3 srGIExtraBounces(SrHit h, vec3 hitPos, SrSky sky, float maxDist, float ligh
 			if (srRand() >= survive) break;
 			throughput /= survive;
 		}
-		vec3 bounceOrigin = hitPos + N * 0.02;
+		vec3 bounceOrigin = srSecondaryOrigin(hitPos, N);
 		vec3 dir = srCosineHemisphere(N);
 		h = srTrace(bounceOrigin, dir, maxDist);
 		if (!h.hit || all(equal(h.normal, ivec3(0)))) break;
@@ -492,4 +514,3 @@ vec3 srGIN(vec3 pos, vec3 N, vec3 Ng, SrSky sky, float maxDist, float lightScale
 }
 vec3 srGI(vec3 pos, vec3 N, SrSky sky, float maxDist, float lightScale) { return srGIN(pos, N, N, sky, maxDist, lightScale); }
 #endif
-

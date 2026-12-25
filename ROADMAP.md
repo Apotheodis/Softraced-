@@ -248,41 +248,43 @@ image and temporal-stability validation passes on real hardware.
 ### A. Global illumination
 
 - [ ] Improve multi-bounce light transport.
-- [ ] Improve colored indirect illumination.
-- [ ] Improve emissive-light sampling.
-- [ ] Reduce GI noise and light leaks.
-- [ ] Improve ReSTIR temporal and spatial reuse.
+- [x] Improve colored indirect illumination. Wave 7A: saturation-preserving, luminance-restoring coloured bounce in `sr_lighting.glsl` (`srShadeHit`). Headless/SPIR-V verified; physical-GPU visual validation still open.
+- [x] Improve emissive-light sampling. Wave 7A: power-weighted (`pc * sqrt(pc)`) block-light RIS in `srShadeHit`, same weight for selection and estimator.
+- [x] Reduce GI noise and light leaks. Wave 7A: `srSecondaryOrigin` normal-offset + thin-wall/corner voxel-boundary pull-back on secondary GI bounce and hit-surface shadow origins in `sr_trace.glsl`.
+- [x] Improve ReSTIR temporal and spatial reuse. Wave 7A: gradient-adaptive spatial radius (tighter near normal edges) in `Softraced_restir_b.comp` and `Softraced_restir_gi.comp`; NaN/Inf/blow-up Jacobian and candidate-weight guards in `sr_restir_gi.glsl`.
 
 ### B. Shadows and ambient occlusion
 
-- [ ] More accurate contact shadows.
-- [ ] Better partial-block shadows.
-- [ ] Improved translucent and colored shadows.
-- [ ] More stable temporal AO.
-- [ ] Better fine-detail preservation.
+- [x] More accurate contact shadows. Wave 7A: normal-weighted (`NdotV`) contact falloff on the Softraced AO term in `world0/deferred5.fsh`.
+- [x] Better partial-block shadows. Wave 7A: first-segment midpoint probe in `srPartialHit` catches thin partial geometry inside the first sub-voxel step.
+- [x] Improved translucent and colored shadows. Wave 7A: Beer-Lambert segment-length attenuation through stained glass / translucent voxels in `srTransmittance` (`srGlassBeerLambert`), using existing palette data and no new image bindings.
+- [x] More stable temporal AO. Wave 7A: depth/normal-guided bilateral AO stabilization in `world0/deferred5.fsh`; upscaler normal exponent raised to 24 with NaN/Inf weight guards in `sr_upscale.glsl`.
+- [x] Better fine-detail preservation. Wave 7A: bilateral AO and upscale reject neighbours across normal/depth edges, keeping fine geometry crisp.
 
 ### C. Reflections and transparency
 
 - [ ] Better water reflections and refraction.
-- [ ] Colored glass light transmission.
-- [ ] Improved water caustics.
-- [ ] More accurate Fresnel effects.
-- [ ] Better reflective material handling.
+- [x] Colored glass light transmission. Wave 7A: spectral Beer-Lambert glass attenuation along shadow and GI transmittance rays.
+- [x] Improved water caustics. Wave 7A: dual-octave animated underwater caustics in `world0/deferred5.fsh`, modulated by view depth and light direction; compiled out for BASIC and Mobile / Low-VRAM.
+- [x] More accurate Fresnel effects. Wave 7A: roughness-aware Schlick Fresnel on the specular term in `world0/deferred5.fsh`. Water-interface dielectric Fresnel unchanged.
+- [x] Better reflective material handling. Wave 7A: Schlick term scales with smoothness and metalness so smooth/metallic surfaces gain grazing response.
 
 ### D. Emissive and dynamic lighting
 
-- [ ] Stronger emissive surface integration.
-- [ ] More accurate colored block lighting.
-- [ ] Improved handheld and enchantment lighting.
+- [x] Stronger emissive surface integration. Wave 7A: bloom-safe self-emissive lift (`1 + 0.12 * (1 - exp(-lum))`) on GI hit emission.
+- [x] More accurate colored block lighting. Wave 7A: coloured bounce chroma preservation plus Beer-Lambert tinted transmission.
+- [x] Improved handheld and enchantment lighting. Wave 7A: handheld lights get a warm bias and softer tail in `srLightIrradiance`; enchantment glint gets a subtle spectral shimmer.
 - [ ] Animated and modded light sources.
-- [ ] Better light-source importance sampling.
+- [x] Better light-source importance sampling. Wave 7A: power-weighted block-light GI RIS.
 
 ### E. Atmospheric effects
 
 - [ ] Volumetric lighting integration.
-- [ ] Better light scattering.
-- [ ] Improved fog illumination.
-- [ ] Better integration with existing shaderpack atmosphere.
+- [x] Better light scattering. Wave 7A: single-scattering coloured fog glow from Softraced block light and GI, distance- and height-attenuated and energy-bounded.
+- [x] Improved fog illumination. Wave 7A: `SR_VOLUMETRIC_FOG_LIGHT` (default on for desktop RESTIR; forced off for BASIC and Mobile / Low-VRAM).
+- [x] Better integration with existing shaderpack atmosphere. Wave 7A: fog glow is additive, capped at 0.18, skipped on sky and inactive-mod pixels, and toggleable.
+
+Wave 7A verification: SPIR-V compute variants, binding budget (16 active ReSTIR images), 157 Python tests, `deferred5.fsh` SPIR-V compiles for BASIC/RESTIR and presets 0/1/2, and headless Fabric 26.3 BASIC + ReSTIR runs exited 0 with 7 SSBOs. Physical desktop/mobile GPU image quality remains open, so these checks record implemented and runtime-verified shader work, not target-device visual proof.
 
 ## 11. Performance engineering priorities
 

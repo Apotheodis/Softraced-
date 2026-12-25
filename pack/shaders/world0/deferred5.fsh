@@ -331,6 +331,10 @@ void main() {
 
 				specular = SpecularBRDF(LdotH, NdotV, rawNdotL, NdotH, sqr(material.roughness), material.f0) * mix(vec3(1.0), albedo, material.isMetal);
 				specular *= SPECULAR_HIGHLIGHT_BRIGHTNESS + wetnessCustom;
+				// Roughness-aware Schlick Fresnel for smooth, metallic, ice and glass-like surfaces.
+				float srSchlick = pow(clamp(1.0 - NdotV, 0.0, 1.0), 5.0);
+				float srSmoothSpec = clamp(1.0 - material.roughness, 0.0, 1.0);
+				specular *= 1.0 + srSmoothSpec * srSchlick * (0.20 + 0.45 * material.isMetal);
 
 				shadow *= saturate(mcLightmap.g * 1e6);
 				shadow *= sunlightMult;
@@ -401,6 +405,32 @@ void main() {
 			// Soft contact-shadow / multi-bounce AO refinement: indirect GI fills crevices more
 			// gently than flat skylight while preserving crisp contact darkening.
 			float srEffectiveAo = srGI ? mix(ao, sqrt(max(ao, 0.0)), 0.35) : ao;
+			// Depth/normal-guided bilateral stabilization of AO. Flat neighbourhoods average
+			// noise away; depth or normal edges keep the centre sample so fine geometry stays crisp.
+			float srAoSum = srEffectiveAo;
+			float srAoW = 1.0;
+			for (int srAy = -1; srAy <= 1; srAy++) {
+				for (int srAx = -1; srAx <= 1; srAx++) {
+					if (srAx == 0 && srAy == 0) continue;
+					ivec2 srAp = clamp(texel + ivec2(srAx, srAy), ivec2(0), ivec2(screenSize) - 1);
+					vec3 srAn = DecodeNormal(texelFetch(colortex3, srAp, 0).xy);
+					float srNd = max(dot(normal, srAn), 0.0);
+					float srDepthA = GetDepthFix(srAp);
+					float srDw = exp(-abs(srDepthA - depth) * 80.0);
+					float srW = pow(srNd, 16.0) * srDw;
+					if (isnan(srW) || isinf(srW) || srNd < 0.85) continue;
+					#ifdef SSAO_ENABLED
+						float srNeighbourAo = texelFetch(colortex0, srAp / 2, 0).a;
+					#else
+						float srNeighbourAo = srEffectiveAo;
+					#endif
+					srAoSum += srNeighbourAo * srW;
+					srAoW += srW;
+				}
+			}
+			srEffectiveAo = srAoSum / max(srAoW, 1e-4);
+			// Normal-weighted contact falloff: grazing surfaces keep more contact darkening.
+			srEffectiveAo *= mix(0.92, 1.0, clamp(NdotV, 0.0, 1.0));
 			sceneData *= srEffectiveAo;
 		#else
 			sceneData *= ao;
@@ -417,6 +447,38 @@ void main() {
 		sceneData += shadow * specular;
 	}
 
+	#if defined SR_IN_USE
+		// Underwater dual-octave caustics. Disabled on BASIC and Mobile / Low-VRAM so those presets stay fast.
+		#if SR_LIGHTING_MODE == 2 && SR_RESTIR_PRESET != 1
+		if (isEyeInWater == 1 && depth < 1.0) {
+			vec3 srCausticPos = worldPos + cameraPosition;
+			vec2 srCp = srCausticPos.xz * 0.55 + worldLightVector.xz * 0.35;
+			float srT = frameTimeCounter;
+			float srC1 = sin(srCp.x * 2.3 + srT * 0.8) * sin(srCp.y * 1.9 - srT * 0.6);
+			float srC2 = sin((srCp.x + srCp.y) * 3.1 - srT * 1.15) * sin((srCp.x - srCp.y) * 2.6 + srT * 0.7);
+			float srCaustic = pow(clamp(0.5 + 0.5 * (srC1 * 0.62 + srC2 * 0.38), 0.0, 1.0), 3.0);
+			float srDepthFade = exp(-max(-viewPos.z, 0.0) * 0.018);
+			float srLightFade = clamp(worldLightVector.y * 0.5 + 0.5, 0.15, 1.0);
+			sceneData *= 1.0 + srCaustic * 0.28 * srDepthFade * srLightFade;
+		}
+		#endif
+		#ifdef SR_VOLUMETRIC_FOG_LIGHT
+		if (depth < 0.9999) {
+			vec4 srFogDirect = SrFetchDirect(texel);
+			if (srFogDirect.a >= 0.0) {
+				vec3 srFogLight = max(srFogDirect.rgb, vec3(0.0));
+				#ifdef SR_GI_ENABLED
+					vec4 srFogGi = SrFetchGI(texel);
+					if (srFogGi.a >= 0.0) srFogLight += max(srFogGi.rgb, vec3(0.0)) * 0.35;
+				#endif
+				float srFogDist = exp(-max(-viewPos.z, 0.0) * 0.03);
+				float srFogHeight = exp(-max(cameraPosition.y - 72.0, 0.0) * 0.012);
+				vec3 srGlow = srFogLight * srFogDist * srFogHeight * 0.06;
+				sceneData += min(srGlow, vec3(0.18));
+			}
+		}
+		#endif
+	#endif
 	sceneData = clamp16F(sceneData);
 }
 
