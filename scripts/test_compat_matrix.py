@@ -32,14 +32,17 @@ class CompatMatrixTests(unittest.TestCase):
     def test_rejects_verified_without_evidence(self):
         data = json.loads(REGISTRY.read_text(encoding="utf-8"))
         bad = copy.deepcopy(data)
-        bad["targets"][-1]["analysisStatus"] = "VERIFIED"
+        target = next(t for t in bad["targets"] if t["analysisStatus"] != "VERIFIED")
+        target["analysisStatus"] = "VERIFIED"
+        target["evidence"] = "No archive tested yet"
         with self.assertRaises(ValueError):
             compat_matrix.validate_matrix(bad)
 
     def test_rejects_visual_verified_without_runtime_verified(self):
         data = json.loads(REGISTRY.read_text(encoding="utf-8"))
         bad = copy.deepcopy(data)
-        bad["targets"][1]["visualStatus"] = "VERIFIED"
+        target = next(t for t in bad["targets"] if t["headlessRuntimeStatus"] != "VERIFIED")
+        target["visualStatus"] = "VERIFIED"
         with self.assertRaises(ValueError):
             compat_matrix.validate_matrix(bad)
 

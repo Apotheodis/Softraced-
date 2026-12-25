@@ -776,6 +776,36 @@ def _select_hook_targets(rel: dict, adapter: PipelineAdapter) -> list[str]:
     return out
 
 
+LINE_PROFILE_RE = re.compile(
+    r"(?m)^([ \t]*#version[ \t]+\d+)[ \t]+compatibility\b"
+)
+LINE_STAGE_RE = re.compile(r"(^|/)gbuffers_line\.(vsh|fsh)$", re.I)
+
+
+def rewrite_line_program_core_profile(files: dict, root: str) -> list[str]:
+    """Iris leaves gbuffers_line on the compatibility profile.
+
+    Mesa core-profile contexts (headless llvmpipe) then reject that program with
+    "the compatibility profile is not supported" and Iris disables the pack.
+    Rewriting only the line-stage #version profile to core keeps the program
+    compilable; Iris still rewrites compatibility builtins in that stage.
+    """
+    changed = []
+    for name, data in list(files.items()):
+        rel = tool.relpath(name, root)
+        if rel is None or not LINE_STAGE_RE.search(rel):
+            continue
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        new, count = LINE_PROFILE_RE.subn(r"\1 core", text, count=1)
+        if count:
+            files[name] = new.encode("utf-8")
+            changed.append(rel)
+    return sorted(changed)
+
+
 def adapt_pack(source: Path, output: Path, repo_root: Path, family: str | None = None,
                properties_only: bool = False, remap_ssbo: bool = False,
                prefer_low_slots: bool = False, euphoria_safe: bool = False) -> dict:
@@ -816,11 +846,16 @@ def adapt_pack(source: Path, output: Path, repo_root: Path, family: str | None =
             f"Photonics hooks (PHOTONICS_LIGHTING_MODE default {co['photonics']['lightingModeDefault']}) are not double-applied.")
 
     if report["softracedIntegrated"]:
-        if source.is_dir():
+        line_profile = rewrite_line_program_core_profile(files, root)
+        if source.is_dir() and not line_profile:
             zip_directory_pack(source, output)
         else:
             tool.write_zip(output, files, infos)
-        result["actions"].append("already-integrated: pack ships Softraced; copied unchanged")
+        if line_profile:
+            result["actions"].append({"lineProgramCoreProfile": line_profile})
+            result["actions"].append("already-integrated: pack ships Softraced; line-stage compatibility profile rewritten to core")
+        else:
+            result["actions"].append("already-integrated: pack ships Softraced; copied unchanged")
         result["validation"] = validate_pack(output, repo_root, expect_adapted=False)
         return result
 
@@ -962,6 +997,9 @@ def adapt_pack(source: Path, output: Path, repo_root: Path, family: str | None =
     if adapter is not None and adapter.profile:
         ledger["profile"] = adapter.profile
     files[ledger_key] = (json.dumps(ledger, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    line_profile = rewrite_line_program_core_profile(files, root)
+    if line_profile:
+        result["actions"].append({"lineProgramCoreProfile": line_profile})
     tool.write_zip(output, files, infos)
     tool.read_zip(output)
     result["outputSha256"] = tool.sha256(output)

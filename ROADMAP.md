@@ -355,7 +355,7 @@ by this roadmap update.
 ### Remaining Open Items (Hardware / External Dependencies)
 
 - [ ] **Hardware GPU Visual & Frame-Time Profiling:** Physical desktop OpenGL/Vulkan and mobile launcher (PojavLauncher / Zink / GL4ES / MobileGLUES) frame-time captures and side-by-side visual comparisons against Photonics `[UNTESTED - requires desktop/mobile GPU]`.
-- [ ] **Remaining 15/24 Shaderpack Targets:** Runtime verification and visual validation of remaining packs in `docs/COMPATIBILITY_MATRIX.md`.
+- [ ] **Remaining 3/24 Shaderpack Targets:** Headless MC + Iris runtime is `[VERIFIED]` for 21/24 packs in `docs/COMPATIBILITY_MATRIX.md`. Still open: Photon v1.4 (deferred4_a shared memory 36860/32768 on llvmpipe, including the unadapted archive), SEUS Renewed v1.0.1 (official download gated by EULA acceptance), and SEUS PTGI HRR (Patreon). Physical GPU visual validation remains open for every pack.
 - [ ] **Interactive In-Game GUI & Modded World Testing:** Manual click-through of `SoftracedConfigScreen` and in-game testing with third-party modded dimensions and modded emissive blocks (unit-tested and headless startup-verified; full modded pack testing open).
 
 ## Fabric 26.2 (Vitrail + Iris)

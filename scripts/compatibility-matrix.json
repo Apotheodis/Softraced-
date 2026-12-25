@@ -24,12 +24,12 @@
       "name": "Derivative 26.5 (Standalone Patch)",
       "family": "derivative_family",
       "glslProfile": "GLSL 450 core + compute",
-      "ssboAbiStatus": "Native 2..8 ABI via patch manifest (0 collisions)",
+      "ssboAbiStatus": "Native 2..8 ABI via patch manifest (0 collisions); gbuffers_line #version 450 compatibility rewritten to core so Mesa core-profile llvmpipe accepts the lines program",
       "analysisStatus": "VERIFIED",
-      "headlessRuntimeStatus": "UNTESTED",
+      "headlessRuntimeStatus": "VERIFIED",
       "visualStatus": "UNTESTED",
-      "evidence": "Verified via shaderpacks/patches/derivative/derivative-26.5-softraced-standalone-0.10.1.json & engine already-integrated check",
-      "nextStep": "Run headless Fabric 1.21.11 + Iris runtime test on patched Derivative 26.5 archive"
+      "evidence": "Derivative 26.5 Softraced Standalone 0.10.1 (local archive, sha256 85a0bb76...) is already Softraced-integrated. Unmodified archive on headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (37s) but Iris disabled shaders: lines program '#version 450 compatibility' rejected by Mesa core profile ('the compatibility profile is not supported'). After engine line-stage rewrite to '#version 450 core': headless Fabric 1.21.11 + Iris 1.10.8 + Sodium exit 0 (38s), 0 fatal shader compile errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes).",
+      "nextStep": "Validate visual lighting on a physical GPU"
     },
     {
       "id": "sildur-vibrant",
@@ -38,22 +38,22 @@
       "glslProfile": "GLSL 120 / compatibility",
       "ssboAbiStatus": "0 collisions; CRLF/EOF-safe properties injection + 7 SSBO ABI verified",
       "analysisStatus": "VERIFIED",
-      "headlessRuntimeStatus": "UNTESTED",
+      "headlessRuntimeStatus": "VERIFIED",
       "visualStatus": "UNTESTED",
-      "evidence": "Real archive analyzed, adapted, and idempotency-validated in unit suite; personal G-buffer integration reference exists",
-      "nextStep": "Port Sildur G-buffer adapter into declarative family hook and prove on headless Fabric 1.21.11 + Iris"
+      "evidence": "Sildur's Vibrant Shaders v2.02 Extreme-VL (Modrinth, sha256 4a76bc0c...) analyzed as sildur_vibrant, adapted, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (38s), 0 fatal GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes).",
+      "nextStep": "Validate visual lighting on a physical GPU"
     },
     {
       "id": "sildur-enhanced-default",
       "name": "Sildur's Enhanced Default",
       "family": "sildur_vibrant",
-      "glslProfile": "GLSL 120 (expected)",
-      "ssboAbiStatus": "Expected 0 collisions (no upstream SSBOs)",
-      "analysisStatus": "UNTESTED",
-      "headlessRuntimeStatus": "UNTESTED",
+      "glslProfile": "GLSL 120",
+      "ssboAbiStatus": "0 collisions; sildur_vibrant adapter, CRLF-safe properties injection + 7 SSBO ABI verified",
+      "analysisStatus": "VERIFIED",
+      "headlessRuntimeStatus": "VERIFIED",
       "visualStatus": "UNTESTED",
-      "evidence": "No archive tested yet",
-      "nextStep": "Analyze archive, verify Sildur family detection, adapt and test on headless Iris"
+      "evidence": "Sildur's Enhanced Default v1.21 Fancy (Modrinth, sha256 59c7574f...) analyzed as sildur_vibrant, adapted, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (43s), 0 fatal GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes).",
+      "nextStep": "Validate visual lighting on a physical GPU"
     },
     {
       "id": "bsl-v10",
@@ -70,14 +70,14 @@
     {
       "id": "astralex",
       "name": "AstraLex Shaders (BSL Edit)",
-      "family": "bsl_family",
-      "glslProfile": "GLSL 120 (BSL-derived, expected)",
-      "ssboAbiStatus": "Expected 0 collisions; inherits BSL composite pipeline",
-      "analysisStatus": "UNTESTED",
-      "headlessRuntimeStatus": "UNTESTED",
+      "family": "unknown",
+      "glslProfile": "GLSL 130",
+      "ssboAbiStatus": "0 collisions; detected as unknown (no BSL signature), generic adapter",
+      "analysisStatus": "VERIFIED",
+      "headlessRuntimeStatus": "VERIFIED",
       "visualStatus": "UNTESTED",
-      "evidence": "No archive tested yet",
-      "nextStep": "Analyze archive to confirm BSL family detection and unique /*DRAWBUFFERS:01*/ anchor"
+      "evidence": "AstraLex V93.0 (Modrinth, sha256 70b6d812...) analyzed as unknown family, adapted with generic adapter, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (55s), 0 fatal GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes).",
+      "nextStep": "Validate visual lighting on a physical GPU"
     },
     {
       "id": "miniature-shader",
@@ -107,25 +107,25 @@
       "id": "insanity-shader",
       "name": "Insanity Shader",
       "family": "bsl_family",
-      "glslProfile": "GLSL 120 (BSL-derived, expected)",
-      "ssboAbiStatus": "Expected 0 collisions",
-      "analysisStatus": "UNTESTED",
-      "headlessRuntimeStatus": "UNTESTED",
+      "glslProfile": "GLSL 120",
+      "ssboAbiStatus": "0 collisions; BSL family adapter + composite hook",
+      "analysisStatus": "VERIFIED",
+      "headlessRuntimeStatus": "VERIFIED",
       "visualStatus": "UNTESTED",
-      "evidence": "No archive tested yet",
-      "nextStep": "Analyze archive and test BSL family adapter on headless Iris"
+      "evidence": "Insanity Shader Universal v1.650 (Modrinth, sha256 ed0ece75...) analyzed as bsl_family, adapted, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (100s), 0 fatal GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes).",
+      "nextStep": "Validate visual lighting on a physical GPU"
     },
     {
       "id": "mellow-shader",
       "name": "Mellow Shader",
-      "family": "bsl_family",
-      "glslProfile": "GLSL 120 / compatibility (expected)",
-      "ssboAbiStatus": "Unknown until analyzed",
-      "analysisStatus": "UNTESTED",
-      "headlessRuntimeStatus": "UNTESTED",
+      "family": "chocapic_family",
+      "glslProfile": "GLSL 400/430 compatibility",
+      "ssboAbiStatus": "0 SSBO collisions (custom images voxelImg_a, voxelImg_b); chocapic_family adapter",
+      "analysisStatus": "VERIFIED",
+      "headlessRuntimeStatus": "VERIFIED",
       "visualStatus": "UNTESTED",
-      "evidence": "No archive tested yet",
-      "nextStep": "Analyze archive, confirm family detection, adapt and test on headless Iris"
+      "evidence": "Mellow v3.5.1 (Modrinth, sha256 6bc01807...) analyzed as chocapic_family, adapted, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (158s), 0 fatal GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes).",
+      "nextStep": "Validate visual lighting on a physical GPU"
     },
     {
       "id": "complementary-reimagined",
@@ -167,25 +167,25 @@
       "id": "rethinking-voxels",
       "name": "Rethinking Voxels",
       "family": "complementary_family",
-      "glslProfile": "GLSL 430+ compute (heavy voxel SSBOs, expected)",
-      "ssboAbiStatus": "Likely multiple SSBO collisions; inspect with analyze + --remap-ssbo",
-      "analysisStatus": "UNTESTED",
-      "headlessRuntimeStatus": "UNTESTED",
+      "glslProfile": "GLSL 130 + 430 compute",
+      "ssboAbiStatus": "Pack SSBO bufferObject.0 (5000192 bytes) does not collide with Softraced 2..8; no remap required",
+      "analysisStatus": "VERIFIED",
+      "headlessRuntimeStatus": "VERIFIED",
       "visualStatus": "UNTESTED",
-      "evidence": "No archive tested yet",
-      "nextStep": "Run analyze to inventory all bufferObject.* slots and verify free-slot availability"
+      "evidence": "Rethinking Voxels r0.1-beta9 (Modrinth, sha256 a8cd9d43...) analyzed as complementary_family, adapted without --remap-ssbo (pack bufferObject.0 only), idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (87s), 0 fatal GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes).",
+      "nextStep": "Validate visual lighting on a physical GPU"
     },
     {
       "id": "chocapic13-v9",
       "name": "Chocapic13 V9.1 (Extreme / High)",
       "family": "chocapic_family",
-      "glslProfile": "GLSL 130 / 330 compatibility (expected)",
-      "ssboAbiStatus": "Expected 0 collisions (synthetic chocapic_family adapter unit-tested)",
-      "analysisStatus": "UNTESTED",
-      "headlessRuntimeStatus": "UNTESTED",
+      "glslProfile": "GLSL 120",
+      "ssboAbiStatus": "0 collisions; chocapic_family adapter",
+      "analysisStatus": "VERIFIED",
+      "headlessRuntimeStatus": "VERIFIED",
       "visualStatus": "UNTESTED",
-      "evidence": "Family adapter unit-tested on synthetic fixtures; real archive not yet run",
-      "nextStep": "Analyze real Chocapic13 V9.1 archive, adapt, and run headless Iris test"
+      "evidence": "Chocapic13 V9.1 Extreme PBRtest2 (CurseForge CDN file 3221724, sha256 1e238a9d...) analyzed as chocapic_family, adapted, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (41s), 0 fatal GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes).",
+      "nextStep": "Validate visual lighting on a physical GPU"
     },
     {
       "id": "bliss-shader",
@@ -202,26 +202,26 @@
     {
       "id": "kappa-shader",
       "name": "Kappa Shader v5.x",
-      "family": "chocapic_family",
-      "glslProfile": "GLSL 330 / 430 (expected)",
-      "ssboAbiStatus": "Unknown until analyzed",
-      "analysisStatus": "UNTESTED",
-      "headlessRuntimeStatus": "UNTESTED",
+      "family": "unknown",
+      "glslProfile": "GLSL 400 + 430/450 compatibility",
+      "ssboAbiStatus": "0 collisions; detected as unknown, generic adapter",
+      "analysisStatus": "VERIFIED",
+      "headlessRuntimeStatus": "VERIFIED",
       "visualStatus": "UNTESTED",
-      "evidence": "No archive tested yet",
-      "nextStep": "Analyze archive to determine whether Chocapic or dedicated family adapter is needed"
+      "evidence": "Kappa Shader v5.3 (Modrinth, sha256 7748c788...) analyzed as unknown family, adapted with generic adapter, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (50s), 0 fatal GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes).",
+      "nextStep": "Validate visual lighting on a physical GPU"
     },
     {
       "id": "nostalgia-shader",
       "name": "Nostalgia Shader v5.x",
-      "family": "chocapic_family",
-      "glslProfile": "GLSL 330 / 430 (expected)",
-      "ssboAbiStatus": "Unknown until analyzed",
-      "analysisStatus": "UNTESTED",
-      "headlessRuntimeStatus": "UNTESTED",
+      "family": "unknown",
+      "glslProfile": "GLSL 400/430 compatibility",
+      "ssboAbiStatus": "0 collisions; detected as unknown, generic adapter",
+      "analysisStatus": "VERIFIED",
+      "headlessRuntimeStatus": "VERIFIED",
       "visualStatus": "UNTESTED",
-      "evidence": "No archive tested yet",
-      "nextStep": "Analyze archive and check bufferObject/image/deferred4 layout"
+      "evidence": "Nostalgia Shader v5.1 (Modrinth, sha256 7d7211af...) analyzed as unknown family, adapted with generic adapter, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (42s), 0 fatal GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes).",
+      "nextStep": "Validate visual lighting on a physical GPU"
     },
     {
       "id": "makeup-ultra-fast",
@@ -244,8 +244,8 @@
       "analysisStatus": "VERIFIED",
       "headlessRuntimeStatus": "UNTESTED",
       "visualStatus": "UNTESTED",
-      "evidence": "Photon v1.4 (Modrinth, sha256 da0929b3...) analyzed as unknown family, adapted with generic adapter, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 but pipeline failed: deferred4_a link error 'Too much shared memory used (36860/32768)' and Iris disabled shaders; Softraced integration was not detected",
-      "nextStep": "Relocate Softraced compute stages away from Photon's deferred4_a sky-SH program (stage-slot remap) and re-test on headless Iris"
+      "evidence": "Photon v1.4 (Modrinth, sha256 da0929b3...) analyzed as unknown family, adapted with generic adapter, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium on the adapted pack: exit 0 (35s) but pipeline failed: deferred4_a link error 'Too much shared memory used (36860/32768)' and Iris disabled shaders; Softraced integration was not detected. The same failure occurs on the unadapted Photon v1.4 archive (exit 0, 37s, identical deferred4_a shared-memory link error), so this is Photon's own sky-SH compute on Mesa llvmpipe, not a Softraced stage overlay.",
+      "nextStep": "Re-test Photon on a driver whose GL_MAX_COMPUTE_SHARED_MEMORY_SIZE accepts Photon's deferred4_a sky-SH program (36860 bytes); llvmpipe limit is 32768"
     },
     {
       "id": "seus-renewed",
@@ -256,8 +256,8 @@
       "analysisStatus": "UNTESTED",
       "headlessRuntimeStatus": "UNTESTED",
       "visualStatus": "UNTESTED",
-      "evidence": "No archive tested yet",
-      "nextStep": "Analyze archive with legacy_glsl120 adapter and test on headless Iris"
+      "evidence": "Not downloaded. Official Sonic Ether page https://sonicether.com/shaders/download/renewed-v1-0-1/ serves SEUS Renewed v1.0.1 only after an EULA acceptance POST to agree.php; download.php without that acceptance returns HTTP 403 'You must accept the EULA.' The EULA forbids redistribution, so unofficial GitHub copies were not used. Modrinth search for SEUS Renewed returned 0 shader hits. CurseForge project page returned HTTP 403 (Cloudflare challenge).",
+      "nextStep": "Supply a user-accepted official SEUS Renewed v1.0.1 archive, then analyze, adapt, and headless-test"
     },
     {
       "id": "seus-ptgi-hrr",
@@ -268,32 +268,32 @@
       "analysisStatus": "UNTESTED",
       "headlessRuntimeStatus": "UNTESTED",
       "visualStatus": "UNTESTED",
-      "evidence": "No archive tested yet (proprietary distribution)",
-      "nextStep": "User-supplied local analyze + adapt verification; evaluate GI coexistence"
+      "evidence": "Not downloaded. Sonic Ether's official downloads section links SEUS PTGI HRR Test 2.1, PTGI E12 and PTGI E11 to Patreon posts (patreon.com/sonicether). Those Patreon pages returned HTTP 403 to unauthenticated fetches. No Modrinth or public GitHub release of SEUS PTGI was found. Paywalled Patreon distribution; unofficial mirrors were not used.",
+      "nextStep": "User-supplied local SEUS PTGI archive for analyze + adapt; evaluate GI coexistence"
     },
     {
       "id": "iteration-t-rp",
       "name": "IterationT / IterationRP",
       "family": "unknown",
-      "glslProfile": "GLSL 330 / 430 (expected)",
-      "ssboAbiStatus": "Unknown until analyzed",
-      "analysisStatus": "UNTESTED",
-      "headlessRuntimeStatus": "UNTESTED",
+      "glslProfile": "GLSL 330 / 330 compatibility",
+      "ssboAbiStatus": "0 collisions; generic adapter; gbuffers_line #version 330 compatibility rewritten to core",
+      "analysisStatus": "VERIFIED",
+      "headlessRuntimeStatus": "VERIFIED",
       "visualStatus": "UNTESTED",
-      "evidence": "No archive tested yet",
-      "nextStep": "Analyze archive and determine generic vs custom family adapter"
+      "evidence": "IterationT 3.2.0 (CurseForge CDN file 6825/165, sha256 c0735d5f...) analyzed as unknown family, adapted with generic adapter, idempotency-validated. First adapted archive failed headless: lines program '#version 330 compatibility' rejected by Mesa core profile. After engine line-stage rewrite to core: headless Fabric 1.21.11 + Iris 1.10.8 + Sodium exit 0 (45s), 0 fatal GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes). IterationRP itself is paid (Afdian subscription; texture-packs.com states it is not available for free) and was not downloaded.",
+      "nextStep": "IterationRP remains paid/unavailable; validate IterationT visual lighting on a physical GPU"
     },
     {
       "id": "vanilla-plus",
       "name": "Vanilla Plus Shader",
-      "family": "legacy_glsl120",
-      "glslProfile": "GLSL 120 (expected)",
-      "ssboAbiStatus": "Expected 0 collisions",
-      "analysisStatus": "UNTESTED",
-      "headlessRuntimeStatus": "UNTESTED",
+      "family": "chocapic_family",
+      "glslProfile": "GLSL 400 compatibility",
+      "ssboAbiStatus": "0 collisions; detected as chocapic_family",
+      "analysisStatus": "VERIFIED",
+      "headlessRuntimeStatus": "VERIFIED",
       "visualStatus": "UNTESTED",
-      "evidence": "No archive tested yet",
-      "nextStep": "Analyze archive, adapt with legacy_glsl120 adapter, and test on headless Iris"
+      "evidence": "Vanilla Plus v3.3 (Modrinth, sha256 d14c6f03...) analyzed as chocapic_family, adapted, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (38s), 0 fatal GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes).",
+      "nextStep": "Validate visual lighting on a physical GPU"
     }
   ]
 }
