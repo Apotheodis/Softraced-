@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "kind": "pipeline-adapter",
+  "id": "org.softraced.adapter.complementary-family",
+  "version": "1.0.0",
+  "family": "complementary_family",
+  "description": "Complementary Reimagined/Unbound family (and Derivative-based packs that keep Complementary's voxel SSBOs). Complementary binds its player-vertex SSBO at binding 3 (bufferObject.3), which collides with the Softraced ABI slot 3; adaptation fails closed on that collision.",
+  "detect": {
+    "anyText": [
+      "Complementary Shaders",
+      "Complementary Reimagined",
+      "Complementary Unbound"
+    ],
+    "requiredFiles": [
+      "lib/pipelineSettings.glsl"
+    ]
+  },
+  "propertiesSnippet": "shaderpacks/patches/families/softraced-properties.snippet",
+  "dimensionLayout": "world",
+  "lightingHook": {
+    "globs": [
+      "world0/composite.fsh",
+      "world-1/composite.fsh",
+      "world1/composite.fsh",
+      "composite.fsh"
+    ]
+  },
+  "gbufferAdapter": null,
+  "collisionPolicy": "fail"
+}

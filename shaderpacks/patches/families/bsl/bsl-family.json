@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "kind": "pipeline-adapter",
+  "id": "org.softraced.adapter.bsl-family",
+  "version": "1.0.0",
+  "family": "bsl_family",
+  "description": "BSL Shaders v8-v10 family: world0/world-1/world1 layout, program sources under program/*.glsl included from CRLF stage files. Lighting hook targets composite.fsh (first composite stage).",
+  "detect": {
+    "anyText": [
+      "BSL Shaders",
+      "Capt Tatsu"
+    ],
+    "requiredFiles": [
+      "lib/settings.glsl"
+    ]
+  },
+  "propertiesSnippet": "shaderpacks/patches/families/softraced-properties.snippet",
+  "dimensionLayout": "world",
+  "lightingHook": {
+    "globs": [
+      "world0/composite.fsh",
+      "world-1/composite.fsh",
+      "world1/composite.fsh",
+      "composite.fsh"
+    ]
+  },
+  "gbufferAdapter": null,
+  "collisionPolicy": "fail"
+}

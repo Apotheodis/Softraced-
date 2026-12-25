@@ -35,3 +35,9 @@ The patcher checks unique insertion anchors, fails closed when a pack does not m
 A syntactically repaired shaderpack is not necessarily Softraced-compatible. The current contract requires seven correctly sized SSBOs, scene ABI validation, and a scheduled deferred compute pipeline. A pack-specific adapter must map its actual depth, normal, material and lighting resources into that contract without replacing or reordering its original renderer. Inspect output is diagnostic only; compilation, buffer activation, visible lighting and stability need separate tests.
 
 Retain the original pack, license and attribution. Do not redistribute third-party shaderpack archives unless their terms explicitly allow it.
+
+## Compatibility Engine
+
+`scripts/softraced_compat_engine.py` adds `analyze`, `adapt` and `validate` on top of this patch tool.
+Family adapters are JSON manifests with `"kind": "pipeline-adapter"` under `shaderpacks/patches/families/`;
+`auto` ignores them. See `docs/COMPATIBILITY_ENGINE.md`.

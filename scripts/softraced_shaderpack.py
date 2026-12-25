@@ -596,7 +596,19 @@ def patch_archive(source, output, patch_paths, repo_root, automatic=False):
 
 def builtins(repo_root):
     folder = repo_root / "shaderpacks" / "patches"
-    return [p for p in sorted(folder.rglob("*.json")) if load_patch(p).get("automatic") is True] if folder.is_dir() else []
+    if not folder.is_dir():
+        return []
+    found = []
+    for p in sorted(folder.rglob("*.json")):
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            raw = None
+        if isinstance(raw, dict) and raw.get("kind") == "pipeline-adapter":
+            continue  # compatibility-engine adapter manifests are not patch manifests
+        if load_patch(p).get("automatic") is True:
+            found.append(p)
+    return found
 
 
 def main(argv=None):
