@@ -1,6 +1,7 @@
 package dev.softraced.neoforge;
 
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import dev.softraced.config.SoftracedConfig;
 import dev.softraced.core.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -47,6 +48,8 @@ final class SoftracedClient {
         NeoForge.EVENT_BUS.register(INSTANCE);
         // "Config" button of this mod in NeoForge's Mods menu
         container.registerExtensionPoint(IConfigScreenFactory.class, (modContainer, parent) -> INSTANCE.settingsScreen(parent));
+        SoftracedNeoForge.LOGGER.info("Softraced config screen registered (IConfigScreenFactory) for NeoForge Mods and Better ModList");
+        INSTANCE.ensureConfig();
         SoftracedNeoForge.LOGGER.info("Softraced (NeoForge 1.21.1) initialised");
     }
 
@@ -260,7 +263,7 @@ final class SoftracedClient {
             if (worker.tryLock()) {
                 try { engine.scene.enabled = false; } finally { worker.unlock(); }
             }
-            if (integrationReady && engine.config.lightingMode() != 0) uploader.tick(engine); // OFF must perform no uploader/SSBO work
+            if (integrationReady && (engine.config.enabled && engine.config.lightingMode() != 0)) uploader.tick(engine); // OFF must perform no uploader/SSBO work
             return;
         }
         guiActive = false;
@@ -271,7 +274,7 @@ final class SoftracedClient {
                 player.getMainHandItem().hasFoil(), player.getOffhandItem().hasFoil());
         if (!Objects.equals(activePack, lastPackName)) integrationReady = false;
         if (!worker.tryLock()) {
-            if (integrationReady && engine.config.lightingMode() != 0) uploader.tick(engine); // no OFF-mode uploader work
+            if (integrationReady && (engine.config.enabled && engine.config.lightingMode() != 0)) uploader.tick(engine); // no OFF-mode uploader work
             return;
         }
         try {
@@ -299,16 +302,16 @@ final class SoftracedClient {
                 engine.setAsyncSnapshotProcessing(false);
             } else {
                 integrationReady = true;
-                engine.scene.enabled = lightingMode != 0;
-                engine.setAsyncSnapshotProcessing(lightingMode != 0);
-                if (lightingMode != 0) engine.tick(new Level(level), view);
+                engine.scene.enabled = engine.config.enabled && lightingMode != 0;
+                engine.setAsyncSnapshotProcessing(engine.config.enabled && lightingMode != 0);
+                if (engine.config.enabled && lightingMode != 0) engine.tick(new Level(level), view);
             } // one inactive-scene publication; no recurring CPU work.
         } finally {
             worker.unlock();
         }
-        if (integrationReady && engine.config.lightingMode() != 0) {
+        if (integrationReady && (engine.config.enabled && engine.config.lightingMode() != 0)) {
             worker.start(() -> {
-                if (!guiActive && integrationReady && engine.config.lightingMode() != 0) {
+                if (!guiActive && integrationReady && (engine.config.enabled && engine.config.lightingMode() != 0)) {
                     engine.processPendingSnapshots();
                     if (!workerCaptureLogPosted && engine.hasCompletedWorkerCapture()) {
                         workerCaptureLogPosted = true;
@@ -348,7 +351,7 @@ final class SoftracedClient {
 
     private Screen settingsScreen(Screen parent) {
         ensureConfig();
-        return new SettingsScreen(parent, new SettingsModel(engine.config, SrLayout.wide(), engine.packControlled()), this::saveSettings, packStatus());
+        return new SoftracedConfigScreen(parent, engine.config, this::saveConfig, packStatus());
     }
 
     private String packStatus() {
@@ -378,13 +381,19 @@ final class SoftracedClient {
         } catch (IOException | RuntimeException e) { /* keep the previous values */ }
     }
 
-    private void saveSettings(SettingsModel m) {
+    private void saveConfig(SrConfig edited) {
         boolean restart;
         worker.lock();
-        try { restart = m.apply(engine); } finally { worker.unlock(); }
-        try { Files.writeString(configDir.resolve("softraced.json"), m.json()); }
+        try { restart = engine.applySettings(edited); } finally { worker.unlock(); }
+        applyRuntimeFlags();
+        try { SoftracedConfig.save(configDir, edited); }
         catch (IOException ex) { SoftracedNeoForge.LOGGER.warn("Could not save softraced.json: {}", ex.toString()); }
         if (restart) say("Window size changes after you restart Minecraft (and enable \"Wide Voxel Window\" in the shader pack).");
+    }
+
+    private void applyRuntimeFlags() {
+        NeoForgeGpuPassProfiler.setUserEnabled(engine.config.gpuProfiling);
+        texturesOn = engine.config.textureColors();
     }
 
     // ---------------------------------------------------------------- config files (config/softraced.json, softraced_lights.json, softraced_models/*.vox)
@@ -394,14 +403,35 @@ final class SoftracedClient {
     }
 
     private void loadConfig() {
-        Path cfg = configDir.resolve("softraced.json");
         try {
-            if (Files.isRegularFile(cfg)) { try (Reader r = Files.newBufferedReader(cfg)) { engine.setConfig(r); } }
-            else Files.writeString(cfg, engine.config.toJson());          // first start: write the defaults so users can edit them
-        } catch (IOException | RuntimeException e) { SoftracedNeoForge.LOGGER.warn("Could not read softraced.json: {}", e.toString()); }
+            SoftracedConfig.LoadResult loaded = SoftracedConfig.load(configDir);
+            boolean wide = engine.config.wideWindow;
+            var overlay = engine.config.overlay;
+            boolean already = configAppliedOnce;
+            engine.config = loaded.config();
+            engine.config.overlay = overlay;
+            if (already) engine.config.wideWindow = wide;
+            configAppliedOnce = true;
+            engine.applyLayout();
+            applyRuntimeFlags();
+            if (loaded.recoveredCorrupt()) {
+                SoftracedNeoForge.LOGGER.warn("Softraced config/softraced.json was corrupt and was reset to defaults ({})", loaded.note());
+            } else {
+                SoftracedNeoForge.LOGGER.info("Softraced config {} ({})", loaded.created() ? "created" : "loaded", SoftracedConfig.file(configDir));
+            }
+            if (engine.config.verboseDiagnostics) {
+                SoftracedNeoForge.LOGGER.info("Softraced diagnostics: enabled={} perfMode={} traceRadius={} scanColumnsPerTick={} gpuProfiling={} uploadIntervalTicks={} lightReselectIntervalTicks={}",
+                        engine.config.enabled, engine.config.perfMode, engine.config.traceRadius, engine.config.scanColumnsPerTick,
+                        engine.config.gpuProfiling, engine.config.uploadIntervalTicks, engine.config.lightReselectIntervalTicks);
+            }
+        } catch (IOException | RuntimeException e) {
+            SoftracedNeoForge.LOGGER.warn("Could not read softraced.json: {}", e.toString());
+        }
         engine.loadMaterials(readConfigFile("softraced_materials.json"));
         loadAllModels();
     }
+
+    private boolean configAppliedOnce;
 
     private void loadAllModels() {
         loadAllModels(BlockTextures.readNativeVoxModels());

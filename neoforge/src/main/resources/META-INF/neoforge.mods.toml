@@ -39,3 +39,12 @@ type="required"
 versionRange="[0,)"
 ordering="AFTER"
 side="CLIENT"
+
+# Better ModList (NeoForge port of Mod Menu, mod id mod_menu) opens the same
+# IConfigScreenFactory registered by Softraced. Optional: Softraced loads without it.
+[[dependencies.softraced]]
+modId="mod_menu"
+type="optional"
+versionRange="[0,)"
+ordering="AFTER"
+side="CLIENT"
