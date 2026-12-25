@@ -46,7 +46,7 @@ The Fabric test source set provides `./gradlew benchmarkColumnSnapshots`, a synt
 
 ### CI dirty-SSBO packing benchmark
 
-The Fabric 26.3 synthetic direct-buffer benchmark (benchmarkVoxelUploads, 6,144 slots, 15 iterations; [workflow run #878](https://github.com/DissipateIn/Softraced/actions/runs/50562757647)) measured these packing results:
+The Fabric 26.3 synthetic direct-buffer benchmark (benchmarkVoxelUploads, 6,144 slots, 15 iterations; historical GitHub Actions workflow run #878) measured these packing results:
 
 | Changed slots | Dirty bytes saved vs full | Full pack p50 | Dirty pack p50 |
 | ---: | ---: | ---: | ---: |

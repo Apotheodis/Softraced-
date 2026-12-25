@@ -1,10 +1,35 @@
+# Gradle and build output
 .gradle/
 **/.gradle/
 build/
 **/build/
 run/
 **/run/
-libs/*.jar
 out/
+**/out/
+
+# Local compile-only dependency jars
+libs/*.jar
+**/libs/*.jar
+
+# Logs and diagnostics
 *.log
+latest.log
+**/latest.log
+*.hprof
+hs_err_pid*
+replay_pid*
+
+# Python
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# OS and editor files
 .DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/
+*.swp
