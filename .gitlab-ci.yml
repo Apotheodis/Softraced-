@@ -760,3 +760,374 @@ runtime_test_forge_1201:
       URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/sk9rgfiA/version?loaders=%5B%22forge%22%5D&game_versions=%5B%221.20.1%22%5D' | jq -er '[.[] | .files[] | select(.primary == true)][0].url')
       curl -fL --retry 3 "$URL" -o run/mods/embeddium-forge-1.20.1.jar
     - java -jar headlessmc.jar version install forge 1.20.1
+    - download_mcrt
+    - launch_hmc
+    - |
+      set -euo pipefail
+      LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
+      test -s "$LOG"
+      if grep -Fq "Softraced worker-side section palette snapshot capture completed" "$LOG"; then
+        echo "Worker capture ran without a verified active Softraced shaderpack"
+        exit 1
+      fi
+      grep -F "Softraced (Forge 1.20.1) initialised" "$LOG"
+      grep -F "Softraced Sodium/Embeddium terrain hook active" "$LOG"
+
+shaderpack_runtime_test_forge_1201:
+  extends: .runtime_base
+  needs: [forge, shaders]
+  variables:
+    MC_VERSION: "1.20.1"
+    MODLOADER: forge
+    MCRT_LOADER: forge
+    GAME_JAVA_VERSION: "17"
+    MESA_EXTENSION_OVERRIDE: "-GL_NVX_gpu_memory_info"
+  script:
+    - mkdir -p run/mods run/shaderpacks run/config
+    - cp dist/forge/*.jar run/mods/
+    - find run/mods -name '*-sources.jar' -delete
+    - find run/mods -name '*-dev.jar' -delete
+    - |
+      set -euo pipefail
+      URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/GchcoXML/version?loaders=%5B%22forge%22%5D&game_versions=%5B%221.20.1%22%5D' | jq -er '[.[] | .files[] | select(.primary == true)][0].url')
+      curl -fL --retry 3 "$URL" -o run/mods/oculus-forge-1.20.1.jar
+      URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/sk9rgfiA/version?loaders=%5B%22forge%22%5D&game_versions=%5B%221.20.1%22%5D' | jq -er '[.[] | .files[] | select(.primary == true)][0].url')
+      curl -fL --retry 3 "$URL" -o run/mods/embeddium-forge-1.20.1.jar
+      (cd pack && zip -qr "$CI_PROJECT_DIR/run/shaderpacks/Softraced.zip" .)
+      cat > run/config/oculus.properties <<'EOF'
+      shaderPack=Softraced.zip
+      enableShaders=true
+      enableDebugOptions=true
+      EOF
+      cat > run/shaderpacks/Softraced.zip.txt <<'EOF'
+      shadowMapResolution=512
+      shadowDistance=64.0
+      VOLUMETRIC_CLOUDS=false
+      PLANAR_CLOUDS=false
+      VOLUMETRIC_FOG=false
+      DOF_ENABLED=false
+      BLOOM_ENABLED=false
+      SR_LIGHTING_MODE=1
+      SR_SVGF_PASSES=3
+      EOF
+    - java -jar headlessmc.jar version install forge 1.20.1
+    - download_mcrt
+    - launch_hmc
+    - |
+      set -euo pipefail
+      LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
+      test -s "$LOG"
+      grep -F "Softraced (Forge 1.20.1) initialised" "$LOG"
+      grep -F "Using shaderpack: Softraced.zip" "$LOG"
+      grep -F "Softraced Oculus source-provider injection active" "$LOG"
+      grep -F "Softraced-enabled shader pack detected; uploading voxel data." "$LOG"
+      grep -F "Softraced SSBO upload submitted" "$LOG"
+      grep -F "Softraced worker-side section palette snapshot capture completed" "$LOG"
+      if grep -Ei "Failed to load the shaderpack|Falling back to normal rendering without shaders|Failed to compile shaders|Error while reloading Shaders for Iris|ShaderCompileException|OutOfVideoMemoryError|Failed to create shader rendering pipeline" "$LOG"; then
+        echo "Oculus failed to load or compile the Softraced shaderpack"
+        exit 1
+      fi
+      if grep -E "FATAL|\[ERROR\].*(Softraced|Mixin|Forge Loader)|GL_INVALID_OPERATION|GL_INVALID_VALUE|GL_OUT_OF_MEMORY" "$LOG"; then
+        echo "Runtime log contains a fatal or Softraced integration error"
+        exit 1
+      fi
+
+runtime_test_neoforge_1211:
+  extends: .runtime_base
+  needs: [neoforge]
+  variables:
+    MC_VERSION: "1.21.1"
+    MODLOADER: neoforge
+    MCRT_LOADER: neoforge
+    GAME_JAVA_VERSION: "21"
+  script:
+    - mkdir -p run/mods
+    - cp dist/neoforge/*.jar run/mods/
+    - find run/mods -name '*-sources.jar' -delete
+    - find run/mods -name '*-dev.jar' -delete
+    - |
+      set -euo pipefail
+      URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/YL57xq9U/version?loaders=%5B%22neoforge%22%5D&game_versions=%5B%221.21.1%22%5D' | jq -er '[.[] | .files[] | select(.primary == true)][0].url')
+      curl -fL --retry 3 "$URL" -o run/mods/iris-neoforge-1.21.1.jar
+      URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/AANobbMI/version?loaders=%5B%22neoforge%22%5D&game_versions=%5B%221.21.1%22%5D' | jq -er '[.[] | .files[] | select(.primary == true)][0].url')
+      curl -fL --retry 3 "$URL" -o run/mods/sodium-neoforge-1.21.1.jar
+    - java -jar headlessmc.jar version install neoforge 1.21.1
+    - download_mcrt
+    - launch_hmc
+    - |
+      set -euo pipefail
+      LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
+      test -s "$LOG"
+      if grep -Fq "Softraced worker-side section palette snapshot capture completed" "$LOG"; then
+        echo "Worker capture ran without a verified active Softraced shaderpack"
+        exit 1
+      fi
+      grep -F "Softraced (NeoForge 1.21.1) initialised" "$LOG"
+      grep -F "Softraced Sodium/Embeddium terrain hook active" "$LOG"
+
+runtime_test_fabric_263:
+  extends: .runtime_base
+  needs: [fabric]
+  variables:
+    MC_VERSION: "26.3"
+    MODLOADER: fabric
+    MCRT_LOADER: fabric
+    GAME_JAVA_VERSION: "25"
+  script:
+    - mkdir -p run/mods
+    - cp dist/fabric-26.3/*.jar run/mods/
+    - find run/mods -name '*-sources.jar' -delete
+    - find run/mods -name '*-dev.jar' -delete
+    - |
+      set -euo pipefail
+      VERSION=$(grep '^fabric_api_version=' fabric/gradle.properties | cut -d= -f2 | sed 's/+26\.3$//')
+      test -n "$VERSION"
+      URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/YL57xq9U/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%2226.3%22%5D' | jq -er '[.[] | .files[] | select(.primary == true)][0].url')
+      curl -fL --retry 3 "$URL" -o run/mods/iris-fabric-26.3.jar
+      URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/AANobbMI/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%2226.3%22%5D' | jq -er '[.[] | select(.version_number | test("0\.9\.")) | .files[] | select(.primary == true)][0].url')
+      curl -fL --retry 3 "$URL" -o run/mods/sodium-fabric-26.3.jar
+      curl -fL --retry 3 "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/${VERSION}+26.3/fabric-api-${VERSION}+26.3.jar" -o "run/mods/fabric-api-${VERSION}+26.3.jar"
+    - java -jar headlessmc.jar version install fabric 26.3
+    - download_mcrt
+    - launch_hmc
+    - |
+      set -euo pipefail
+      LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
+      test -s "$LOG"
+      if grep -Fq "Softraced worker-side section palette snapshot capture completed" "$LOG"; then
+        echo "Worker capture ran without a verified active Softraced shaderpack"
+        exit 1
+      fi
+      grep -F "Softraced initialised (voxel window" "$LOG"
+      grep -F "Softraced Sodium/Embeddium terrain hook active" "$LOG"
+
+.shaderpack_runtime_fabric_263:
+  extends: .runtime_base
+  needs: [fabric, shaders]
+  variables:
+    MC_VERSION: "26.3"
+    MODLOADER: fabric
+    MCRT_LOADER: fabric
+    GAME_JAVA_VERSION: "25"
+    SR_LIGHTING_MODE: "2"
+    MESA_EXTENSION_OVERRIDE: "-GL_NVX_gpu_memory_info"
+  script:
+    - mkdir -p run/mods run/shaderpacks run/config
+    - cp dist/fabric-26.3/*.jar run/mods/
+    - find run/mods -name '*-sources.jar' -delete
+    - find run/mods -name '*-dev.jar' -delete
+    - |
+      set -euo pipefail
+      VERSION=$(grep '^fabric_api_version=' fabric/gradle.properties | cut -d= -f2 | sed 's/+26\.3$//')
+      test -n "$VERSION"
+      URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/iris/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%2226.3%22%5D' | jq -er '[.[] | select(.version_number | contains("1.12.3")) | select(any(.game_versions[]; . == "26.3"))][0].files[0].url')
+      echo "Iris URL: $URL"
+      curl -fL --retry 3 "$URL" -o run/mods/iris-fabric-26.3.jar
+      jar tf run/mods/iris-fabric-26.3.jar >/dev/null
+      URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/sodium/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%2226.3%22%5D' | jq -er '[.[] | select(.version_number == "mc26.3-0.9.4-fabric") | select(any(.game_versions[]; . == "26.3"))][0].files[0].url')
+      echo "Sodium URL: $URL"
+      curl -fL --retry 3 "$URL" -o run/mods/sodium-fabric-26.3.jar
+      jar tf run/mods/sodium-fabric-26.3.jar >/dev/null
+      curl -fL --retry 3 "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/${VERSION}+26.3/fabric-api-${VERSION}+26.3.jar" -o "run/mods/fabric-api-${VERSION}+26.3.jar"
+      (cd pack && zip -qr "$CI_PROJECT_DIR/run/shaderpacks/Softraced.zip" .)
+      test -s run/shaderpacks/Softraced.zip
+      unzip -t run/shaderpacks/Softraced.zip
+      cat > run/config/iris.properties <<'EOF'
+      shaderPack=Softraced.zip
+      enableShaders=true
+      enableDebugOptions=true
+      EOF
+      # Sodium defaults performance.use_no_error_g_l_context=true. Combined with Iris
+      # enableDebugOptions=true, Iris opens a modal tinyfd/xmessage dialog ("Due to a
+      # configuration issue, Iris may crash on this launch...") that blocks headless CI
+      # forever. Pre-set the value Iris writes after that dialog is dismissed.
+      cat > run/config/sodium-options.json <<'EOF'
+      {
+        "performance": {
+          "use_no_error_g_l_context": false
+        }
+      }
+      EOF
+      cat > run/shaderpacks/Softraced.zip.txt <<EOF
+      shadowMapResolution=512
+      shadowDistance=64.0
+      VOLUMETRIC_CLOUDS=false
+      PLANAR_CLOUDS=false
+      VOLUMETRIC_FOG=false
+      DOF_ENABLED=false
+      BLOOM_ENABLED=false
+      SR_LIGHTING_MODE=${SR_LIGHTING_MODE}
+      SR_SVGF_PASSES=3
+      EOF
+      cat run/shaderpacks/Softraced.zip.txt
+    - java -jar headlessmc.jar version install fabric 26.3
+    - download_mcrt
+    - launch_hmc
+    - |
+      set -euo pipefail
+      LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
+      test -s "$LOG"
+      grep -F "Softraced initialised (voxel window" "$LOG"
+      grep -F "Softraced Sodium/Embeddium terrain hook active" "$LOG"
+      grep -F "Using shaderpack: Softraced.zip" "$LOG"
+      grep -F "Softraced shaderpack integration detected." "$LOG"
+      grep -F "Softraced Iris 26.3 source-provider injection active" "$LOG"
+      grep -F "Softraced SSBO upload submitted" "$LOG"
+      grep -F "shaderPack=Softraced.zip" run/config/iris.properties
+      grep -F "SR_LIGHTING_MODE=${SR_LIGHTING_MODE}" run/shaderpacks/Softraced.zip.txt
+      if grep -F "Close the existing render pass" "$LOG"; then
+        echo "Softraced tried to upload SSBOs while a RenderPearl render pass was open"
+        exit 1
+      fi
+      if grep -F "Softraced disabled" "$LOG"; then
+        echo "Softraced disabled itself during the Minecraft 26.3 shaderpack run"
+        exit 1
+      fi
+      if grep -F "no image registered for sr_gi_normal_image" "$LOG"; then
+        echo "Iris dropped image.sr_gi_normal_image for SR_LIGHTING_MODE=${SR_LIGHTING_MODE}"
+        exit 1
+      fi
+      if grep -Ei "Failed to load the shaderpack|Falling back to normal rendering without shaders|Failed to compile shaders|Error while reloading Shaders for Iris|ShaderCompileException|OutOfVideoMemoryError|Only up to 16 images|Bad token in expression|compatibility profile is not supported|Failed to create shader rendering pipeline" "$LOG"; then
+        echo "Iris failed to load or compile the Softraced shaderpack"
+        exit 1
+      fi
+      if grep -E "FATAL|\[ERROR\].*(Softraced|Mixin|Fabric Loader)" "$LOG"; then
+        echo "Runtime log contains a fatal or Softraced integration error"
+        exit 1
+      fi
+
+shaderpack_runtime_test_fabric_263:
+  extends: .shaderpack_runtime_fabric_263
+  variables:
+    MC_VERSION: "26.3"
+    MODLOADER: fabric
+    MCRT_LOADER: fabric
+    GAME_JAVA_VERSION: "25"
+    SR_LIGHTING_MODE: "2"
+    MESA_EXTENSION_OVERRIDE: "-GL_NVX_gpu_memory_info"
+
+shaderpack_basic_runtime_test_fabric_263:
+  extends: .shaderpack_runtime_fabric_263
+  variables:
+    MC_VERSION: "26.3"
+    MODLOADER: fabric
+    MCRT_LOADER: fabric
+    GAME_JAVA_VERSION: "25"
+    SR_LIGHTING_MODE: "1"
+    MESA_EXTENSION_OVERRIDE: "-GL_NVX_gpu_memory_info"
+
+runtime_test_vitrail_262:
+  extends: .runtime_base
+  needs: [vitrail]
+  timeout: 35m
+  variables:
+    MC_VERSION: "26.2"
+    MODLOADER: fabric
+    MCRT_LOADER: fabric
+    GAME_JAVA_VERSION: "25"
+  script:
+    - apt-get install -y -qq --no-install-recommends vulkan-tools
+    - mkdir -p run/mods
+    - cp dist/vitrail/*.jar run/mods/
+    - find run/mods -name '*-sources.jar' -delete
+    - find run/mods -name '*-dev.jar' -delete
+    - |
+      set -euo pipefail
+      VERSION=$(curl -fsSL --retry 3 https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/maven-metadata.xml | grep -o '<version>[^<]*+26\.2</version>' | sed -E 's#</?version>##g' | sort -V | tail -1)
+      test -n "$VERSION"
+      VERSION=${VERSION%+26.2}
+      URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/oSIKhgz3/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%2226.2%22%5D' | jq -er '[.[] | select(.version_number | contains("0.13.0-beta")) | .files[] | select(.primary == true)][0].url')
+      curl -fL --retry 3 "$URL" -o run/mods/vitrail-fabric-26.2.jar
+      URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/AANobbMI/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%2226.2%22%5D' | jq -er '[.[] | select(.version_number | test("0\.9\.2")) | .files[] | select(.primary == true)][0].url')
+      curl -fL --retry 3 "$URL" -o run/mods/sodium-fabric-0.9.2+mc26.2.jar
+      curl -fL --retry 3 "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/${VERSION}+26.2/fabric-api-${VERSION}+26.2.jar" -o "run/mods/fabric-api-${VERSION}+26.2.jar"
+    - java -jar headlessmc.jar version install fabric 26.2
+    - download_mcrt
+    - |
+      cat > run/options.txt <<'EOF'
+      version:4903
+      preferredGraphicsBackend:"vulkan"
+      onboardAccessibility:false
+      pauseOnLostFocus:false
+      EOF
+    - |
+      set -euo pipefail
+      ICD=$(find /usr/share/vulkan/icd.d -maxdepth 1 -type f -iname '*lvp*.json' -print -quit)
+      test -n "$ICD"
+      export VK_ICD_FILENAMES="$ICD"
+      vulkaninfo --summary
+      export HMC_FILES_LOCATION="$PWD/HeadlessMC"
+      xvfb-run -a -s "-screen 0 1920x1080x24 +extension GLX +render -noreset" java -Dhmc.xvfb.check=true -jar headlessmc.jar launch --offline --jvm "-Djava.awt.headless=false -XX:StackShadowPages=32" fabric 26.2
+    - |
+      set -euo pipefail
+      LOG="$(find . -path '*/logs/latest.log' -type f -print -quit)"
+      test -s "$LOG"
+      if grep -Fq "Softraced worker-side section palette snapshot capture completed" "$LOG"; then
+        echo "Worker capture ran without a verified active Softraced shaderpack"
+        exit 1
+      fi
+      grep -F "Softraced initialised (voxel window" "$LOG"
+      grep -F "Vitrail 0.13.0-beta starting" "$LOG"
+      grep -F "Using graphics backend Vulkan" "$LOG"
+      grep -F "Client setup reached on the Vulkan backend" "$LOG"
+      grep -F 'preferredGraphicsBackend:"vulkan"' run/options.txt
+
+release:
+  stage: release
+  image: eclipse-temurin:21-jdk
+  interruptible: false
+  needs:
+    - job: verify_loader_jars
+    - job: shaders
+    - job: runtime_test_12111
+      optional: true
+    - job: shaderpack_runtime_test_12111
+      optional: true
+    - job: shaderpack_basic_runtime_test_12111
+      optional: true
+    - job: shaderpack_off_runtime_test_12111
+      optional: true
+    - job: runtime_test_forge_1201
+      optional: true
+    - job: shaderpack_runtime_test_forge_1201
+      optional: true
+    - job: runtime_test_neoforge_1211
+      optional: true
+    - job: runtime_test_fabric_263
+      optional: true
+    - job: shaderpack_runtime_test_fabric_263
+      optional: true
+    - job: shaderpack_basic_runtime_test_fabric_263
+      optional: true
+    - job: runtime_test_vitrail_262
+      optional: true
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+      allow_failure: true
+  script:
+    - apt-get update -qq
+    - apt-get install -y -qq --no-install-recommends curl
+    - |
+      set -euo pipefail
+      VER=$(grep '^mod_version=' fabric/gradle.properties | cut -d= -f2)
+      TAG="v$VER"
+      mkdir -p out
+      for f in dist/forge/*.jar dist/neoforge/*.jar dist/fabric-26.3/*.jar dist/fabric-1.21.11/*.jar dist/vitrail/*.jar; do
+        [ -f "$f" ] || continue
+        case "$f" in *-sources.jar|*-dev.jar) continue ;; esac
+        cp "$f" out/
+      done
+      ls -l out
+      for asset in "softraced-forge-1.20.1-$VER.jar" "softraced-neoforge-1.21.1-$VER.jar" "softraced-fabric-26.3-$VER.jar" "softraced-fabric-1.21.11-$VER.jar" "softraced-vitrail-$VER.jar"; do
+        test -s "out/$asset" || { echo "Missing required release asset: $asset"; ls -l out; exit 1; }
+      done
+      API="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}"
+      for asset in out/*.jar; do
+        name=$(basename "$asset")
+        curl -fsSL --header "JOB-TOKEN: ${CI_JOB_TOKEN}" --upload-file "$asset" "${API}/packages/generic/softraced/${VER}/${name}"
+      done
+      if ! curl -fsSL --header "JOB-TOKEN: ${CI_JOB_TOKEN}" "${API}/releases/${TAG}" >/dev/null; then
+        curl -fsSL --request POST --header "JOB-TOKEN: ${CI_JOB_TOKEN}"           --data-urlencode "name=Softraced ${VER}"           --data-urlencode "tag_name=${TAG}"           --data-urlencode "ref=${CI_COMMIT_SHA}"           --data-urlencode "description=Draft Softraced ${VER} loader JARs uploaded by GitLab CI. Runtime jobs are manual unless RUN_RUNTIME_TESTS=1."           "${API}/releases"
+      fi
+      echo "Uploaded Softraced ${VER} JARs and ensured release ${TAG} exists."
