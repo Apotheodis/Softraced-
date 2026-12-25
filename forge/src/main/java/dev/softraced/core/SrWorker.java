@@ -1,5 +1,7 @@
 package dev.softraced.core;
 
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -10,6 +12,7 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 public final class SrWorker {
     private final ReentrantLock lock = new ReentrantLock();
+    private final Semaphore wake = new Semaphore(0);
     private volatile Thread thread;
     private volatile boolean running;
     private volatile Runnable job;
@@ -36,6 +39,12 @@ public final class SrWorker {
     public Throwable lastFailure() { return lastFailure; }
 
     public void clearFailure() { lastFailure = null; lastReported = null; }
+
+    /**
+     * Runs the job now instead of at the next period. Call right after releasing the lock, so the job
+     * runs between client ticks rather than colliding with one. Signals do not accumulate.
+     */
+    public void signal() { if (wake.availablePermits() == 0) wake.release(); }
 
     /** Starts the thread if needed and sets the job to run (every period). */
     public synchronized void start(Runnable job) {
@@ -102,7 +111,8 @@ public final class SrWorker {
                     }
                 }
                 try {
-                    Thread.sleep(Math.max(5L, periodMs));
+                    wake.tryAcquire(Math.max(5L, periodMs), TimeUnit.MILLISECONDS);
+                    wake.drainPermits();
                 } catch (InterruptedException interrupted) {
                     if (!running) return;
                 }

@@ -69,28 +69,40 @@ public final class ColumnSnapshot implements WorldView {
         IdentityHashMap<Object, Integer> localIds = new IdentityHashMap<>();
         List<BlockData> descriptions = new ArrayList<>();
         int index = 0;
+        // Terrain runs repeat the same state: resolve it once, not once per cell.
+        Object lastState = null;
+        int lastId = -1;
+        BlockData lastData = null;
+        boolean lastHasHeight = false;
+        List<Boolean> hasHeight = new ArrayList<>();
         for (int y = y0; y < top; y++) {
             for (int z = startZ; z < startZ + width; z++) {
                 for (int x = startX; x < startX + width; x++) {
                     Object state = world.stateAt(x, y, z);
-                    Integer id = localIds.get(state);
-                    if (id == null) {
-                        id = descriptions.size();
-                        localIds.put(state, id);
-                        BlockData data = descriptionCache.get(state);
-                        if (data == null) {
-                            data = copy(world.describe(state));
-                            descriptionCache.put(state, data);
+                    if (lastId < 0 || state != lastState) {
+                        Integer id = localIds.get(state);
+                        if (id == null) {
+                            id = descriptions.size();
+                            localIds.put(state, id);
+                            BlockData data = descriptionCache.get(state);
+                            if (data == null) {
+                                data = copy(world.describe(state));
+                                descriptionCache.put(state, data);
+                            }
+                            descriptions.add(data);
+                            String stateKey = data.stateKey();
+                            boolean embeddedFluid = stateKey != null
+                                    && (stateKey.contains("waterlogged=true") || stateKey.contains("fluidlogged=true"));
+                            hasHeight.add(data.fluid() && !embeddedFluid);
                         }
-                        descriptions.add(data);
+                        lastState = state;
+                        lastId = id;
+                        lastData = descriptions.get(lastId);
+                        lastHasHeight = hasHeight.get(lastId);
                     }
-                    ids[index] = id;
-                    BlockData captured = descriptions.get(id);
-                    String stateKey = captured == null ? null : captured.stateKey();
-                    boolean embeddedFluid = stateKey != null
-                            && (stateKey.contains("waterlogged=true") || stateKey.contains("fluidlogged=true"));
-                    heights[index] = captured != null && captured.fluid() && !embeddedFluid
-                            ? Math.max(0f, Math.min(1f, world.fluidHeight(state, captured, x, y, z))) : 0f;
+                    ids[index] = lastId;
+                    heights[index] = lastHasHeight
+                            ? Math.max(0f, Math.min(1f, world.fluidHeight(state, lastData, x, y, z))) : 0f;
                     index++;
                 }
             }
@@ -124,6 +136,9 @@ public final class ColumnSnapshot implements WorldView {
                 || iy >= stateIds.length / (width * width)) return AIR_TOKEN;
         return tokens[stateIds[(iy * width + iz) * width + ix]];
     }
+
+    /** Dense index of a handle returned by {@link #stateAt}; -1 for the out-of-snapshot air handle. */
+    static int indexOf(Object state) { return state instanceof StateToken token ? token.id : -1; }
 
     @Override public BlockData describe(Object state) {
         if (!(state instanceof StateToken token) || token.id < 0 || token.id >= states.length)

@@ -170,6 +170,7 @@ public final class SoftracedClient implements ClientModInitializer {
         }
         if (engine.config.lightingMode() != 0) {
             worker.start(() -> { if (!guiActive && engine.config.lightingMode() != 0) { engine.processPendingSnapshots(); uploader.publish(uploader.prepare(engine)); } });
+            worker.signal();
             uploader.tick(engine);
         } else if (worker.isRunning()) worker.stop();
     }

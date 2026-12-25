@@ -38,6 +38,8 @@ public final class SrEngine {
     private final Map<String, VoxModel> models = new HashMap<>();
     private final Map<Long, SceneState.LightRec> worldLights = new HashMap<>();
     private int scanCursor, tickCounter;
+    // 8x8 columns that may hold world lights (a superset): others skip the per-cell light removal.
+    private final Set<Long> litColumns = new HashSet<>();
     private int columns() { return (SrLayout.WINDOW_X / 8) * (SrLayout.WINDOW_Z / 8); }
 
     public record CapacityDiagnostics(
@@ -219,7 +221,7 @@ public final class SrEngine {
             SrLayout.setWide(config.wideWindow);
             grid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
             cache.clear(); snapshotDescriptions.clear(); snapshotInfoCache.clear(); preparedGeometryCache.clear(); pendingSnapshots.clear(); snapshotGeneration++;
-            worldLights.clear(); scanCursor = 0; colActive = new boolean[0];
+            worldLights.clear(); litColumns.clear(); scanCursor = 0; colActive = new boolean[0];
         }
     }
 
@@ -268,7 +270,7 @@ public final class SrEngine {
 
     public void resetWorld() {
         cache.clear(); snapshotDescriptions.clear(); snapshotInfoCache.clear(); pendingSnapshots.clear(); snapshotGeneration++;
-        worldLights.clear(); grid.clear(); grid.shapes.clear(); scanCursor = 0; colActive = new boolean[0];
+        worldLights.clear(); litColumns.clear(); grid.clear(); grid.shapes.clear(); scanCursor = 0; colActive = new boolean[0];
         scene.clearLights();
     }
 
@@ -388,10 +390,23 @@ public final class SrEngine {
     public void scanColumn(WorldView world, int bx, int bz) {
         long columnStarted = System.nanoTime();
         int top = Math.min(grid.originY() + SrLayout.WINDOW_Y, world.maxYExclusive());
+        boolean aligned = ((bx | bz) & 7) == 0;
+        long columnKey = columnKey(bx, bz);
+        boolean mayHoldLights = !aligned || litColumns.contains(columnKey);
+        boolean holdsLights = false;
+        ColumnSnapshot snapshot = world instanceof ColumnSnapshot s ? s : null;
+        Info[] memo = snapshot == null ? null : new Info[snapshot.uniqueStateCount() + 1];
         for (int x = bx; x < bx + 8; x++) for (int z = bz; z < bz + 8; z++) {
             int prevOver = 0;                                                   // tall outline (fence/wall) spilling into this cell from below
             for (int y = grid.originY(); y < top; y++) {
-                Info info = info(world, world.stateAt(x, y, z));
+                Object state = world.stateAt(x, y, z);
+                Info info;
+                if (memo == null) info = info(world, state);
+                else {
+                    int slot = ColumnSnapshot.indexOf(state) + 1;
+                    info = memo[slot];
+                    if (info == null) memo[slot] = info = info(world, state);
+                }
                 int spill = 0;
                 if (bigModels > 0 && info.kind() == VoxelGrid.AIR) spill = spillInto(world, x, y, z);   // part of a multi-block model whose origin is a neighbour
                 if (prevOver != 0 && info.kind() == VoxelGrid.AIR) grid.setKind(x, y, z, prevOver, VoxelGrid.PARTIAL);
@@ -404,13 +419,21 @@ public final class SrEngine {
                 long key = (((long) x & 0x3FFFFFF) << 38) | (((long) z & 0x3FFFFFF) << 12) | ((long) (y - grid.originY()) & 0xFFF);
                 if (info.lightTemplate() != null) {
                     var t = info.lightTemplate();
+                    holdsLights = true;
                     worldLights.put(key, new SceneState.LightRec(key, x + 0.5f, y + 0.5f, z + 0.5f, t.radius(), t.r(), t.g(), t.b(), t.intensity(), false, t.traced()));
-                } else if (!worldLights.isEmpty()) worldLights.remove(key);
+                } else if (mayHoldLights && !worldLights.isEmpty()) worldLights.remove(key);
             }
+        }
+        if (aligned) {
+            if (holdsLights) litColumns.add(columnKey); else litColumns.remove(columnKey);
+        } else if (holdsLights) {
+            for (int x = bx >> 3; x <= (bx + 7) >> 3; x++) for (int z = bz >> 3; z <= (bz + 7) >> 3; z++) litColumns.add(columnKey(x << 3, z << 3));
         }
         scanBlocksThisTick += (long) (top - grid.originY()) * 64L;
         scanColumnNanosThisTick += System.nanoTime() - columnStarted;
     }
+
+    private static long columnKey(int bx, int bz) { return ((long) (bx >> 3) << 32) | ((bz >> 3) & 0xFFFFFFFFL); }
 
     /** Shape id a multi-block model placed at (x-dx, y-dy, z-dz) puts into this (empty) cell, or 0. */
     private int spillInto(WorldView world, int x, int y, int z) {
