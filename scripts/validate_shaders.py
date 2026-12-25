@@ -262,6 +262,24 @@ def main() -> None:
             raise SystemExit(f"{module} packkit direct reservoir age encoding differs from ABI v1")
         if "float age;" not in module_gi or "floatBitsToUint(b.w)" not in module_gi or "0x40000000u" not in module_gi:
             raise SystemExit(f"{module} packkit is missing lossless GI reservoir age metadata")
+        if ("float srGiTarget(SrGiRes r, vec3 pos, vec3 N, vec3 receiverAlbedo)" not in module_gi
+                or "srGiContribution(r, pos, N) * max(receiverAlbedo, vec3(0.0))" not in module_gi):
+            raise SystemExit(f"{module} packkit is missing the receiver-material-aware ReSTIR GI target")
+    # Receiver albedo changes the candidate distribution, not the stored radiance.
+    # All candidate classes and final normalization must use the same destination target.
+    gi_material_target_calls = (
+        "srGiTarget(own, local, N, receiverMaterialSignature.rgb)",
+        "srGiTarget(t, local, N, receiverMaterialSignature.rgb)",
+        "srGiTarget(n, local, N, receiverMaterialSignature.rgb)",
+        "srGiTarget(acc.y, local, N, receiverMaterialSignature.rgb)",
+    )
+    if any(call not in gi_source for call in gi_material_target_calls):
+        raise SystemExit("Fresh, temporal, spatial, disocclusion, and final GI normalization must use receiver albedo")
+    if gi_source.count("vec4 receiverMaterialSignature = srMaterialCurrent(px);") != 1:
+        raise SystemExit("ReSTIR GI must capture one destination receiver material signature before reservoir reuse")
+    deferred5 = (SHADERS / "world0" / "deferred5.fsh").read_text(encoding="utf-8")
+    if "sceneData += SrFetchGI(texel).rgb * SR_GI_BRIGHTNESS;" not in deferred5 or "sceneData *= albedo;" not in deferred5:
+        raise SystemExit("Receiver albedo must remain a single downstream composite multiply, not be baked into stored GI radiance")
     for macro in ("SR_ATROUS_READ_SCRATCH", "SR_ATROUS_WRITE_SCRATCH"):
         if macro not in atrous_source:
             raise SystemExit(f"SVGF ping-pong implementation is missing {macro}")

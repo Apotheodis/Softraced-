@@ -74,7 +74,12 @@ vec3 srGiContribution(SrGiRes r, vec3 pos, vec3 N) {
 	float cosv = max(dot(N, d * inversesqrt(d2)), 0.0);
 	return r.Lo * (cosv * 0.31830988618);
 }
-float srGiTarget(SrGiRes r, vec3 pos, vec3 N) { return srLum(srGiContribution(r, pos, N)); }
+// Reservoir proposal target includes the destination receiver's linear RGB diffuse albedo.
+ // The stored contribution remains unalbedoed because deferred5 applies receiver albedo once
+ // after GI reconstruction. This changes candidate probabilities without changing the estimator.
+float srGiTarget(SrGiRes r, vec3 pos, vec3 N, vec3 receiverAlbedo) {
+	return srLum(srGiContribution(r, pos, N) * max(receiverAlbedo, vec3(0.0)));
+}
 
 float srGiJacobian(SrGiRes r, vec3 sourceWorld, vec3 targetWorld) {
 	if (dot(r.hitNormal, r.hitNormal) < 0.5) return 1.0;

@@ -197,6 +197,47 @@ public final class RestirGiReference {
         return expected;
     }
 
+    private static double[] multiplyRgb(double[] a, double[] b) {
+        return new double[]{a[0] * b[0], a[1] * b[1], a[2] * b[2]};
+    }
+
+    /** Luminance target for the destination receiver's linear diffuse albedo times unalbedoed GI contribution. */
+    private static double materialAwareGiTarget(GiCandidate candidate, double[] receiverAlbedo) {
+        return luminance(multiplyRgb(candidate.contribution, receiverAlbedo));
+    }
+
+    private static double materialAwareGiWeight(GiCandidate candidate, double[] receiverAlbedo, double mCap) {
+        return materialAwareGiTarget(candidate, receiverAlbedo)
+                * candidate.W * Math.min(candidate.M, mCap) * candidate.J;
+    }
+
+    /** The selected estimate remains unalbedoed; deferred composition multiplies receiver albedo exactly once. */
+    private static double[] materialAwareGiSelectedEstimate(GiCandidate selected, double[] receiverAlbedo,
+                                                            double weightSum, double totalM) {
+        double target = materialAwareGiTarget(selected, receiverAlbedo);
+        if (target <= 0.0 || weightSum <= 0.0) return new double[3];
+        return scale(selected.contribution, weightSum / (Math.max(totalM, 1.0) * target));
+    }
+
+    private static double[] materialAwareGiEnumeratedExpectedEstimate(GiCandidate[] candidates,
+                                                                       double[] receiverAlbedo, double mCap) {
+        double weightSum = 0.0, totalM = 0.0;
+        for (GiCandidate candidate : candidates) {
+            weightSum += materialAwareGiWeight(candidate, receiverAlbedo, mCap);
+            totalM += Math.min(candidate.M, mCap);
+        }
+        double[] expected = new double[3];
+        if (weightSum <= 0.0) return expected;
+        for (GiCandidate candidate : candidates) {
+            double weight = materialAwareGiWeight(candidate, receiverAlbedo, mCap);
+            if (weight <= 0.0) continue;
+            double probability = weight / weightSum;
+            double[] selected = materialAwareGiSelectedEstimate(candidate, receiverAlbedo, weightSum, totalM);
+            for (int channel = 0; channel < 3; channel++) expected[channel] += probability * selected[channel];
+        }
+        return expected;
+    }
+
     private static double closeError(double[] a, double[] b) {
         double error = 0.0;
         for (int channel = 0; channel < 3; channel++) error = Math.max(error, Math.abs(a[channel] - b[channel]));
@@ -282,6 +323,45 @@ public final class RestirGiReference {
         }
         check(allSelectedWeightsPreserved,
                 "composed GI estimator preserves every selected sample's next-frame reuse weight after M-cap storage");
+
+        // Material-aware target changes candidate probabilities, but the selected
+        // unalbedoed estimator remains unbiased because receiver albedo is applied once downstream.
+        double[] greenReceiverAlbedo = {0.05, 1.0, 0.05};
+        GiCandidate redCandidate = new GiCandidate(new double[]{2.0, 0.0, 0.0}, 1.0, 1.0, 1.0);
+        GiCandidate greenCandidate = new GiCandidate(new double[]{0.0, 2.0, 0.0}, 1.0, 1.0, 1.0);
+        GiCandidate blueCandidate = new GiCandidate(new double[]{0.0, 0.0, 2.0}, 1.0, 1.0, 1.0);
+        double redMaterialWeight = materialAwareGiWeight(redCandidate, greenReceiverAlbedo, giMCap);
+        double greenMaterialWeight = materialAwareGiWeight(greenCandidate, greenReceiverAlbedo, giMCap);
+        double blueMaterialWeight = materialAwareGiWeight(blueCandidate, greenReceiverAlbedo, giMCap);
+        check(greenMaterialWeight > redMaterialWeight * 10.0
+                        && greenMaterialWeight > blueMaterialWeight * 10.0,
+                "material-aware GI proposal favors outgoing radiance that contributes to the receiver's green albedo");
+        check(Math.abs(materialAwareGiTarget(redCandidate, new double[]{1.0, 1.0, 1.0}) - redCandidate.target) < 1e-12,
+                "white receiver albedo preserves the original GI proposal target");
+
+        double[] coloredReceiverAlbedo = {0.12, 0.76, 0.24};
+        GiCandidate[] materialAwareCandidates = {
+            new GiCandidate(new double[]{1.7, 0.15, 0.35}, 0.65, 29.0, 1.25),
+            new GiCandidate(new double[]{0.12, 1.45, 0.42}, 0.90, 8.0, 0.55),
+            new GiCandidate(new double[]{0.55, 0.18, 1.30}, 0.35, 3.0, 2.1),
+            new GiCandidate(new double[]{0.70, 0.80, 0.12}, 0.45, 17.0, 0.85)
+        };
+        double[] materialAwareExpected = materialAwareGiEnumeratedExpectedEstimate(
+                materialAwareCandidates, coloredReceiverAlbedo, giMCap);
+        double[] materialAwareReference = giReferenceExpectedEstimate(materialAwareCandidates, giMCap);
+        check(closeError(materialAwareExpected, materialAwareReference) < 1e-12,
+                "receiver-albedo-aware GI sampling preserves the exact unalbedoed RGB reservoir expectation");
+        GiCandidate[] reversedMaterialAwareCandidates = {
+            materialAwareCandidates[3], materialAwareCandidates[2],
+            materialAwareCandidates[1], materialAwareCandidates[0]
+        };
+        double[] reversedMaterialAwareExpected = materialAwareGiEnumeratedExpectedEstimate(
+                reversedMaterialAwareCandidates, coloredReceiverAlbedo, giMCap);
+        check(closeError(materialAwareExpected, reversedMaterialAwareExpected) < 1e-12,
+                "material-aware GI expected radiance is invariant to candidate enumeration order");
+        check(closeError(multiplyRgb(materialAwareExpected, coloredReceiverAlbedo),
+                        multiplyRgb(materialAwareReference, coloredReceiverAlbedo)) < 1e-12,
+                "material-aware GI receiver albedo is applied once after unbiased reservoir selection");
 
         // Energy-conservation stress case: exact positive Jacobians are retained,
         // so the estimator remains linear in outgoing RGB radiance and invariant

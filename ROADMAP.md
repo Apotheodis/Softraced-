@@ -49,7 +49,7 @@ The current ReSTIR GI implementation is one-bounce. Improve it in stages:
 10. [x] Extend the CPU reference to verify the streaming mixture's exact selected PDF, empirical sampling frequencies, active-slot gaps, and normalization. GLSL compilation and runtime visual/performance validation are still required.
 11. Profile the receiver-aware GPU path against the current scene-wide CDF proposal before enabling it by default. Record GPU time, candidate count, active light count, and resolution; retain a low-cost fallback if the proposal overhead exceeds its variance benefit.
 12. Add better importance sampling and indirect-light sampling.
-13. Add material-aware sampling.
+13. [x] Implement receiver-material-aware ReSTIR GI candidate sampling: weight the reservoir proposal by the destination receiver's linear RGB albedo while keeping reservoir radiance unalbedoed for the existing single downstream composite multiply. Four-loader CPU references verify chromatic preference, white-albedo baseline parity, candidate-order invariance, and exact unbiased RGB expectation. GPU profiling and rendered-image validation remain pending.
 14. Improve emissive surface handling.
 15. Improve disocclusion recovery.
 

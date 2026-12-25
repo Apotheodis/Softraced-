@@ -114,6 +114,8 @@ void main() {
 	if (!srActive() || !SrReconstruct(px, local, N, dist)) return;      // marker pixels keep whatever pass a wrote
 	vec3 Ng = srGiGeometricNormal(px, N);
 	srSeed(uvec2(px) + uvec2(211u, 7u), uint(frameCounter));
+	// Reuse is weighted against the destination receiver's current linear RGB albedo.
+	vec4 receiverMaterialSignature = srMaterialCurrent(px);
 
 	SrGiRes own = even ? srGiResLoad(imageLoad(sr_gres_image, srPA(px)), imageLoad(sr_gres_image, srPA1(px)))
 	                   : srGiResLoad(imageLoad(sr_gres_image, srPB(px)), imageLoad(sr_gres_image, srPB1(px)));
@@ -122,7 +124,7 @@ void main() {
 	// M=0 marks an invalid t=0 self-hit. It contributes no candidate samples;
 	// temporal or spatial reuse may still supply a valid reservoir.
 	acc.M = own.M;
-	acc.wSum = own.M > 0.0 && own.W > 0.0 ? srGiTarget(own, local, N) * own.W : 0.0;
+	acc.wSum = own.M > 0.0 && own.W > 0.0 ? srGiTarget(own, local, N, receiverMaterialSignature.rgb) * own.W : 0.0;
 
 	// ------------------------------------------------------------------ temporal reuse
 	vec3 worldPos = local + vec3(srOrigin.xyz);
@@ -157,15 +159,14 @@ void main() {
 					+ previousCameraPosition;
 				float J = srGiJacobian(t, prevReceiverWorld, worldPos);
 				if (J > 0.0) {
-					srGiAccAdd(acc, t, srGiTarget(t, local, N) * t.W * m * J, m);
+					srGiAccAdd(acc, t, srGiTarget(t, local, N, receiverMaterialSignature.rgb) * t.W * m * J, m);
 					hasTemporal = true;
 				}
 			}
 		}
 	}
 
-	// Cache the receiver's material class once; spatial candidates must not cross material boundaries.
-	vec4 receiverMaterialSignature = srMaterialCurrent(px);
+	// The cached signature also gates spatial and disocclusion reuse across material boundaries.
 
 	// ------------------------------------------------------------------ spatial reuse (adaptive radius)
 	// Strong history → tighter neighbourhood; weak / missing history → wider search.
@@ -200,7 +201,7 @@ void main() {
 		// rejection belongs in the surface validation above, not an energy fade.
 		float m = min(n.M, SR_RESTIR_GI_MCAP);
 		float J = srGiJacobian(n, sourceWorld, worldPos);
-		if (J > 0.0) srGiAccAdd(acc, n, srGiTarget(n, local, N) * n.W * m * J, m);
+		if (J > 0.0) srGiAccAdd(acc, n, srGiTarget(n, local, N, receiverMaterialSignature.rgb) * n.W * m * J, m);
 	}
 
 	// ------------------------------------------------------------------ disocclusion repair (wide search when history is weak)
@@ -221,7 +222,7 @@ void main() {
 			if (n.M <= 0.0 || n.W <= 0.0 || n.age >= SR_RESTIR_GI_MAX_AGE) continue;
 			float m = min(n.M, SR_RESTIR_GI_MCAP);
 			float J = srGiJacobian(n, sourceWorld, worldPos);
-			if (J > 0.0) srGiAccAdd(acc, n, srGiTarget(n, local, N) * n.W * m * J, m);
+			if (J > 0.0) srGiAccAdd(acc, n, srGiTarget(n, local, N, receiverMaterialSignature.rgb) * n.W * m * J, m);
 		}
 	}
 	#endif
@@ -242,7 +243,7 @@ void main() {
 	vec3 selectedVisibility = srTransmittance(local + Ng * 0.02, visibilityEnd);
 
 	// ------------------------------------------------------------------ final weight & store
-	float tgt = srGiTarget(acc.y, local, N);
+	float tgt = srGiTarget(acc.y, local, N, receiverMaterialSignature.rgb);
 	float W = tgt > 0.0 ? acc.wSum / (max(acc.M, 1.0) * tgt) : 0.0;
 	// Keep the full RIS weight. Hard truncation biases the GI estimate low; reduce
 	// variance through better sampling/denoising rather than clipping the estimator.
