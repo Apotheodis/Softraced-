@@ -12,11 +12,22 @@ Subcommands
 
 The engine never modifies the input archive and never ships third-party shader
 code: adapters live as small JSON manifests under shaderpacks/patches/families/.
+
+Euphoria Patches (EuphoriaPatcher) support
+  Profile adapters under scripts/compat_adapters/ (for example euphoria_patches.json)
+  are matched before the family adapters. EuphoriaPatcher writes the patched pack as a
+  FOLDER ("Complementary<Style>_rX + EuphoriaPatches_Y"), so analyze/adapt/validate also
+  accept a shaderpack directory. --euphoria-safe refuses to adapt an unpatched base
+  Complementary archive so EuphoriaPatcher's base verification keeps passing.
 """
 from __future__ import annotations
 
 import argparse
 import collections
+import hashlib
+import os
+import tempfile
+import zipfile
 import fnmatch
 import json
 import re
@@ -82,11 +93,17 @@ class PipelineAdapter:
     gbuffer_adapter: str | None = None
     composite_call: dict | None = None
     collision_policy: str = "fail"
+    profile: str | None = None
+    priority: int = 0
+    raw: dict = field(default_factory=dict)
 
-    def matches(self, names: set, corpus: str, legacy: bool) -> bool:
+    def matches(self, names: set, corpus: str, legacy: bool, archive_name: str = "",
+                root_files: set | None = None) -> bool:
         rules = self.detect
         if rules.get("fallback"):
             return False
+        if self.profile:
+            return self._matches_profile(rules, names, corpus, archive_name, root_files or set())
         if rules.get("legacyGlsl120"):
             return legacy
         required = rules.get("requiredFiles", [])
@@ -99,6 +116,61 @@ class PipelineAdapter:
             return any(sig in corpus for sig in texts)
         return bool(required)
 
+    def _matches_profile(self, rules: dict, names: set, corpus: str, archive_name: str,
+                         root_files: set) -> bool:
+        """Profile adapters (e.g. euphoria_patches) need the base family marker AND one
+        profile-specific marker. Base Complementary ships commented-out Euphoria placeholders
+        (AAA_THIS_IS_A_EUPHORIA_PATCHES_SETTINGS_FILE), so plain 'EUPHORIA_PATCHES' text is
+        deliberately not a signature."""
+        required = rules.get("requiredFiles", [])
+        if required and not all(any(fnmatch.fnmatchcase(n, pat) for n in names) for pat in required):
+            return False
+        if any(any(fnmatch.fnmatchcase(n, pat) for n in names) for pat in rules.get("anyFiles", [])):
+            return True
+        if any(sig in corpus for sig in rules.get("anyText", [])):
+            return True
+        if any(rf in root_files for rf in rules.get("rootFiles", [])):
+            return True
+        compact = re.sub(r"[^a-z0-9]", "", archive_name.lower())
+        return any(sig.lower() in compact for sig in rules.get("archiveNameContains", []))
+
+
+def _read_adapter(path: Path) -> PipelineAdapter | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise PatchError(f"Cannot read adapter manifest {path}: {exc}") from exc
+    if data.get("kind") != "pipeline-adapter":
+        return None
+    if data.get("schemaVersion") != 1 or data.get("family") not in FAMILIES:
+        raise PatchError(f"Unsupported adapter manifest: {path}")
+    policy = data.get("collisionPolicy", data.get("collision_policy", "fail"))
+    return PipelineAdapter(
+        id=data["id"], version=data["version"], family=data["family"], manifest=path,
+        description=str(data.get("description", "")), detect=dict(data.get("detect", {})),
+        properties_snippet=data.get("propertiesSnippet", ""),
+        dimension_layout=data.get("dimensionLayout", "auto"),
+        lighting_hook_globs=tuple(data.get("lightingHook", {}).get("globs", [])),
+        gbuffer_adapter=data.get("gbufferAdapter"),
+        composite_call=dict(data["compositeCall"]) if data.get("compositeCall") else None,
+        collision_policy=policy,
+        profile=data.get("profile"),
+        priority=int(data.get("priority", 0)),
+        raw=data)
+
+
+def load_profile_adapters(repo_root: Path) -> list[PipelineAdapter]:
+    """Optional profile adapters (scripts/compat_adapters/*.json), highest priority first."""
+    folder = repo_root / "scripts" / "compat_adapters"
+    adapters = []
+    if folder.is_dir():
+        for path in sorted(folder.glob("*.json")):
+            adapter = _read_adapter(path)
+            if adapter is not None and adapter.profile:
+                adapters.append(adapter)
+    adapters.sort(key=lambda a: (-a.priority, a.id))
+    return adapters
+
 
 def load_adapters(repo_root: Path) -> list[PipelineAdapter]:
     folder = repo_root / "shaderpacks" / "patches" / "families"
@@ -106,23 +178,9 @@ def load_adapters(repo_root: Path) -> list[PipelineAdapter]:
     if not folder.is_dir():
         raise PatchError(f"Adapter registry not found: {folder}")
     for path in sorted(folder.rglob("*.json")):
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise PatchError(f"Cannot read adapter manifest {path}: {exc}") from exc
-        if data.get("kind") != "pipeline-adapter":
-            continue
-        if data.get("schemaVersion") != 1 or data.get("family") not in FAMILIES:
-            raise PatchError(f"Unsupported adapter manifest: {path}")
-        adapters.append(PipelineAdapter(
-            id=data["id"], version=data["version"], family=data["family"], manifest=path,
-            description=str(data.get("description", "")), detect=dict(data.get("detect", {})),
-            properties_snippet=data.get("propertiesSnippet", ""),
-            dimension_layout=data.get("dimensionLayout", "auto"),
-            lighting_hook_globs=tuple(data.get("lightingHook", {}).get("globs", [])),
-            gbuffer_adapter=data.get("gbufferAdapter"),
-            composite_call=dict(data["compositeCall"]) if data.get("compositeCall") else None,
-            collision_policy=data.get("collisionPolicy", "fail")))
+        adapter = _read_adapter(path)
+        if adapter is not None and not adapter.profile:
+            adapters.append(adapter)
     order = {f: i for i, f in enumerate(FAMILIES)}
     adapters.sort(key=lambda a: order[a.family])
     return adapters
@@ -134,11 +192,67 @@ def _decode(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+DIRECTORY_PACK_TIME = (1980, 1, 1, 0, 0, 0)
+
+
+def directory_pack_entries(path: Path) -> list[tuple[str, Path]]:
+    entries = []
+    for dirpath, dirnames, filenames in os.walk(path):
+        dirnames.sort()
+        for fn in sorted(filenames):
+            full = Path(dirpath) / fn
+            if full.is_symlink():
+                raise PatchError(f"Symbolic links are not supported: {full}")
+            entries.append((full.relative_to(path).as_posix(), full))
+    return sorted(entries)
+
+
+def directory_pack_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    for name, full in directory_pack_entries(path):
+        h.update(name.encode("utf-8") + b"\0" + hashlib.sha256(full.read_bytes()).digest())
+    return h.hexdigest()
+
+
+def zip_directory_pack(path: Path, output: Path) -> None:
+    """Pack a shaderpack folder (EuphoriaPatcher writes folders) into a deterministic ZIP."""
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        for name, full in directory_pack_entries(path):
+            info = zipfile.ZipInfo(name, DIRECTORY_PACK_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            archive.writestr(info, full.read_bytes())
+
+
 def _pack_files(path: Path):
-    files, infos = tool.read_zip(path)
+    if path.is_dir():
+        with tempfile.TemporaryDirectory() as tmp:
+            packed = Path(tmp) / "folder-pack.zip"
+            zip_directory_pack(path, packed)
+            files, infos = tool.read_zip(packed)
+    else:
+        files, infos = tool.read_zip(path)
     root = tool.shader_root(list(files) + [n for n in infos if n.endswith("/")])
     rel = {tool.relpath(n, root): b for n, b in files.items() if tool.relpath(n, root) is not None}
     return files, infos, root, rel
+
+
+def _pack_sha256(path: Path) -> str:
+    return directory_pack_sha256(path) if path.is_dir() else tool.sha256(path)
+
+
+def _archive_root_files(files: dict, root: str) -> set:
+    """File names stored beside the shaders/ folder (pack root), e.g. EuphoriaPatchesLicense.txt."""
+    prefix = root.rstrip("/")
+    prefix = prefix[: -len("shaders")] if prefix.endswith("shaders") else prefix + "/"
+    out = set()
+    for name in files:
+        if name.startswith(prefix):
+            rest = name[len(prefix):]
+            if rest and "/" not in rest:
+                out.add(rest)
+    return out
 
 
 def _newline_style(text: str) -> str:
@@ -417,7 +531,14 @@ def analyze_pack(path: Path, repo_root: Path) -> dict:
 
     adapters = load_adapters(repo_root)
     chosen = None
+    root_files = _archive_root_files(files, root)
+    for adapter in load_profile_adapters(repo_root):
+        if adapter.matches(names, corpus, legacy, path.name, root_files):
+            chosen = adapter
+            break
     for adapter in adapters:
+        if chosen is not None:
+            break
         if adapter.detect.get("fallback") or adapter.detect.get("legacyGlsl120"):
             continue
         if adapter.matches(names, corpus, legacy):
@@ -434,10 +555,12 @@ def analyze_pack(path: Path, repo_root: Path) -> dict:
     return {
         "engine": ENGINE_VERSION,
         "archive": str(path),
-        "sha256": tool.sha256(path),
+        "sha256": _pack_sha256(path),
         "shaderRoot": root,
         "family": family,
         "adapter": chosen.id if chosen else None,
+        "profile": chosen.profile if chosen else None,
+        "sourceKind": "directory" if path.is_dir() else "zip",
         "legacyGlsl120": legacy,
         "glslVersions": dict(sorted(versions.items())),
         "newlineStyle": _newline_style(props),
@@ -465,7 +588,89 @@ def analyze_pack(path: Path, repo_root: Path) -> dict:
             "reservedPackedIdentifierUses": packed,
         },
         "alreadyAdapted": (root.rstrip("/") + "/" + LEDGER_NAME) in files,
+        "euphoriaPatches": euphoria_report(path, files, root, rel, props, sources, family, chosen),
     }
+
+
+# --------------------------------------------------------------------------- Euphoria Patches
+
+EUPHORIA_PROFILE = "euphoria_patches"
+
+
+def _define_default(texts: list[str], name: str):
+    """Return the last literal default of '#define NAME <int>' (shader option) or None."""
+    rx = re.compile(r"^[ \t]*#define[ \t]+" + re.escape(name) + r"[ \t]+(-?\d+)\b", re.M)
+    value = None
+    for text in texts:
+        for m in rx.finditer(text):
+            value = int(m.group(1))
+    return value
+
+
+def euphoria_report(path: Path, files: dict, root: str, rel: dict, props: str, sources: dict,
+                    family: str, chosen) -> dict:
+    profiles = [a for a in load_profile_adapters(Path(__file__).resolve().parents[1])
+                if a.profile == EUPHORIA_PROFILE]
+    profile_adapter = profiles[0] if profiles else None
+    patched = bool(chosen is not None and chosen.profile == EUPHORIA_PROFILE)
+    base = (not patched) and family == "complementary_family"
+    markers = []
+    if profile_adapter is not None:
+        rules = profile_adapter.detect
+        markers = sorted(n for n in rel for pat in rules.get("anyFiles", []) if fnmatch.fnmatchcase(n, pat))
+        markers += sorted(_archive_root_files(files, root) & set(rules.get("rootFiles", [])))
+        markers += [sig for sig in rules.get("anyText", []) if sig in props]
+    texts = [props] + [sources[n] for n in sorted(sources)]
+    colored = _define_default(texts, "COLORED_LIGHTING")
+    photonics_mode = _define_default(texts, "PHOTONICS_LIGHTING_MODE")
+    photonics_files = sorted(n for n in rel if n.startswith("photonics/") or n in ("ph_lights.json", "realtime.properties"))
+    coexistence = {
+        "softracedLightingComposite": "inert" if not (chosen and chosen.gbuffer_adapter) else "active",
+        "advancedColoredLighting": {
+            "option": "COLORED_LIGHTING",
+            "default": colored,
+            "enabledByDefault": bool(colored),
+            "actMacros": sorted({m for t in texts for m in re.findall(r"\bACT_[A-Z0-9_]+\b", t)})[:24],
+        },
+        "photonics": {
+            "hooksPresent": bool(photonics_files),
+            "hookFiles": photonics_files[:12],
+            "lightingModeDefault": photonics_mode,
+            "note": "Photonics lighting only activates when the Photonics mod defines PHOTONICS; Softraced does not composite its own lighting into this pack.",
+        },
+        "doubleLightingRisk": "none-from-softraced" if not (chosen and chosen.gbuffer_adapter) else "review",
+    }
+    if patched:
+        workflow = "generated-euphoria-pack"
+        recommendation = ("Adapt this generated Euphoria Patches pack; the euphoria_patches adapter "
+                          "relocates colliding pack SSBOs automatically (collision_policy remap).")
+    elif base:
+        workflow = "unpatched-base-complementary"
+        recommendation = ("Do not adapt this base Complementary archive when EuphoriaPatcher is installed: "
+                          "EuphoriaPatcher verifies the base archive. Let EuphoriaPatcher generate the "
+                          "'Complementary... + EuphoriaPatches_...' pack and adapt that instead.")
+    else:
+        workflow = "not-euphoria"
+        recommendation = ""
+    return {
+        "patched": patched,
+        "baseComplementary": base,
+        "workflow": workflow,
+        "markers": markers,
+        "profileAdapter": profile_adapter.id if profile_adapter else None,
+        "recommendation": recommendation,
+        "coexistence": coexistence,
+    }
+
+
+def euphoria_base_guard(report: dict, repo_root: Path) -> str | None:
+    info = report.get("euphoriaPatches") or {}
+    if info.get("baseComplementary"):
+        for adapter in load_profile_adapters(repo_root):
+            if adapter.profile == EUPHORIA_PROFILE:
+                return adapter.raw.get("basePackGuard", {}).get("reason") or info.get("recommendation")
+        return info.get("recommendation")
+    return None
 
 
 # --------------------------------------------------------------------------- adaptation
@@ -573,25 +778,48 @@ def _select_hook_targets(rel: dict, adapter: PipelineAdapter) -> list[str]:
 
 def adapt_pack(source: Path, output: Path, repo_root: Path, family: str | None = None,
                properties_only: bool = False, remap_ssbo: bool = False,
-               prefer_low_slots: bool = False) -> dict:
+               prefer_low_slots: bool = False, euphoria_safe: bool = False) -> dict:
     if source.resolve() == output.resolve():
         raise PatchError("Input and output must differ; the original shaderpack is never overwritten")
+    if source.is_dir() and output.resolve().is_relative_to(source.resolve()):
+        raise PatchError("Output must not be written inside the input shaderpack folder")
     report = analyze_pack(source, repo_root)
-    adapters = load_adapters(repo_root)
+    adapters = load_adapters(repo_root) + load_profile_adapters(repo_root)
     if family:
-        adapter = next((a for a in adapters if a.family == family), None)
+        adapter = next((a for a in adapters if a.family == family and not a.profile), None)
         if adapter is None:
             raise PatchError(f"Unknown adapter family: {family}")
     else:
         adapter = next(a for a in adapters if a.id == report["adapter"]) if report["adapter"] else None
+    euphoria = report.get("euphoriaPatches") or {}
+    if euphoria_safe:
+        guard = euphoria_base_guard(report, repo_root)
+        if guard:
+            raise PatchError(f"--euphoria-safe: refusing to adapt unpatched base Complementary pack {source.name}: {guard}")
     files, infos, root, rel = _pack_files(source)
     ledger_key = root.rstrip("/") + "/" + LEDGER_NAME
     result = {"engine": ENGINE_VERSION, "source": str(source), "output": str(output),
               "family": adapter.family if adapter else report["family"],
-              "adapter": adapter.id if adapter else None, "actions": [], "warnings": []}
+              "adapter": adapter.id if adapter else None,
+              "profile": adapter.profile if adapter else None,
+              "actions": [], "warnings": []}
+    if euphoria.get("baseComplementary"):
+        result["warnings"].append(
+            "Unpatched base Complementary pack: if EuphoriaPatcher is installed, keep this archive untouched "
+            "and adapt the generated 'Complementary... + EuphoriaPatches_...' pack instead (--euphoria-safe enforces this).")
+    if euphoria.get("patched"):
+        co = euphoria["coexistence"]
+        result["euphoriaPatches"] = euphoria
+        result["warnings"].append(
+            "Euphoria Patches pack: Softraced lighting hook stays inert (no G-buffer adapter), so Euphoria's "
+            f"Advanced Colored Lighting (COLORED_LIGHTING default {co['advancedColoredLighting']['default']}) and "
+            f"Photonics hooks (PHOTONICS_LIGHTING_MODE default {co['photonics']['lightingModeDefault']}) are not double-applied.")
 
     if report["softracedIntegrated"]:
-        tool.write_zip(output, files, infos)
+        if source.is_dir():
+            zip_directory_pack(source, output)
+        else:
+            tool.write_zip(output, files, infos)
         result["actions"].append("already-integrated: pack ships Softraced; copied unchanged")
         result["validation"] = validate_pack(output, repo_root, expect_adapted=False)
         return result
@@ -731,6 +959,8 @@ def adapt_pack(source: Path, output: Path, repo_root: Path, family: str | None =
               "gbufferAdapter": adapter.gbuffer_adapter if (adapter and not properties_only) else None,
               "propertiesOnly": properties_only,
               "ssboRemapping": applied_remap or prior_remap}
+    if adapter is not None and adapter.profile:
+        ledger["profile"] = adapter.profile
     files[ledger_key] = (json.dumps(ledger, indent=2, sort_keys=True) + "\n").encode("utf-8")
     tool.write_zip(output, files, infos)
     tool.read_zip(output)
@@ -839,7 +1069,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Softraced Compatibility Engine")
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("analyze", help="Detect family, pipeline layout, resources and ABI collisions")
-    p.add_argument("source", type=Path)
+    p.add_argument("source", type=Path, help="Shaderpack ZIP or folder (EuphoriaPatcher output folders are accepted)")
     p = sub.add_parser("adapt", help="Adapt a shaderpack into a separate output ZIP")
     p.add_argument("source", type=Path)
     p.add_argument("--output", required=True, type=Path)
@@ -849,6 +1079,9 @@ def main(argv=None):
                    help="Relocate colliding shaderpack-owned SSBOs off Softraced ABI slots 2..8 to free slots")
     p.add_argument("--prefer-low-slots", action="store_true",
                    help="Prefer free low SSBO slots (0..1, Oculus-compatible) before 9..15 when remapping")
+    p.add_argument("--euphoria-safe", action="store_true",
+                   help="Refuse to adapt an unpatched base Complementary archive (EuphoriaPatcher verifies it); "
+                        "adapt the generated 'Complementary... + EuphoriaPatches_...' pack instead")
     p = sub.add_parser("validate", help="Validate an adapted shaderpack against the Softraced ABI")
     p.add_argument("source", type=Path)
     p.add_argument("--idempotency-check", action="store_true",
@@ -862,7 +1095,8 @@ def main(argv=None):
         if args.command == "adapt":
             result = adapt_pack(args.source, args.output, repo_root, args.family,
                                 args.properties_only, remap_ssbo=args.remap_ssbo,
-                                prefer_low_slots=args.prefer_low_slots)
+                                prefer_low_slots=args.prefer_low_slots,
+                                euphoria_safe=args.euphoria_safe)
             print(json.dumps(result, indent=2))
             return 0 if result["validation"]["ok"] or result["family"] == "derivative_family" else 1
         result = validate_pack(args.source, repo_root)
@@ -872,7 +1106,7 @@ def main(argv=None):
                 again = Path(tmp) / "again.zip"
                 try:
                     adapt_pack(args.source, again, repo_root)
-                    a, _ = tool.read_zip(args.source)
+                    a, _ = _pack_files(args.source)[:2]
                     b, _ = tool.read_zip(again)
                     same = a.keys() == b.keys() and all(a[k] == b[k] for k in a)
                 except PatchError as exc:
