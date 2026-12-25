@@ -1,248 +1,187 @@
+<div align="center">
+
+<img src="docs/assets/softraced-icon.png" alt="Softraced icon" width="120" />
+
 # Softraced
 
-<img src="docs/assets/softraced-icon.png" alt="Softraced icon" width="96" />
+**Software voxel ray tracing, ReSTIR direct lighting, and ReSTIR global illumination for Minecraft Java shader packs.**
 
-[![Build Softraced](https://github.com/DissipateIn/Softraced/actions/workflows/build.yml/badge.svg)](https://github.com/DissipateIn/Softraced/actions/workflows/build.yml)
+[![GitLab Repository](https://img.shields.io/badge/GitLab-leonardo.devrkart%2Fsoftraced-FC6D26?logo=gitlab&logoColor=white)](https://gitlab.com/leonardo.devrkart/softraced)
+[![License: LGPL-3.0-only](https://img.shields.io/badge/License-LGPL--3.0--only-blue.svg)](LICENSE)
+[![Minecraft](https://img.shields.io/badge/Minecraft-1.20.1%20%E2%80%93%2026.4.1-62B47A?logo=minecraft&logoColor=white)](docs/COMPATIBILITY_MATRIX.md)
+[![Loaders](https://img.shields.io/badge/Loaders-Fabric%20%C2%B7%20NeoForge%20%C2%B7%20Forge%20%C2%B7%20Vitrail-DBD0B4)](#verified-loader--target-matrix)
+[![Shaders](https://img.shields.io/badge/Shaders-Iris%20%C2%B7%20Oculus%20%C2%B7%20Vitrail%20%C2%B7%20Euphoria%20Patches-8A2BE2)](docs/EUPHORIA_PATCHES.md)
+[![Headless Verified](https://img.shields.io/badge/Headless%20Verified-Mesa%20llvmpipe-success)](#verification-status)
 
-Softraced is a client-side Minecraft Java mod that provides a Minecraft-world integration layer for compatible Iris and Oculus shader packs. It scans nearby blocks, voxelizes the scene, selects and tracks light sources, and uploads scene data through shader-storage buffers for use by the included shader integration.
+</div>
 
-The project is an independent implementation. It is not affiliated with, or derived from, Photonics.
+Softraced is a client-side Minecraft Java mod that gives compatible Iris, Oculus, and Vitrail shader packs a Minecraft-world integration layer. It scans nearby blocks, voxelizes the scene, selects and tracks light sources, and uploads scene data through shader-storage buffers (SSBOs) that the shader pack's GLSL compute pipeline traces against. No hardware ray-tracing units or vendor RT extensions are required.
 
-## What is implemented
+Softraced is an independent project. It is **not affiliated with, endorsed by, or derived from** Photonics, Iris, Oculus, Sodium, Embeddium, Vitrail, or Euphoria Patches.
 
-- 256 x 128 x 256 and optional 512 x 128 x 512 voxel windows
-- Opaque, translucent, and partial-block voxel representations
-- Tie-preserving empty-brick DDA skipping for sparse transmittance and shadow rays
-- Collision-outline voxelization for non-cube blocks
-- Sparse crossed-plane voxelization for common non-collidable grasses and flowers
-- State-aware sparse cutout masks for vines and tall aquatic plants
-- Stable world-light selection and two handheld-light slots
-- Direct-light ReSTIR and ReSTIR GI shader passes
-- Adjustable lower-resolution lighting (`SR_LOW_RES_LIGHTING`, active by default at `75%` Balanced; selectable `50%` / `75%` / `100%`) scaling all 11 compute passes with a depth- and normal-aware bilateral upscaler (`sr_upscale.glsl`) and 3×3 silhouette pinhole fallback
-- Multi-Threading v2 (lock-free staging handoff, zero-alloc per-thread scratch, camera-prioritized dirty sections), dynamic modded dimensions & emissive block color sampling, and bytecode-guarded Minecraft/Sodium/Embeddium/Iris/Oculus hooks across **Fabric (`1.21.11`, `26.3`, `26.4.1`)**, **NeoForge (`1.21.1`, `26.1.2`)**, and **Forge (`1.20.1`)**
-- First-class **Euphoria Patches** (`EuphoriaPatcher`) support and 8-family Compatibility Engine (`scripts/softraced_compat_engine.py`)
-- World-space GI hit history with receiver-depth/normal validation and material/albedo-aware temporal, spatial, and disocclusion reuse; it reuses direct-reservoir metadata when available to avoid an extra image binding
-- Direct-light history validates light identity
-- Depth/normal/material/albedo-validated temporal accumulation with motion-weighted history and neighborhood color clipping
-- Depth/normal/material/albedo-aware spatial filtering across all three SVGF à-trous stages
-- Shared temporal luminance moments and ping-ponged material/albedo history are retained for direct and GI histories
-- Three iterative depth/normal-aware à-trous stages filter direct and GI lighting
-- Native Softraced light definitions with block- and state-specific overrides
-- Resource-pack-derived block colours and optional LabPBR material data
-- Custom `.vox` block models and `.vox` world exports
-- A settings screen and pack-controlled settings
-- Optional background world scanning and GPU packing
-- Three exclusive shaderpack lighting modes: **OFF** (no Softraced ray tracing or SSBO uploads), **BASIC** (one-sample direct software voxel ray tracing, no ReSTIR/GI), and **RESTIR** (temporal/spatial ReSTIR direct lighting and GI)
-- A bounded CPU worker pool parallelizes immutable geometry preparation and dirty SSBO buffer packing; Minecraft world access and graphics uploads remain on their owning threads
-- Software ray tracing runs through the shaderpack's GLSL compute pipeline and SSBOs; no hardware ray-tracing units or vendor RT extensions are required
+> **Project status:** experimental, version `0.10.4`. Builds, self-tests, and headless Minecraft runtime checks (Mesa llvmpipe under Xvfb) passed for all eight targets in the matrix below (Wave 6 for six targets; the Fabric 26.2 Vitrail and Iris targets in !29). Headless runtime proof is **not** visual-quality or hardware-GPU performance proof.
 
-The implementation also includes an included shader pack integration under `pack/shaders/` and may be adapted to other packs that provide the required buffer contract.
+---
 
-## Project status
+## Highlights
 
-This project is experimental.
+- **ReSTIR Direct Lighting + ReSTIR GI.** Temporal/spatial ReSTIR direct lighting and ReSTIR GI with world-space hit history, receiver depth/normal validation, and material/albedo-aware temporal, spatial, and disocclusion reuse. The GI integrand is currently one-bounce diffuse; opt-in `SR_GI_SKY_OCCLUSION` adds clamped multi-bounce albedo energy conservation.
+- **Adjustable Lower-Resolution Lighting + Bilateral Upscaler (active by default).** `SR_LOW_RES_LIGHTING` with `SR_LIGHTING_SCALE` at `50%` / `75%` (Balanced, default) / `100%`, scaling all 11 Softraced compute dispatches and reconstructing full resolution with the depth- and normal-aware bilateral upscaler `sr_upscale.glsl` plus a 3×3 silhouette pinhole fallback.
+- **Multi-Threading v2.** Lock-free `SrStagingHandoff`, zero-allocation per-thread scratch in `SrTaskPool`, core/mobile-aware worker caps, and camera-distance prioritized dirty sections (`SrSectionPriority`).
+- **Guarded Photonics-Style Hooks.** Bytecode-only Mixin plugins (never `Class.forName`) route Minecraft `LevelRenderer` / `ClientChunkCache`, Sodium / Embeddium `RenderSectionManager.scheduleRebuild`, and Iris / Oculus pipeline lifecycle events through the lock-free `SrHookRouter`.
+- **Modded Dimensions & Emissive Blocks.** Dynamic `SrDimensionProfile` (build height, sky, ceiling) and dynamic `SrEmissiveColor` sampling from `BlockState.getLightEmission`, baked sprite colour, and `BlockColors` tint.
+- **Jade-Style In-Game Settings Menu.** Live-searchable, categorized `SoftracedConfigScreen` (key `K`, `/softraced settings`) with atomic `config/softraced.json`; reachable from Fabric Mod Menu and from the Forge / NeoForge Mods screen, including Better ModList.
+- **Softraced Compatibility Engine + First-Class Euphoria Patches Support.** `scripts/softraced_compat_engine.py` detects shaderpack families, adapts packs, and remaps colliding SSBOs; the dedicated `euphoria_patches` adapter (`--euphoria-safe`) was headless-verified with real EuphoriaPatcher `1.11.8-r5.10.1` and Complementary Unbound `r5.10.1`.
+- **Mobile / Low-VRAM Presets.** Opt-in `SR_RESTIR_PRESET` (Mobile / Low-VRAM and Photonics Parity), conditional `sr_spatial_res` allocation (−31.64 MiB at 1080p for Mobile / 1-round presets), `mobileSafeMode`, and GLES translation-layer detection.
+- **Immutable-Safe SSBO Uploads.** Range-validated uploads that detect immutable Iris SSBO storage and copy through a reusable mutable staging buffer (`glCopyBufferSubData`) instead of failing with `GL_INVALID_OPERATION`.
+- **Temporary Aperture Icon.** `assets/softraced/icon.png` (512×512 RGBA) is wired into every loader's mod metadata.
 
-- GitHub Actions run #973 passed all five loader builds, self-test suites, packaged-JAR checks, and Minecraft client runtime smoke tests: Forge 1.20.1, NeoForge 1.21.1, Fabric 26.3, Fabric 1.21.11, and Fabric + Vitrail 26.2.
-- The included shader pack was loaded by Iris 1.10.8 with Sodium 0.8.x on Fabric 1.21.11. Iris selected `Softraced.zip`, created the Overworld rendering pipeline, and reported no shader preprocessor or shader compilation errors.
-- Headless runtime validation uses Mesa llvmpipe software rendering. It does not establish visual quality or performance on physical GPUs, nor compatibility with MobileGL/MobileGlues.
-- ReSTIR GI remains one-bounce. The iterative three-pass à-trous SVGF pipeline and material/albedo history are implemented; image quality and hardware GPU timing still require further validation.
+## Verified Loader & Target Matrix
 
-Do not treat a successful build or headless smoke test as proof of visual correctness or hardware compatibility.
+Evidence: the Wave 6 headless runtime logs recorded on 2026-12-25. Every Wave 6 run below exited `0`, submitted `Softraced SSBO upload submitted (7 buffers, 8220720 bytes)`, and logged `0` `GL_INVALID_OPERATION` and `0` mixin errors, on Mesa llvmpipe.
 
-## Development roadmap
+| Loader | Minecraft | Build JDK (bytecode) | Gradle wrapper | Shader loader (verified runtime) | Renderer (verified runtime) | Headless verified |
+| --- | --- | --- | --- | --- | --- | --- |
+| Fabric | 1.21.11 | 25 (21) | 9.9.0 | Iris 1.10.8 | Sodium 0.8.15 | Yes — Wave 6 |
+| Fabric | 26.2 | 25 (25) | 9.9.0 | Iris 1.11.4 (`fabric/` `-Ptarget262=true`, OpenGL) | Sodium 0.9.2 | Yes — !29 |
+| Fabric + Vitrail | 26.2 | 25 (25) | 9.9.0 | Vitrail 0.13.0-beta (native Vulkan) | Sodium 0.9.2 | Yes — !29 |
+| Fabric | 26.3 | 25 (25) | 9.9.0 | Iris 1.12.3 | Sodium 0.9.4 | Yes — Wave 6 |
+| Fabric | 26.4.1 | 25 (25) | 9.9.0 | Iris 1.12.5 | Sodium 0.9.4 | Yes — Wave 6 |
+| NeoForge 21.1.268 | 1.21.1 | 21 (21) | 9.9.0 | Iris 1.8.14-beta.1 | Sodium 0.8.15 | Yes — Wave 6 |
+| NeoForge 26.1.2.130 | 26.1.2 | 25 (25) | 9.9.0 | Iris 1.11.4 | Sodium 0.9.2 | Yes — Wave 6 |
+| Forge 47.3.0 | 1.20.1 | 17 (17) | 8.8 | Oculus 1.8.0 | Embeddium 0.3.31 | Yes — Wave 6 |
 
-See [ROADMAP.md](ROADMAP.md) for the prioritized plan covering ReSTIR GI,
-SVGF, voxel and material upgrades, direct-light importance, performance
-scaling, and standalone Softraced rendering improvements.
+**Fabric 26.2 note (!29).** Both 26.2 paths were verified headless with Fabric Loader 0.20.1, Fabric API 0.161.2+26.2, Sodium 0.9.2+mc26.2, and Mod Menu 20.0.5: exit `0`, shaderpack integration detected, dirty-section hooks active, and `Softraced SSBO upload submitted (7 buffers, 8220720 bytes)`. The Vitrail path ran on the Vulkan llvmpipe backend; the Iris path ran on OpenGL Mesa. Sodium 0.9.4+mc26.2 is not compatible with either path: it breaks Iris 1.11.4 and crashes Vitrail 0.13.0-beta during mixin application. The Vitrail module now includes Multi-Threading v2, modded dimensions and emissive colours, guarded Minecraft/Sodium hooks, and the Jade-style settings screen with Mod Menu.
 
-## Loader support
+## Architecture Overview
 
-| Loader | Minecraft | Status |
-| --- | --- | --- |
-| Forge | 1.20.1 | Build, self-tests, JAR verification, and client runtime smoke test passed |
-| NeoForge | 1.21.1 | Build, self-tests, JAR verification, and client runtime smoke test passed |
-| Fabric | 26.3 | Build, self-tests, JAR verification, and client runtime smoke test passed |
-| Fabric | 1.21.11 | Build, self-tests, JAR verification, client runtime smoke test, and Iris shaderpack activation passed |
-| Fabric + Vitrail | 26.2 | Build, self-tests, JAR verification, and headless shaderpack runtime passed (Vitrail 0.13.0-beta + Sodium 0.9.2, Vulkan llvmpipe); Wave 5/6 feature parity |
-| Fabric + Iris | 26.2 | Build, self-tests (`-Ptarget262=true`), JAR verification, and headless Iris shaderpack runtime passed (Iris 1.11.4 + Sodium 0.9.2, OpenGL) |
-
-
-Runtime integration also depends on the matching shader pipeline. Forge uses Oculus/Iris integration where available, NeoForge requires an Iris-compatible setup, Fabric 26.3 requires Iris, and Fabric 26.2 supports both [Vitrail Shaders](https://github.com/avpbynf/Vitrail-Shaders) 0.13.0-beta (`vitrail/`, native Vulkan) and Iris 1.11.4 (`fabric/` with `-Ptarget262=true`, OpenGL). Both 26.2 paths are verified with Sodium 0.9.2: Sodium 0.9.4 for 26.2 breaks Iris 1.11.4 and crashes Vitrail 0.13.0-beta during mixin application.
-
-## Launcher and mobile-renderer compatibility
-
-Softraced does not depend on a particular Minecraft Java launcher. Use a
-launcher that starts the supported Minecraft version and loader with the
-required shader pipeline; install the matching Softraced JAR in that instance's
-game directory. Launcher branding is not a compatibility boundary.
-
-Android launchers using MobileGL/MobileGlues are renderer-dependent and remain
-experimental. The mod detects GLES-backed translation layers independently of
-the reported desktop OpenGL version. Desktop-only GPU timestamp profiling is
-disabled on those contexts; this does not disable rendering or replace GPU
-measurements with CPU timings. Actual shader-pack support still depends on the
-renderer correctly implementing the compute-shader, shader-storage-buffer,
-image-load/store, synchronization, and GLSL features required by the active
-shader pipeline. A successful JAR build is not proof of mobile runtime support.
-
-For a useful compatibility report, include the launcher and version, Minecraft
-version, loader, shader pipeline and version, renderer name/version, GPU/driver,
-Softraced JAR and shader-pack ZIP versions, and a fresh `latest.log`.
-
-Use the [runtime test matrix](docs/MOBILE_RENDERER_TEST_MATRIX.md) to run and record reproducible launcher, loader, and renderer checks.
-
-## Installation
-
-1. Use the JAR for the loader and Minecraft version you are testing.
-2. Install the required loader and shader pipeline dependencies.
-3. Place the Softraced JAR in the `mods` folder.
-4. Copy the contents of `pack/` into a shader-pack directory, or create a zip containing those contents.
-5. Place the shader pack in `shaderpacks/`.
-6. Enable the shader pack and keep the pack-side and mod-side window settings aligned.
-
-Softraced remains inactive when the selected shader pack does not declare and size-match the expected SSBO buffers. CPU-side dirty versions track face colours, shape masks, brick indices, occupancy, block IDs, and material palettes independently. Brick-index cells and voxel occupancy/block-ID slots use bounded contiguous byte-range updates when the dirty span is small; large spans fall back to a full-buffer upload. Face colours, shapes, and material palettes remain per-buffer uploads.
-
-## Configuration
-
-Press **K** to open the settings screen. The same screen is available through `/softraced settings`, the Forge mod configuration entry, or Fabric Mod Menu when installed.
-
-Configuration is stored in `config/softraced.json`. The settings screen controls CPU update budget, lighting trace area, lights per chunk, block update speed, handheld lights, the wide voxel window, foliage tint, texture colours, and background threading.
-
-The wide voxel window must be enabled consistently in both the mod and shader pack and requires a restart.
-
-The included shader pack reads light definitions from
-`shaders/softraced_lights.json`; optional user definitions in
-`config/softraced_lights.json` override matching pack entries. Both use the
-native format:
-
-```json
-{
-  "format": "softraced",
-  "lights": {
-    "minecraft:torch": {
-      "color": "#ff914c",
-      "intensity": 171,
-      "radius": 1.1,
-      "traced": true
-    }
-  }
-}
+```mermaid
+flowchart LR
+    A[World / Chunks] --> B[Guarded Photonics-Style Hooks<br/>SrHookRouter + bytecode-only Mixin plugins]
+    B --> C[Multi-Threading v2 Voxelizer<br/>SrTaskPool · SrStagingHandoff · SrSectionPriority]
+    C --> D[Immutable-Safe SSBO Staging<br/>IrisBridge · OculusBridge · VitrailBridge]
+    D --> E[GLSL / SPIR-V ReSTIR Direct + GI<br/>SVGF à-trous · 0.75x lighting + bilateral upscaler]
+    E --> F[Iris / Oculus / Vitrail shader pipeline]
 ```
 
-Legacy Photonics-style `ph_lights.json` definitions and `photonics.*` shader options are no longer supported; migrate custom entries to this format.
+1. **Capture.** Only the client thread reads live world state; it captures immutable column snapshots.
+2. **Voxelize.** Worker threads in `SrTaskPool` prepare geometry and pack dirty SSBO ranges, handing results back through `SrStagingHandoff`.
+3. **Upload.** The loader bridge uploads on the render thread, using a staging-buffer copy when the shader loader allocated immutable storage.
+4. **Trace and filter.** The shader pack runs Softraced compute passes (direct lighting, ReSTIR, GI, SVGF filtering, upscaling) against the seven-SSBO contract.
+5. **Compatibility.** The offline Compatibility Engine adapts third-party packs, including Euphoria Patches output, to that contract.
 
-Compatible shader packs can expose Softraced settings from `Settings.glsl` using:
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design.
 
-- `SR_MOD_PERF_MODE`
-- `SR_MOD_TRACE_RADIUS`
-- `SR_MOD_LIGHTS_PER_CHUNK`
-- `SR_MOD_BLOCK_UPDATE_SPEED`
-- `SR_MOD_HANDHELD_LIGHTS`
-- `SR_MOD_FOLIAGE_TINT`
-- `SR_MOD_TEXTURE_COLORS`
+## Quick Start
 
-## Commands
+### Players
 
-- `/softraced settings` opens the settings screen.
-- `/softraced reload` reloads configuration and resource-pack-derived block data.
-- `/softraced export [radius]` writes a nearby voxel scene to `config/softraced_exports/` as a MagicaVoxel `.vox` file.
+1. Install the loader and shader pipeline for your Minecraft version (see the matrix above).
+2. Put the matching Softraced JAR in the instance's `mods` folder.
+3. Install a Softraced-enabled shader pack: copy the contents of `pack/` into a shader-pack folder or zip them, and place it in `shaderpacks/`.
+4. To use another pack, adapt it offline and install the separate output archive:
 
-## Shader pack integration
+   ```sh
+   python3 scripts/softraced_compat_engine.py analyze MyPack.zip
+   python3 scripts/softraced_compat_engine.py adapt MyPack.zip --output MyPack-Softraced.zip
+   python3 scripts/softraced_compat_engine.py validate MyPack-Softraced.zip --idempotency-check
+   ```
 
-The included pack-side contract is documented by the files in:
+5. Enable the pack, then press `K` or run `/softraced settings` to open the settings menu.
 
-- `pack/shaders/softraced/`
-- `pack/shaders/program/Softraced_*.comp`
-- `pack/shaders/Settings.glsl`
+Softraced stays inactive when the selected pack does not declare and size-match the expected SSBO buffers. For Euphoria Patches, follow the install order in [docs/EUPHORIA_PATCHES.md](docs/EUPHORIA_PATCHES.md).
 
-A compatible pack must declare the SSBO indices, buffer sizes, and image bindings expected by `SrLayout` and `sr_buffers.glsl`.
-
-The included pack optionally enables confidence-aware direct ReSTIR candidate budgeting with `SR_RESTIR_ADAPTIVE_CANDIDATES` in `pack/shaders/Settings.glsl`. It reduces fresh candidates only when reprojected history passes camera-cut, depth, normal, material/albedo, reservoir-weight, and age validation; invalid history always uses the configured maximum. Disable the define for fixed-budget A/B comparisons. GPU timing and image-quality validation remain pending.
-
-## Building
-
-Java and Gradle requirements are loader-specific:
-
-| Target | Java | Gradle |
-| --- | --- | --- |
-| Forge 1.20.1 | 17 | 8.8 |
-| NeoForge 1.21.1 | 21 | 8.10.2 |
-| Fabric 26.3 | 25 | 9.9.0 |
-| Fabric 1.21.11 foundation profile | Build runtime 25; mod bytecode 21 | Loom 1.20.2 |
-| Vitrail 26.2 | 25 | 9.9.0 (CI passes `-Pfabric_api_version=<latest 26.2>`) |
+### Developers
 
 ```sh
-cd forge && ./gradlew build
-cd ../neoforge && ./gradlew build
-cd ../fabric && ./gradlew build
-cd ../fabric && ./gradlew build -Ptarget12111=true
-cd ../vitrail && ./gradlew build -Pfabric_api_version=<Fabric API version for 26.2>
-cd fabric && ./gradlew build selfTest -Ptarget262=true   # Fabric 26.2 + Iris 1.11.4
+cd forge    && ./gradlew clean selfTest build                    # Forge 1.20.1 (JDK 17)
+cd neoforge && ./gradlew clean selfTest build                    # NeoForge 1.21.1 (JDK 21)
+cd neoforge && ./gradlew clean selfTest build -Ptarget2612=true  # NeoForge 26.1.2 (JDK 25)
+cd fabric   && ./gradlew clean selfTest build -Ptarget12111=true # Fabric 1.21.11 (JDK 25 runtime, bytecode 21)
+cd fabric   && ./gradlew clean selfTest build                    # Fabric 26.3 (JDK 25)
+cd fabric   && ./gradlew clean selfTest build -Ptarget2641=true  # Fabric 26.4.1 (JDK 25)
+cd vitrail  && ./gradlew clean selfTest build                    # Fabric 26.2 + Vitrail (JDK 25)
+cd fabric   && ./gradlew clean selfTest build -Ptarget262=true   # Fabric 26.2 + Iris 1.11.4 (JDK 25)
 ```
 
-Each loader provides a plain-main self-test task:
+Static checks from the repository root:
 
 ```sh
-cd forge && ./gradlew selfTest
-cd ../neoforge && ./gradlew selfTest
-cd ../fabric && ./gradlew selfTest
+python3 scripts/validate_shader_manifest_dispatch.py
+python3 scripts/validate_shaderpack_bindings.py
+python3 scripts/validate_shaders.py
+python3 -m unittest discover -s scripts -p 'test_*.py'
+python3 scripts/check_markdown_links.py
 ```
 
-### Compare full and incremental voxel SSBO uploads
+## Configuration & Commands
 
-Run the deterministic CPU-side benchmark from the Fabric project:
+Configuration lives in `config/softraced.json`; see [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for every key.
 
-```sh
-cd fabric && ./gradlew benchmarkVoxelUploads
-```
+- `/softraced settings` — open the settings screen.
+- `/softraced reload` — reload configuration and resource-pack-derived block data.
+- `/softraced export [radius]` — export nearby voxels to `config/softraced_exports/` as a MagicaVoxel `.vox` file.
 
-It compares full repacking/copying with dirty-range repacking/copying at 0%, 1%, 5%, 10%, 25%, 50%, 75%, and 100% changed slots, mixing brick removals with in-place voxel edits so the brick-index, occupancy, and block-ID paths are all exercised. The report includes bytes transferred, upload-operation counts, p50 packing/copy/total times, p95 total time, and effective host-copy throughput. The CSV is written to `fabric/build/reports/voxel-upload-benchmark.csv`; CI runs it and uploads the CSV artifact.
+Light definitions use the native Softraced format in `shaders/softraced_lights.json`, with optional user overrides in `config/softraced_lights.json`. Legacy Photonics-style `ph_lights.json` definitions are not supported.
 
-The destination is a simulated direct-memory buffer. These timings measure Java packing and host-side copy cost only; they are **not** OpenGL/Vulkan driver timings or GPU transfer timings. Use the external GPU-capture protocol below for device-level measurements.
+## Verification Status
 
-### Release all loader builds
+- Wave 6 headless runs passed for Fabric 1.21.11, 26.3, 26.4.1, NeoForge 1.21.1, 26.1.2, and Forge 1.20.1 with the dirty-section hooks active and 7 SSBOs (8,220,720 bytes) uploaded.
+- Fabric 26.2 headless runs (!29) passed for both Vitrail 0.13.0-beta (Vulkan llvmpipe) and Iris 1.11.4 (OpenGL) with Sodium 0.9.2, shaderpack integration detected, dirty-section hooks active, and 7 SSBOs (8,220,720 bytes) uploaded.
+- The NeoForge immutable-SSBO fix reduced `GL_INVALID_OPERATION` log lines from 134 to 0 on 1.21.1 and from 101 to 0 on 26.1.2.
+- Shaderpack compatibility: 9 of 24 matrix targets are headless-runtime verified; 0 of 24 have physical-GPU visual verification ([docs/COMPATIBILITY_MATRIX.md](docs/COMPATIBILITY_MATRIX.md)).
+- Not verified: rendered image quality, frame times on physical desktop GPUs, mobile launchers and MobileGL/MobileGlues renderers, and interactive clicking through the settings GUI.
 
-From the repository root, dispatch the build workflow on `main` and wait for it
-to finish successfully. It builds all five loader targets and creates or
-refreshes the version's draft release:
+## Documentation
 
-```sh
-gh workflow run build.yml --ref main
-gh run watch <run-id> --exit-status
-```
+| Document | Contents |
+| --- | --- |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | End-to-end systems architecture |
+| [docs/COMPATIBILITY_ENGINE.md](docs/COMPATIBILITY_ENGINE.md) | Compatibility Engine design and adapters |
+| [docs/COMPATIBILITY_MATRIX.md](docs/COMPATIBILITY_MATRIX.md) | 24-shaderpack compatibility matrix |
+| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Configuration keys and settings menu |
+| [docs/EUPHORIA_PATCHES.md](docs/EUPHORIA_PATCHES.md) | Euphoria Patches install order and SSBO remapping |
+| [docs/GPU_PROFILING.md](docs/GPU_PROFILING.md) | GPU pass profiling and log telemetry |
+| [docs/MOBILE_RENDERER_COMPATIBILITY.md](docs/MOBILE_RENDERER_COMPATIBILITY.md) | Mobile launcher and renderer notes |
+| [docs/MOBILE_RENDERER_TEST_MATRIX.md](docs/MOBILE_RENDERER_TEST_MATRIX.md) | Reproducible launcher/renderer test matrix |
+| [docs/MODDED_DIMENSIONS_AND_LIGHTS.md](docs/MODDED_DIMENSIONS_AND_LIGHTS.md) | Modded dimensions and emissive blocks |
+| [docs/MULTITHREADING.md](docs/MULTITHREADING.md) | CPU multithreading and upload benchmarks |
+| [docs/PERFORMANCE_BENCHMARKS.md](docs/PERFORMANCE_BENCHMARKS.md) | Presets, memory budget, headless results |
+| [docs/PERFORMANCE_OPTIMIZATION_AUDIT.md](docs/PERFORMANCE_OPTIMIZATION_AUDIT.md) | Performance optimization audit |
+| [docs/PHOTONICS_FEATURE_PARITY.md](docs/PHOTONICS_FEATURE_PARITY.md) | Feature comparison notes against Photonics |
+| [docs/RENDER_SCALING.md](docs/RENDER_SCALING.md) | Lower-resolution lighting and upscaling |
+| [docs/SHADERPACK_INJECTION_ARCHITECTURE.md](docs/SHADERPACK_INJECTION_ARCHITECTURE.md) | Shaderpack injection architecture |
+| [docs/SHADER_INTEGRATION_CONTRACT.md](docs/SHADER_INTEGRATION_CONTRACT.md) | SSBO and image binding contract |
+| [docs/WATER_TRANSPORT.md](docs/WATER_TRANSPORT.md) | Water light transport notes |
+| [shaderpacks/patches/README.md](shaderpacks/patches/README.md) | Declarative shaderpack patch tool |
+| [ROADMAP.md](ROADMAP.md) | Roadmap and completed waves |
+| [CHANGELOG.md](CHANGELOG.md) | Release notes |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup and MR workflow |
+| [SECURITY.md](SECURITY.md) | Vulnerability reporting |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Community expectations |
+| [LICENSE](LICENSE) | LGPL-3.0-only |
 
-The workflow command prints a run URL containing `<run-id>`. Once the run
-succeeds, publish the generated draft (the command reads the version from
-`fabric/gradle.properties`):
+## Repository Layout
 
-```sh
-VERSION=$(awk -F= '$1 == "mod_version" { print $2; exit }' fabric/gradle.properties)
-gh release edit "v$VERSION" --draft=false --repo DissipateIn/Softraced
-```
+- `fabric/` — Fabric targets for 1.21.11, 26.3, and 26.4.1 (Iris), plus the 26.2 Iris profile in `fabric/src/262/` (`-Ptarget262=true`)
+- `neoforge/` — NeoForge targets for 1.21.1 and 26.1.2 (Iris)
+- `forge/` — Forge 1.20.1 (Oculus + Embeddium)
+- `vitrail/` — Fabric 26.2 on Vitrail Shaders
+- `pack/` — bundled shader pack and pack-side integration
+- `shaderpacks/` — patch manifests, family adapters, and test packs
+- `scripts/` — validators, Compatibility Engine, telemetry tools, and tests
+- `.gitlab-ci.yml` — GitLab CI pipeline
 
-## Repository layout
+## Launcher & Mobile Renderers
 
-- `forge/` - Forge 1.20.1 loader
-- `neoforge/` - NeoForge 1.21.1 loader
-- `fabric/` - Fabric 26.3 loader (Iris)
-- `vitrail/` - Fabric 26.2 loader on Vitrail Shaders (shares the core with the other loaders; only `dev.softraced.vitrail` differs)
-- `fabric/src/262/` - Fabric 26.2 + Iris profile (`-Ptarget262=true`): Iris 1.11.x OpenGL SSBO adapter and 26.2 chunk-hook mixin
-- `pack/` - shader pack and pack-side integration
-- `.github/workflows/build.yml` - reproducible loader builds
+Softraced does not depend on a particular launcher. Android launchers using MobileGL/MobileGlues remain experimental; a successful build is not proof of mobile runtime support. When reporting a problem, include the launcher and version, Minecraft version, loader, shader pipeline and version, renderer, GPU/driver, Softraced and shader-pack versions, and a fresh `latest.log`.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidance and testing expectations.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
-## License
+## License & Attribution
 
-The project metadata identifies the Softraced mod sources as [LGPL-3.0-only](LICENSE). Shader-pack and third-party licensing details may differ. Use [pack/license.txt](pack/license.txt) and third-party dependency licenses when distributing derived or bundled builds.
+Softraced mod sources are licensed under [LGPL-3.0-only](LICENSE). Shader-pack and third-party licensing may differ; see [pack/license.txt](pack/license.txt).
 
-
-## Shaderpack compatibility and patching
-
-Softraced is being extended with a two-stage compatibility path: automatic adapters for recognized Iris/Oculus shader pipelines, plus a declarative patch system for shaderpacks that need targeted source or pipeline changes. The current patch-tool milestone can inspect shaderpack ZIPs, apply safe matching repairs, and write a separate patched archive without modifying the original.
-
-See [the injection architecture](docs/SHADERPACK_INJECTION_ARCHITECTURE.md) and [patch-tool guide](shaderpacks/patches/README.md). A successful patch or GLSL compile is not, by itself, proof that Softraced lighting is active; the matching ABI, buffer uploads, visible lighting, and stability must also be tested.
-
-
+Softraced is an independent project and is not affiliated with, endorsed by, or derived from Photonics, Iris, Oculus, Sodium, Embeddium, Vitrail, Euphoria Patches, or their authors. Those names are used only to describe compatibility.
