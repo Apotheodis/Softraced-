@@ -11,6 +11,12 @@ on:
       - 'scripts/test_inspect_legacy_shaderpack.py'
       - 'shaderpacks/patches/**'
       - 'docs/SHADERPACK_INJECTION_ARCHITECTURE.md'
+      - 'docs/SHADER_INTEGRATION_CONTRACT.md'
+      - 'pack/shaders/shaders.properties'
+      - '**/softraced_integration.json'
+      - 'scripts/validate_shader_manifest_dispatch.py'
+      - 'scripts/validate_shaders.py'
+      - 'docs/PHOTONICS_FEATURE_PARITY.md'
   push:
     branches: [main]
     paths:
@@ -19,6 +25,12 @@ on:
       - 'scripts/test_softraced_shaderpack.py'
       - 'shaderpacks/patches/**'
       - 'docs/SHADERPACK_INJECTION_ARCHITECTURE.md'
+      - 'docs/SHADER_INTEGRATION_CONTRACT.md'
+      - 'pack/shaders/shaders.properties'
+      - '**/softraced_integration.json'
+      - 'scripts/validate_shader_manifest_dispatch.py'
+      - 'scripts/validate_shaders.py'
+      - 'docs/PHOTONICS_FEATURE_PARITY.md'
 
 permissions:
   contents: read
@@ -40,6 +52,10 @@ jobs:
         run: |
           python -m py_compile scripts/inspect_legacy_shaderpack.py scripts/test_inspect_legacy_shaderpack.py
           python -m unittest -v scripts/test_inspect_legacy_shaderpack.py
+      - name: Validate Softraced compute dispatch manifest
+        run: |
+          python -m py_compile scripts/validate_shader_manifest_dispatch.py
+          python scripts/validate_shader_manifest_dispatch.py
       - name: Verify CLI entry points
         run: |
           python scripts/softraced_shaderpack.py --help

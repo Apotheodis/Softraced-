@@ -1,7 +1,7 @@
 # Softraced Shader Integration Contract
 
 **Contract ID:** `org.softraced.shader-integration`  
-**Contract version:** `1.0.0`  
+**Contract version:** `1.0.1`  
 **ABI magic:** `0x53520001`  
 **Machine-readable manifest:** `shaders/softraced_integration.json`
 
@@ -70,16 +70,21 @@ OpenGL/Vulkan-specific buffer access stays behind the loader's renderer bridge. 
 
 ## Compute entrypoints and temporal history
 
-The world deferred compute wrappers are scheduled in suffix order `deferred4_a` through `deferred4_g`:
+The world deferred compute wrappers are scheduled in suffix order `deferred4_a` through `deferred4_k`:
 
-| Stage | Shared shader | Wrapper | Condition |
+| Stage | Shared shader | Wrapper(s) | Condition |
 |---|---|---|---|
 | Voxel trace / direct lighting | `Softraced_trace.comp` | `deferred4_a.csh` | `SOFTRACED_ENABLED` |
 | Direct temporal reservoir | `Softraced_restir_a.comp` | `deferred4_b.csh` | `SR_RESTIR` |
-| Direct spatial reuse and shading | `Softraced_restir_b.comp` | `deferred4_c.csh` | `SR_RESTIR` |
-| Indirect reservoir | `Softraced_restir_gi.comp` | `deferred4_d.csh` | `SR_RESTIR_GI && SR_GI_ENABLED` |
-| Filter reconstruction | `Softraced_filter.comp` | `deferred4_e.csh` | `SOFTRACED_ENABLED` |
-| À-trous denoising | `Softraced_atrous.comp` | `deferred4_f.csh`, `deferred4_g.csh` | `SR_SVGF_PASSES` |
+| Direct spatial reuse, round 1 | `Softraced_restir_b.comp` | `deferred4_c.csh` | `SR_RESTIR && SR_RESTIR_SPATIAL_ROUNDS >= 1` |
+| Direct spatial reuse, round 2 | `Softraced_restir_b.comp` | `deferred4_d.csh` | `SR_RESTIR && SR_RESTIR_SPATIAL_ROUNDS >= 2` |
+| Direct spatial reuse, round 3 | `Softraced_restir_b.comp` | `deferred4_e.csh` | `SR_RESTIR && SR_RESTIR_SPATIAL_ROUNDS >= 3` |
+| Indirect reservoir | `Softraced_restir_gi.comp` | `deferred4_f.csh` | `SR_RESTIR_GI && SR_GI_ENABLED` |
+| SVGF reconstruction | `Softraced_filter.comp` | `deferred4_g.csh` | `SOFTRACED_ENABLED` |
+| À-trous denoising, pass 2 | `Softraced_atrous.comp` | `deferred4_h.csh` | `SR_SVGF_PASSES >= 2` |
+| À-trous denoising, pass 3 | `Softraced_atrous.comp` | `deferred4_i.csh` | `SR_SVGF_PASSES >= 3` |
+| À-trous denoising, pass 4 | `Softraced_atrous.comp` | `deferred4_j.csh` | `SR_SVGF_PASSES >= 4` |
+| À-trous denoising, pass 5 | `Softraced_atrous.comp` | `deferred4_k.csh` | `SR_SVGF_PASSES >= 5` |
 
 The pack owns the actual dispatch schedule and image bindings. Keep the shared program and wrapper names synchronized. The wrappers exist in Overworld, Nether, and End profiles. The ReSTIR GI shader retains a full-screen `workGroupsRender` dispatch for renderer portability. It exits non-representative invocations before receiver reconstruction, temporal/spatial reservoir work, or GI visibility evaluation. This reduces active GI work but does not reduce the number of dispatched workgroups; a future indirect-dispatch path would be needed for that additional saving.
 
@@ -110,6 +115,7 @@ The base voxel-lighting ABI and scene-magic check are required. Optional shader 
 
 CI must verify:
 - Manifest contract ID/version, ABI magic, SSBO bindings, capacities, and profile sizes.
+- Every manifest dispatch entry matches its compute source and wrapper in Overworld, Nether, and End; no unlisted `deferred4_a`–`deferred4_k` wrapper is permitted.
 - Equality of canonical and loader-packkit manifests and capability declarations.
 - Equality of Java `SrLayout` constants and GLSL buffer declarations.
 - Compilation of all active compute shaders and armor-glint stages.

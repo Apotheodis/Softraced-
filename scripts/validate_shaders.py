@@ -93,7 +93,7 @@ def validate_gi_metadata_storage() -> None:
 def validate_shader_integration_contract() -> None:
     manifest_path = SHADERS / "softraced_integration.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if manifest.get("contract") != "org.softraced.shader-integration" or manifest.get("version") != "1.0.0":
+    if manifest.get("contract") != "org.softraced.shader-integration" or manifest.get("version") != "1.0.1":
         raise SystemExit("Unsupported Softraced shader integration contract identity/version")
     abi = manifest.get("abi", {})
     if abi.get("magic") != "0x53520001" or abi.get("ssboBindings") != {
