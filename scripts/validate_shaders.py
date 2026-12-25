@@ -299,10 +299,17 @@ def main() -> None:
     if "#define SR_SVGF_PASSES 3" not in settings_source or "[1 2 3 4 5]" not in settings_source:
         raise SystemExit("SVGF must preserve the three-pass default and expose 1-5 iterations")
     schedule = (SHADERS / "shaders.properties").read_text(encoding="utf-8")
-    if re.search(r"(?m)^\s*#(?:if|elif)\b.*(?:SR_SVGF_PASSES|SR_RESTIR_SPATIAL_ROUNDS).*(?:<=|>=|<|>|==|!=)", schedule):
-        raise SystemExit("Shader properties must not compare Settings.glsl numeric options before those macros are included")
-    if "image.sr_spatial_res_image =" not in schedule:
-        raise SystemExit("ReSTIR spatial reservoir image must be allocated whenever ReSTIR is enabled")
+    # shaders.properties sees raw option values, so any comparison of the rounds slider must also
+    # account for the SR_RESTIR_PRESET overrides (preset 1 forces 1 round, preset 2 forces 3 rounds).
+    spatial_gate = "#if SR_RESTIR_PRESET == 2 || (SR_RESTIR_PRESET != 1 && SR_RESTIR_SPATIAL_ROUNDS > 1)"
+    for match in re.finditer(r"(?m)^\s*#(?:if|elif)\b.*(?:SR_SVGF_PASSES|SR_RESTIR_SPATIAL_ROUNDS).*(?:<=|>=|<|>|==|!=).*$", schedule):
+        if match.group(0).strip() != spatial_gate:
+            raise SystemExit("Shader properties must not compare Settings.glsl numeric options unless the ReSTIR preset overrides are mirrored")
+    gated = re.search(re.escape(spatial_gate) + r"\s*\n\s*image\.sr_spatial_res_image =", schedule)
+    if "image.sr_spatial_res_image =" not in schedule or not gated:
+        raise SystemExit("ReSTIR spatial reservoir image must be declared behind the multi-round spatial reuse gate")
+    if schedule.count("image.sr_spatial_res_image =") != 1:
+        raise SystemExit("ReSTIR spatial reservoir image must be declared exactly once")
     trace_source = (SHADERS / "program" / "Softraced_trace.comp").read_text(encoding="utf-8")
     if "return srCosineHemisphere(Ng);" not in lighting_source or "float gcos = dot(Ng, gRayDir);" not in trace_source:
         raise SystemExit("ReSTIR GI initial reservoir weight must match its geometric-normal cosine proposal PDF")
@@ -375,6 +382,10 @@ def main() -> None:
         raise SystemExit("Optional ReSTIR spatial dispatches must skip rounds beyond the configured count")
     if "layout (rgba32f) uniform image2D sr_spatial_res_image;" not in spatial_pass:
         raise SystemExit("ReSTIR spatial reservoir storage must be declared for optional dispatches")
+    if not re.search(r"#if SR_RESTIR_SPATIAL_ROUNDS > 1\s*\nlayout \(rgba32f\) uniform image2D sr_spatial_res_image;", spatial_pass):
+        raise SystemExit("ReSTIR spatial reservoir declaration must be compiled out when only one spatial round runs")
+    if "#elif SR_SPATIAL_RES_AVAILABLE" not in spatial_pass or "&& SR_SPATIAL_RES_AVAILABLE" not in spatial_pass:
+        raise SystemExit("ReSTIR spatial reservoir loads and stores must be guarded when the image is not allocated")
     if "ownSelected" not in spatial_pass or "r.age = own.age" not in spatial_pass:
         raise SystemExit("Direct ReSTIR spatial reuse must preserve the selected reservoir's temporal age")
     if "#define SR_RESTIR_SPATIAL_ROUNDS 1" not in settings_source or "[1 2 3]" not in settings_source:
