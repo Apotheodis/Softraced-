@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "kind": "pipeline-adapter",
+  "id": "org.softraced.adapter.chocapic-family",
+  "version": "1.0.0",
+  "family": "chocapic_family",
+  "description": "Chocapic13 shader family. Detection signature only in this repository (no Chocapic archive is stored here); receives the shared properties block and an inert lighting hook on composite.fsh.",
+  "detect": {
+    "anyText": [
+      "Chocapic13",
+      "Chocapic"
+    ],
+    "requiredFiles": []
+  },
+  "propertiesSnippet": "shaderpacks/patches/families/softraced-properties.snippet",
+  "dimensionLayout": "auto",
+  "lightingHook": {
+    "globs": [
+      "composite.fsh",
+      "world0/composite.fsh",
+      "world-1/composite.fsh",
+      "world1/composite.fsh"
+    ]
+  },
+  "gbufferAdapter": null,
+  "collisionPolicy": "fail"
+}

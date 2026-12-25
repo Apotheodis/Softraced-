@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "kind": "pipeline-adapter",
+  "id": "org.softraced.adapter.sildur-vibrant",
+  "version": "1.0.0",
+  "family": "sildur_vibrant",
+  "description": "Sildur's Vibrant Shaders: legacy GLSL 120 pipeline with root shaders/ plus world-1 and world1 overrides. Properties injection reuses the verified Sildur snippet. Source hook targets composite1, where the personal Softraced integration adds Softraced lighting.",
+  "detect": {
+    "anyText": [
+      "Sildur's Vibrant Shaders",
+      "SildurFX"
+    ],
+    "requiredFiles": [
+      "shaders.settings"
+    ]
+  },
+  "propertiesSnippet": "shaderpacks/patches/sildur/sildur-softraced-properties.snippet",
+  "dimensionLayout": "root",
+  "lightingHook": {
+    "globs": [
+      "composite1.fsh",
+      "world-1/composite1.fsh",
+      "world1/composite1.fsh"
+    ]
+  },
+  "gbufferAdapter": "sildur-personal-fix2",
+  "collisionPolicy": "fail"
+}
