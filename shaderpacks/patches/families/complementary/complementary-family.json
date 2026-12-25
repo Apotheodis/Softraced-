@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "kind": "pipeline-adapter",
   "id": "org.softraced.adapter.complementary-family",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "family": "complementary_family",
-  "description": "Complementary Reimagined/Unbound family (and Derivative-based packs that keep Complementary's voxel SSBOs). Complementary binds its player-vertex SSBO at binding 3 (bufferObject.3), which collides with the Softraced ABI slot 3; adaptation fails closed on that collision.",
+  "description": "Complementary Reimagined/Unbound family. Complementary binds its player-vertex SSBO at binding 3 (bufferObject.3), which collides with Softraced's Java-fixed ABI slot 3 (BUF_SHAPES). Fails closed by default; pass --remap-ssbo to relocate Complementary's colliding SSBO to the first free non-ABI slot (e.g. bufferObject.9 / binding = 9) while keeping Softraced ABI slots 2..8 intact.",
   "detect": {
     "anyText": [
       "Complementary Shaders",

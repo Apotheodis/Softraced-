@@ -333,5 +333,96 @@ class ValidationTests(EngineTestCase):
         self.assertEqual(engine.main(["adapt", str(comp), "--output", str(self.root / "c.zip")]), 2)
 
 
+class RemappingAndCompositeTests(EngineTestCase):
+    def test_plan_ssbo_remapping_selects_first_free_slot(self):
+        slots = {"buffers": {0: [50855936], 3: [5376]}, "images": {}, "features": {"optional": set(), "required": set()}}
+        bindings = {0: ["lib/blockData.glsl"], 3: ["lib/playerVertices.glsl"]}
+        plan = engine.plan_ssbo_remapping(slots, bindings, own_softraced=False)
+        self.assertTrue(plan["abiBoundInJava"])
+        self.assertEqual(plan["strategy"], "relocate-pack-ssbo")
+        self.assertEqual([(m["fromSlot"], m["toSlot"], m["oculusCompatible"]) for m in plan["mappings"]], [(3, 9, False)])
+
+        low_plan = engine.plan_ssbo_remapping(slots, bindings, own_softraced=False, prefer_low_slots=True)
+        self.assertEqual([(m["fromSlot"], m["toSlot"], m["oculusCompatible"]) for m in low_plan["mappings"]], [(3, 1, True)])
+
+    def test_remap_glsl_skips_comments_and_strings(self):
+        src = (
+            "// layout(std430, binding = 3) buffer Ignored {};\n"
+            "/* layout(std430, binding = 3) */\n"
+            "const char* s = \"layout(std430, binding = 3)\";\n"
+            "layout(std430, binding = 3) buffer Real { vec4 v; };\n"
+            "layout(std430, binding = 0) buffer Keep { vec4 k; };\n"
+        )
+        out, count = engine.remap_glsl_ssbo_bindings(src, {3: 9})
+        self.assertEqual(count, 1)
+        self.assertIn("layout(std430, binding = 9) buffer Real", out)
+        self.assertIn("layout(std430, binding = 0) buffer Keep", out)
+        self.assertIn("// layout(std430, binding = 3) buffer Ignored", out)
+
+    def test_adapt_with_remap_ssbo_relocates_complementary_style_collision(self):
+        files = synthetic("complementary_family", newline="\r\n", extra_props="bufferObject.0 = 50855936\r\nbufferObject.3 = 5376")
+        files["shaders/lib/voxelization/SSBOs/playerVerticesBuffer.glsl"] = (
+            "#extension GL_ARB_shader_storage_buffer_object : enable\n"
+            "layout(std430, binding = 3) buffer playerVerticesBuffer { vec3 v[4]; };\n"
+        )
+        src = self.pack("comp-syn.zip", files)
+        out = self.root / "comp-syn-out.zip"
+        with self.assertRaises(engine.PatchError):
+            engine.adapt_pack(src, out, REPO)
+        result = engine.adapt_pack(src, out, REPO, remap_ssbo=True)
+        self.assertTrue(result["validation"]["ok"], result["validation"])
+        data = contents(out)
+        props = data["shaders/shaders.properties"].decode()
+        self.assertIn("bufferObject.9 = 5376", props)
+        self.assertIn("bufferObject.3 = 135168", props)
+        glsl = data["shaders/lib/voxelization/SSBOs/playerVerticesBuffer.glsl"].decode()
+        self.assertIn("binding = 9", glsl)
+        self.assertNotIn("binding = 3", glsl)
+        again = self.root / "comp-syn-again.zip"
+        engine.adapt_pack(out, again, REPO)
+        self.assertEqual(data, contents(again))
+
+    @unittest.skipUnless((EXTERNAL / "ComplementaryReimagined_r5.10.1.zip").is_file(), "external Complementary pack not present")
+    def test_real_complementary_remap_ssbo_validates_and_is_idempotent(self):
+        out = self.root / "comp-real.zip"
+        result = engine.adapt_pack(EXTERNAL / "ComplementaryReimagined_r5.10.1.zip", out, REPO, remap_ssbo=True)
+        self.assertEqual(result["family"], "complementary_family")
+        self.assertTrue(result["validation"]["ok"], result["validation"])
+        data = contents(out)
+        self.assertIn(b"bufferObject.9 = 5376", data["shaders/shaders.properties"])
+        self.assertIn(b"binding = 9", data["shaders/lib/voxelization/SSBOs/playerVerticesBuffer.glsl"])
+        again = self.root / "comp-real2.zip"
+        engine.adapt_pack(out, again, REPO)
+        self.assertEqual(data, contents(again))
+
+    def test_hook_stays_after_leading_extension_directives(self):
+        src = "#version 120\r\n\r\n#extension GL_ARB_shader_texture_lod : enable\r\n#define FSH\r\n"
+        updated, changed = engine.inject_lighting_hook(src, define_composite=True)
+        self.assertTrue(changed)
+        self.assertLess(updated.index("#extension"), updated.index(engine.SOURCE_BEGIN))
+        self.assertIn("#define SR_COMPAT_COMPOSITE", updated)
+
+    def test_bsl_composite_call_injection_and_idempotency(self):
+        files = synthetic("bsl_family", newline="\r\n")
+        files["shaders/program/composite.glsl"] = (
+            "#ifdef FSH\r\nvoid main() {\r\n    vec4 color = vec4(1.0);\r\n    /*DRAWBUFFERS:01*/\r\n    gl_FragData[0] = color;\r\n}\r\n#endif\r\n"
+        )
+        src = self.pack("bsl-cc.zip", files)
+        out = self.root / "bsl-cc-out.zip"
+        result = engine.adapt_pack(src, out, REPO)
+        self.assertTrue(result["validation"]["ok"], result["validation"])
+        data = contents(out)
+        comp = data["shaders/program/composite.glsl"].decode()
+        self.assertIn(engine.COMPOSITE_BEGIN, comp)
+        self.assertIn("srCompatApplyLighting(color.rgb, texCoord, frameCounter, z0);", comp)
+        self.assertIn(b"srCompatApplyLighting", data["shaders/softraced/sr_compat_hook.glsl"])
+        again = self.root / "bsl-cc-again.zip"
+        engine.adapt_pack(out, again, REPO)
+        self.assertEqual(data, contents(again))
+
+    def test_ambiguous_composite_anchor_fails_closed(self):
+        with self.assertRaises(engine.PatchError):
+            engine.inject_composite_call("/*DRAWBUFFERS:01*/\n/*DRAWBUFFERS:01*/\n", "/*DRAWBUFFERS:01*/", "x();")
+
 if __name__ == "__main__":
     unittest.main()
