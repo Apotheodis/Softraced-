@@ -6,13 +6,13 @@ const vec2 workGroupsRender = vec2(1.0, 1.0);
 #include "/lib/Head/Common.inc"
 uniform vec2 screenSize;
 #include "/softraced/sr_gi_resolution.glsl"
-#include "/softraced/sr_buffers.glsl"
 
 // History images hold both ping-pong halves side by side (A: x in [0,W), B: x in [W,2W)); old Oculus/Iris allow only 16 images per pack.
 ivec2 srPA(ivec2 p) { return p; }
 ivec2 srPB(ivec2 p) { return p + ivec2(int(screenSize.x), 0); }
 
 #ifdef SR_IN_USE
+#include "/softraced/sr_buffers.glsl"
 
 layout (rgba16f) uniform image2D sr_raw_dir_image;
 layout (rgba16f) uniform image2D sr_raw_gi_image;

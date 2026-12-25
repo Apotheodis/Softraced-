@@ -13,9 +13,9 @@ layout (local_size_x = 8, local_size_y = 8) in;
 const vec2 workGroupsRender = vec2(1.0, 1.0);
 #include "/lib/Head/Common.inc"
 uniform vec2 screenSize;
-#include "/softraced/sr_buffers.glsl"
 
 #ifdef SR_IN_USE
+#include "/softraced/sr_buffers.glsl"
 layout (rgba16f) uniform image2D sr_dir_image;
 layout (rgba16f) uniform image2D sr_gi_image;
 layout (rgba16f) uniform image2D sr_raw_dir_image;
