@@ -1,4 +1,4 @@
-# Softraced configuration (Fabric)
+# Softraced configuration (Fabric, Forge, and NeoForge)
 
 Softraced stores user settings in `config/softraced.json`. The file is pretty-printed and written atomically (temporary file, then rename). A missing file is created with defaults. Corrupt JSON falls back to defaults without crashing. Existing `SrConfig` keys are preserved when the expanded options are saved.
 
@@ -8,7 +8,8 @@ Schema version key: `schemaVersion` (currently `3`). The older `configVersion` k
 
 - Press **K** (GLFW key `75`, configurable with `settingsKey`; `0` disables the key).
 - Run `/softraced settings`.
-- Fabric **Mod Menu**: Softraced → Configure. Mod Menu is optional (`suggests`). If it is not installed, the `modmenu` entrypoint is never loaded.
+- **Fabric (`1.21.11`, `26.3`, `26.4.1`) — Mod Menu:** Softraced → Configure. Mod Menu is optional (`suggests`); if absent, the `modmenu` entrypoint is never loaded.
+- **Forge (`1.20.1`) & NeoForge (`1.21.1`, `26.1.2`) — Mods / Better ModList:** Softraced → Config via `ConfigScreenHandler.ConfigScreenFactory` (Forge) and `IConfigScreenFactory` (NeoForge).
 
 The screen is Jade-inspired: title and live search, category tabs (**All**, **General**, **World Sync**, **Performance**, **Compatibility**), a scrollable option list (mouse wheel or scroll buttons), per-option **Reset**, and a footer with **Reset All**, **Cancel**, and **Save & Done**. Cancel discards unsaved edits. Save writes `config/softraced.json` and applies the values live. Options controlled by the active shader pack's own menu are shown disabled.
 
@@ -65,3 +66,4 @@ Block entities are voxelized through their block states; there is no separate bl
 | `allowSourceProviderInjection` | `true` | Minecraft 26.3 only: wrap Iris shader source provider. |
 
 Shader-pack lighting options (GI distance, lighting mode, ReSTIR presets) stay in the shader pack's own settings menu.
+

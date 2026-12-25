@@ -6,6 +6,8 @@ license="LGPL-3.0-only"
 modId="softraced"
 version="${mod_version}"
 displayName="Softraced"
+logoFile="assets/softraced/icon.png"
+logoBlur=false
 authors="Softraced contributors"
 description='''
 Experimental client-side voxel scene data and lighting integration for compatible Iris shader packs.
@@ -51,3 +53,4 @@ type="optional"
 versionRange="[0,)"
 ordering="AFTER"
 side="CLIENT"
+
