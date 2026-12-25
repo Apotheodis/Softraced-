@@ -553,11 +553,21 @@ def inject_composite_call(text: str, anchor: str, snippet: str) -> tuple[str, bo
     return text[:line_start] + block + text[line_start:], True
 
 
+# Packs with no composite stage (for example CaptTatsu's Miniature Shader, whose pipeline ends at
+# final) still get the inert lighting hook on their final pass so a later G-buffer adapter has an
+# anchor. Only used when none of the adapter's composite targets exist.
+FINAL_HOOK_FALLBACKS = ("world0/final.fsh", "world-1/final.fsh", "world1/final.fsh", "final.fsh")
+
+
 def _select_hook_targets(rel: dict, adapter: PipelineAdapter) -> list[str]:
     out = []
     for pattern in adapter.lighting_hook_globs:
         if pattern in rel and pattern not in out:
             out.append(pattern)
+    if not out:
+        for pattern in FINAL_HOOK_FALLBACKS:
+            if pattern in rel and pattern not in out:
+                out.append(pattern)
     return out
 
 

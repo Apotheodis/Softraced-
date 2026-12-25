@@ -6,8 +6,8 @@ Do not hand-edit this table; update the JSON registry and re-run `python3 script
 ## Summary
 
 - **Total shaderpack targets:** 24
-- **Analysis / ABI `[VERIFIED]`:** 5 / 24
-- **Headless MC + Iris Runtime `[VERIFIED]`:** 3 / 24
+- **Analysis / ABI `[VERIFIED]`:** 11 / 24
+- **Headless MC + Iris Runtime `[VERIFIED]`:** 8 / 24
 - **Physical GPU Visual Lighting `[VERIFIED]`:** 0 / 24
 - **SSBO ABI contract:** 2..8 (hardcoded in Java dev.softraced.core.SrLayout across Fabric, Forge, NeoForge)
 - **Collision remapping:** Pack-side relocation of colliding shaderpack-owned SSBOs to free slots (9..15 Iris/OpenGL 4.3+, or 0..1 Oculus 0..8 compatible)
@@ -19,11 +19,11 @@ Do not hand-edit this table; update the JSON registry and re-run `python3 script
 | --- | ---: |
 | `sildur_vibrant` | 2 |
 | `complementary_family` | 4 |
-| `bsl_family` | 6 |
-| `chocapic_family` | 5 |
+| `bsl_family` | 4 |
+| `chocapic_family` | 4 |
 | `derivative_family` | 2 |
-| `legacy_glsl120` | 2 |
-| `unknown` | 3 |
+| `legacy_glsl120` | 4 |
+| `unknown` | 4 |
 
 ## 24-Shaderpack Matrix
 
@@ -35,20 +35,20 @@ Do not hand-edit this table; update the JSON registry and re-run `python3 script
 | 4 | **Sildur's Enhanced Default** | `sildur_vibrant` | GLSL 120 (expected) | Expected 0 collisions (no upstream SSBOs) | `[UNTESTED]` | `[UNTESTED]` | `[UNTESTED]` | Analyze archive, verify Sildur family detection, adapt and test on headless Iris |
 | 5 | **BSL Shaders v10.1.10** | `bsl_family` | GLSL 120 (#extension GL_ARB_shader_texture_lod) | 0 collisions; 7 SSBO ABI + SR_COMPAT_COMPOSITE hook wired in composite.fsh & program/composite.glsl | `[VERIFIED]` | `[VERIFIED]` | `[UNTESTED]` | Wire deferred4 compute stages to BSL G-buffer (depthtex0 + colortex1 normal) and validate visual lighting on physical GPU |
 | 6 | **AstraLex Shaders (BSL Edit)** | `bsl_family` | GLSL 120 (BSL-derived, expected) | Expected 0 collisions; inherits BSL composite pipeline | `[UNTESTED]` | `[UNTESTED]` | `[UNTESTED]` | Analyze archive to confirm BSL family detection and unique /*DRAWBUFFERS:01*/ anchor |
-| 7 | **CaptTatsu's Miniature Shader** | `bsl_family` | GLSL 120 (BSL-derived, expected) | Expected 0 collisions | `[UNTESTED]` | `[UNTESTED]` | `[UNTESTED]` | Analyze archive and verify BSL family adapter compatibility |
-| 8 | **Solas Shader** | `bsl_family` | GLSL 120 / 330 compatibility (expected) | Unknown until analyzed (check custom images / SSBOs) | `[UNTESTED]` | `[UNTESTED]` | `[UNTESTED]` | Analyze archive, verify collision-free SSBO slots, adapt and test on headless Iris |
+| 7 | **CaptTatsu's Miniature Shader** | `legacy_glsl120` | GLSL 120 (program sources under program/*.fsh; no composite stage) | 0 collisions; 7 SSBO ABI verified; no composite pass, so the inert hook falls back to world0/world-1/world1 final.fsh | `[VERIFIED]` | `[VERIFIED]` | `[UNTESTED]` | Design a final-pass G-buffer composite adapter for packs without composite stages and validate visual lighting on physical GPU |
+| 8 | **Solas Shader** | `unknown` | GLSL 130 + 430 compatibility compute | 0 SSBO collisions (custom images floodfill_img, floodfill_img_copy, voxel_img do not overlap Softraced images); generic adapter | `[VERIFIED]` | `[VERIFIED]` | `[UNTESTED]` | Build a Solas G-buffer composite adapter (SR_COMPAT_COMPOSITE) and validate visual lighting on physical GPU |
 | 9 | **Insanity Shader** | `bsl_family` | GLSL 120 (BSL-derived, expected) | Expected 0 collisions | `[UNTESTED]` | `[UNTESTED]` | `[UNTESTED]` | Analyze archive and test BSL family adapter on headless Iris |
 | 10 | **Mellow Shader** | `bsl_family` | GLSL 120 / compatibility (expected) | Unknown until analyzed | `[UNTESTED]` | `[UNTESTED]` | `[UNTESTED]` | Analyze archive, confirm family detection, adapt and test on headless Iris |
 | 11 | **Complementary Reimagined r5.10.1** | `complementary_family` | GLSL 130 / 430 + compute (voxelization SSBOs) | Upstream bufferObject.3 (playerVerticesBuffer) relocated to bufferObject.9 via --remap-ssbo (Iris/GL 4.3+); Softraced 2..8 ABI intact | `[VERIFIED]` | `[VERIFIED]` | `[UNTESTED]` | Build Complementary G-buffer composite adapter (SR_COMPAT_COMPOSITE) and verify visual lighting on physical GPU |
-| 12 | **Complementary Unbound r5.x** | `complementary_family` | GLSL 130 / 430 + compute (expected) | Expected bufferObject.3 collision; supported via --remap-ssbo (3->9) | `[UNTESTED]` | `[UNTESTED]` | `[UNTESTED]` | Analyze archive, adapt with --remap-ssbo, and run headless Fabric 1.21.11 + Iris test |
+| 12 | **Complementary Unbound r5.10.1** | `complementary_family` | GLSL 130 + 400/430 compatibility | bufferObject.3 collision (player-vertex SSBO, 5376 bytes) relocated to bufferObject.9 with --remap-ssbo; 7 SSBO ABI verified | `[VERIFIED]` | `[VERIFIED]` | `[UNTESTED]` | Build Complementary G-buffer composite adapter (SR_COMPAT_COMPOSITE) and validate visual lighting on physical GPU |
 | 13 | **Euphoria Patches (Complementary Add-on)** | `complementary_family` | GLSL 130 / 430 + compute (expected) | Expected bufferObject.3 collision; supported via --remap-ssbo | `[UNTESTED]` | `[UNTESTED]` | `[UNTESTED]` | Analyze patched Complementary+Euphoria archive for extra SSBOs or reserved identifiers |
 | 14 | **Rethinking Voxels** | `complementary_family` | GLSL 430+ compute (heavy voxel SSBOs, expected) | Likely multiple SSBO collisions; inspect with analyze + --remap-ssbo | `[UNTESTED]` | `[UNTESTED]` | `[UNTESTED]` | Run analyze to inventory all bufferObject.* slots and verify free-slot availability |
 | 15 | **Chocapic13 V9.1 (Extreme / High)** | `chocapic_family` | GLSL 130 / 330 compatibility (expected) | Expected 0 collisions (synthetic chocapic_family adapter unit-tested) | `[UNTESTED]` | `[UNTESTED]` | `[UNTESTED]` | Analyze real Chocapic13 V9.1 archive, adapt, and run headless Iris test |
-| 16 | **Bliss Shader** | `chocapic_family` | GLSL 330 / 430 compatibility (expected) | Unknown until analyzed (check custom images / deferred4 slots) | `[UNTESTED]` | `[UNTESTED]` | `[UNTESTED]` | Analyze archive, verify Chocapic family detection and deferred4 slot availability |
+| 16 | **Bliss Shader** | `chocapic_family` | GLSL 120 + 330/430 compatibility compute | 0 SSBO collisions (custom images imgBlockData, imgLpv1, imgLpv2, imgVoxelMask do not overlap Softraced images) | `[VERIFIED]` | `[VERIFIED]` | `[UNTESTED]` | Build a Chocapic-family G-buffer composite adapter and validate visual lighting on physical GPU |
 | 17 | **Kappa Shader v5.x** | `chocapic_family` | GLSL 330 / 430 (expected) | Unknown until analyzed | `[UNTESTED]` | `[UNTESTED]` | `[UNTESTED]` | Analyze archive to determine whether Chocapic or dedicated family adapter is needed |
 | 18 | **Nostalgia Shader v5.x** | `chocapic_family` | GLSL 330 / 430 (expected) | Unknown until analyzed | `[UNTESTED]` | `[UNTESTED]` | `[UNTESTED]` | Analyze archive and check bufferObject/image/deferred4 layout |
-| 19 | **MakeUp - Ultra Fast** | `chocapic_family` | GLSL 120 / 130 (expected) | Expected 0 collisions | `[UNTESTED]` | `[UNTESTED]` | `[UNTESTED]` | Analyze archive, verify family detection and mobile-friendly GLSL compatibility |
-| 20 | **Photon Shader** | `unknown` | GLSL 430 / 450 + compute (expected) | Unknown until analyzed (modern compute pipeline; check SSBO/deferred4 slots) | `[UNTESTED]` | `[UNTESTED]` | `[UNTESTED]` | Analyze archive, check for SSBO/deferred4 collisions, design dedicated adapter if needed |
+| 19 | **MakeUp - Ultra Fast** | `legacy_glsl120` | GLSL 120 | 0 collisions; 7 SSBO ABI verified | `[VERIFIED]` | `[VERIFIED]` | `[UNTESTED]` | Build a legacy GLSL 120 G-buffer composite adapter and validate visual lighting on physical GPU |
+| 20 | **Photon Shader** | `unknown` | GLSL 400/430 compatibility + compute | 0 SSBO collisions, but world0/deferred4_a.csh is occupied by Photon's own sky-SH compute (shared vec3[256][9]); Softraced deferred4_a stage collides with it | `[VERIFIED]` | `[UNTESTED]` | `[UNTESTED]` | Relocate Softraced compute stages away from Photon's deferred4_a sky-SH program (stage-slot remap) and re-test on headless Iris |
 | 21 | **SEUS Renewed v1.0.1** | `legacy_glsl120` | GLSL 120 (expected) | Expected 0 collisions; legacy GLSL 120 adapter fallback | `[UNTESTED]` | `[UNTESTED]` | `[UNTESTED]` | Analyze archive with legacy_glsl120 adapter and test on headless Iris |
 | 22 | **SEUS PTGI HRR 2.1 / 3** | `unknown` | GLSL 330+ / custom path-tracing buffers (expected) | Unknown until analyzed (uses custom GI buffers; verify slot conflicts) | `[UNTESTED]` | `[UNTESTED]` | `[UNTESTED]` | User-supplied local analyze + adapt verification; evaluate GI coexistence |
 | 23 | **IterationT / IterationRP** | `unknown` | GLSL 330 / 430 (expected) | Unknown until analyzed | `[UNTESTED]` | `[UNTESTED]` | `[UNTESTED]` | Analyze archive and determine generic vs custom family adapter |
@@ -60,7 +60,13 @@ Do not hand-edit this table; update the JSON registry and re-run `python3 script
 - **Derivative 26.5 (Standalone Patch)** (`derivative_family`): Verified via shaderpacks/patches/derivative/derivative-26.5-softraced-standalone-0.10.1.json & engine already-integrated check.
 - **Sildur's Vibrant Shaders v2.02 (Extreme-VL / High / Med / Lite)** (`sildur_vibrant`): Real archive analyzed, adapted, and idempotency-validated in unit suite; personal G-buffer integration reference exists.
 - **BSL Shaders v10.1.10** (`bsl_family`): Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (50s), 0 GLSL compile/link errors, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes), idempotent.
+- **CaptTatsu's Miniature Shader** (`legacy_glsl120`): Miniature Shader 2.19 (Modrinth, sha256 5f224e90...) analyzed, adapted with legacy_glsl120 adapter, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (91s), 0 GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes).
+- **Solas Shader** (`unknown`): Solas Shader V3.10 (Modrinth, sha256 4e0bc081...) analyzed as unknown family (no BSL signature), adapted with generic adapter, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (105s), 0 GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes).
 - **Complementary Reimagined r5.10.1** (`complementary_family`): Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium with --remap-ssbo: exit 0 (75s), 0 GLSL compile/link errors, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes), idempotent.
+- **Complementary Unbound r5.10.1** (`complementary_family`): Complementary Unbound r5.10.1 (Modrinth, sha256 1e0f191d...) analyzed as complementary_family, adapted with --remap-ssbo (3->9), idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (85s), 0 GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes).
+- **Bliss Shader** (`chocapic_family`): Bliss v2.1.2 Chocapic13 edit (Modrinth, sha256 f41db92a...) analyzed as chocapic_family, adapted, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (93s), 0 GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes).
+- **MakeUp - Ultra Fast** (`legacy_glsl120`): MakeUp - Ultra Fast 9.6b (Modrinth, sha256 c5c864c7...) analyzed as legacy_glsl120, adapted, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 (77s), 0 GLSL compile/link errors, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8,220,720 bytes).
+- **Photon Shader** (`unknown`): Photon v1.4 (Modrinth, sha256 da0929b3...) analyzed as unknown family, adapted with generic adapter, idempotency-validated. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium: exit 0 but pipeline failed: deferred4_a link error 'Too much shared memory used (36860/32768)' and Iris disabled shaders; Softraced integration was not detected.
 
 ## Reproducing Verification
 

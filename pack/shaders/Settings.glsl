@@ -228,6 +228,7 @@ const ivec2 skyCaptureRes = ivec2(255, 256);
 #define SR_GI_RENDER_SCALE 100 // Active ReSTIR GI receiver density as a percentage of screen. Full resolution is safest; lower values require edge-aware reconstruction. [50 75 100]
 #define SR_GI_DISTANCE 64 // Maximum GI ray length in blocks. [16 32 48 64 96 128]
 #define SR_GI_BOUNCES 1 // Experimental: indirect light bounces for ReSTIR GI. 1 = single bounce (validated path). Each extra bounce adds rays and costs GPU time. [1 2 3 4]
+//#define SR_GI_SKY_OCCLUSION // Opt-in: attenuate the GI skylight term at each hit by a vertical sky-visibility march (darker caves and covered areas, coloured skylight through glass and water). Off keeps the previous unoccluded skylight term.
 #define SR_GI_BRIGHTNESS 1.0 // Brightness of Softraced's indirect light. [0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0 1.2 1.5 2.0 3.0 4.0 5.0]
 #define SR_AMBIENT_KEEP 0.25 // How much of Derivative's flat sky ambient stays when Softraced GI is active. [0.0 0.1 0.2 0.25 0.3 0.4 0.5 0.6 0.8 1.0]
 #define SR_RESTIR_PRESET 0 // ReSTIR quality preset. 0 = Custom (use the individual ReSTIR/SVGF settings below, existing defaults). 1 = Mobile / Low-VRAM (fewer candidates, neighbours and SVGF passes). 2 = Photonics Parity (opt-in: 32 candidates, 3 spatial rounds, 5 neighbours/round, 10 px radius, 5 SVGF passes). Presets 1 and 2 override the individual ReSTIR/SVGF settings and only affect RESTIR mode. [0 1 2]
@@ -340,8 +341,9 @@ const ivec2 skyCaptureRes = ivec2(255, 256);
 
 // Applied after every individual option so a preset wins over the sliders.
 // Guarded by RESTIR mode: OFF and BASIC never change behaviour or allocations.
-// Presets add no images or SSBOs; the intermediate spatial reservoir image is
-// already allocated for every RESTIR configuration (see shaders.properties).
+// Presets add no SSBOs. The intermediate spatial reservoir image (sr_spatial_res) is allocated
+// only when 2-3 spatial rounds run: shaders.properties mirrors these preset overrides, so the
+// Mobile / Low-VRAM preset and Custom with 1 round skip that allocation.
 #if SR_LIGHTING_MODE == 2
 	#if SR_RESTIR_PRESET == 1
 		// Mobile / Low-VRAM: lower ray and filter cost for low-core and mobile GPUs.
