@@ -3,7 +3,6 @@ package dev.softraced.neoforge;
 import dev.softraced.core.BlockData;
 import dev.softraced.core.TextureColors;
 import net.minecraft.client.Minecraft;
-import net.minecraft.resources.ResourceLocation;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -19,14 +18,14 @@ final class BlockTextures {
     private static final TextureColors.Source SOURCE = new TextureColors.Source() {
       @Override public String loadText(String ns, String path) {
         try {
-            var res = Minecraft.getInstance().getResourceManager().getResource(ResourceLocation.fromNamespaceAndPath(ns, path));
+            var res = NeoForgeCompat.getResource(Minecraft.getInstance().getResourceManager(), ns, path);
             if (res.isEmpty()) return null;
             try (InputStream in = res.get().open()) { return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8); }
         } catch (Exception | LinkageError e) { return null; }
       }
       @Override public TextureColors.Tex load(String ns, String path) {
         try {
-            var res = Minecraft.getInstance().getResourceManager().getResource(ResourceLocation.fromNamespaceAndPath(ns, "textures/" + path + ".png"));
+            var res = NeoForgeCompat.getResource(Minecraft.getInstance().getResourceManager(), ns, "textures/" + path + ".png");
             if (res.isEmpty()) return null;
             try (InputStream in = res.get().open()) {
                 BufferedImage img = ImageIO.read(in);

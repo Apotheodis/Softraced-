@@ -15,7 +15,6 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -50,7 +49,7 @@ final class SoftracedClient {
         container.registerExtensionPoint(IConfigScreenFactory.class, (modContainer, parent) -> INSTANCE.settingsScreen(parent));
         SoftracedNeoForge.LOGGER.info("Softraced config screen registered (IConfigScreenFactory) for NeoForge Mods and Better ModList");
         INSTANCE.ensureConfig();
-        SoftracedNeoForge.LOGGER.info("Softraced (NeoForge 1.21.1) initialised");
+        SoftracedNeoForge.LOGGER.info("Softraced (NeoForge {}) initialised", NeoForgeCompat.MC_VERSION);
     }
 
     private final SrEngine engine = new SrEngine();
@@ -70,8 +69,8 @@ final class SoftracedClient {
         private final java.util.IdentityHashMap<BlockState, BlockData> descriptions = new java.util.IdentityHashMap<>();
 
         Level(ClientLevel level) { this.level = level; }
-        public int minY() { return level.getMinBuildHeight(); }
-        public int maxYExclusive() { return level.getMaxBuildHeight(); }
+        public int minY() { return NeoForgeCompat.minY(level); }
+        public int maxYExclusive() { return NeoForgeCompat.maxYExclusive(level); }
 
         @Override public boolean isAirSection(int x, int y, int z) {
             return level.getChunk(x >> 4, z >> 4).getSection(level.getSectionIndex(y)).hasOnlyAir();
@@ -200,7 +199,7 @@ final class SoftracedClient {
         if (state.isAir()) return BlockData.airBlock();
         var rl = BuiltInRegistries.BLOCK.getKey(state.getBlock());
         String key = rl.toString();
-        boolean opaque = state.isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+        boolean opaque = NeoForgeCompat.isSolidRender(state);
         List<double[]> boxes = null;
         if (!opaque) {
             VoxelShape shape = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
@@ -210,7 +209,7 @@ final class SoftracedClient {
                 for (var bb : shape.toAabbs()) boxes.add(new double[]{bb.minX, bb.minY, bb.minZ, bb.maxX, bb.maxY, bb.maxZ});
             }
         }
-        BlockData d = new BlockData(key, stateKey(key, state), state.getLightEmission(), false, opaque, !state.getFluidState().isEmpty(),
+        BlockData d = new BlockData(key, NeoForgeCompat.stateKey(key, state), state.getLightEmission(), false, opaque, !state.getFluidState().isEmpty(),
                 state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).col, boxes);
         return texturesOn ? BlockTextures.apply(d) : d;
     }
@@ -343,7 +342,7 @@ final class SoftracedClient {
             if (openSettingsNext && mc.screen == null) { openSettingsNext = false; mc.setScreen(settingsScreen(null)); return; }
             int key = engine.config.settingsKey;
             if (key <= 0 || mc.screen != null || mc.getWindow() == null) { keyWasDown = false; return; }
-            boolean down = GLFW.glfwGetKey(mc.getWindow().getWindow(), key) == GLFW.GLFW_PRESS;
+            boolean down = GLFW.glfwGetKey(NeoForgeCompat.windowHandle(mc), key) == GLFW.GLFW_PRESS;
             if (down && !keyWasDown) mc.setScreen(settingsScreen(null));
             keyWasDown = down;
         } catch (Throwable t) { keyWasDown = false; }
@@ -507,16 +506,5 @@ final class SoftracedClient {
 
     private static void say(String s) { var p = Minecraft.getInstance().player; if (p != null) p.sendSystemMessage(Component.literal("[Softraced] " + s)); }
 
-    /** "minecraft:campfire[facing=north,lit=true]" - properties alphabetical. */
-    private static String stateKey(String blockKey, BlockState state) {
-        var values = state.getValues();
-        if (values.isEmpty()) return null;
-        List<String> parts = new ArrayList<>();
-        for (Map.Entry<Property<?>, Comparable<?>> e : values.entrySet()) parts.add(e.getKey().getName() + "=" + valueName(e.getKey(), e.getValue()));
-        Collections.sort(parts);
-        return blockKey + "[" + String.join(",", parts) + "]";
-    }
 
-    @SuppressWarnings("unchecked")
-    private static <T extends Comparable<T>> String valueName(Property<T> p, Comparable<?> v) { return p.getName((T) v); }
 }
