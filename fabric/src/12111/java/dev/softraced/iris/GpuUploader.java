@@ -81,7 +81,7 @@ public final class GpuUploader {
 
 
     private Object lastHolder;
-    private final AtomicReference<Packed> pending = new AtomicReference<>();
+    private final SrStagingHandoff<Packed> pending = new SrStagingHandoff<>();
     private volatile boolean ready, disabled, everUploaded;
     private volatile int epoch;
     private int seenEpoch = -1, ticksSinceFull = 1000, frame;
@@ -90,7 +90,7 @@ public final class GpuUploader {
     private int originX, originY, originZ;
 
     public boolean isLive() { return everUploaded && !disabled; }
-    public void invalidate() { inactiveScenePublished = false;  pending.set(null); everUploaded = false; ready = false; disabled = false; lastHolder = null; epoch++; }
+    public void invalidate() { inactiveScenePublished = false;  pending.clear(); everUploaded = false; ready = false; disabled = false; lastHolder = null; epoch++; }
 
     public boolean syncHolder() {
         Object holder = IrisBridge.holder();
@@ -99,7 +99,7 @@ public final class GpuUploader {
             lastHolder = holder;
             disabled = false;
             everUploaded = false;
-            pending.set(null);
+            pending.clear();
             epoch++;
             ready = sizesMatch(holder);
             if (ready) SoftracedClient.LOG.info("Softraced shaderpack integration detected.");
@@ -168,7 +168,7 @@ public final class GpuUploader {
 
     public void publish(Packed packed) {
         if (packed == null || packed.epoch != epoch) return;
-        pending.updateAndGet(old -> {
+        pending.publish(packed, (old, incoming) -> {
             if (packed.epoch != epoch) return old;
             if (old == null || old.epoch != packed.epoch) { packed.publishedNanos = System.nanoTime(); return packed; }
             packed.publishedNanos = old.publishedNanos == 0L ? System.nanoTime() : old.publishedNanos;
@@ -187,7 +187,7 @@ public final class GpuUploader {
 
     public void uploadPending() {
         if (!dev.softraced.config.SoftracedConfig.active().enabled && !masterToggleBypass) return;
-        Packed packed = pending.getAndSet(null);
+        Packed packed = pending.take();
         if (packed != null && packed.epoch == epoch && ready && !disabled) upload(packed);
     }
 
@@ -284,7 +284,7 @@ public final class GpuUploader {
 
     private void requeue(Packed rest) {
         if (rest == null) return;
-        pending.updateAndGet(old -> {
+        pending.publish(rest, (old, incoming) -> {
             if (old == null || old.epoch != rest.epoch) return rest;
             for (int i = 0; i < rest.data.length; i++) if (rest.data[i] != null && old.data[i] == null) old.data[i] = rest.data[i];
             for (GpuPacker.BufferUpdate u : rest.updates) if (old.data[u.bufferIndex()] == null) old.updates.add(u);
@@ -307,9 +307,9 @@ public final class GpuUploader {
         Packed p = new Packed();
         p.data[SrLayout.BUF_SCENE] = GpuPacker.scene(engine.scene);
         p.epoch = epoch;
-        pending.set(p);
+        pending.publish(p);
         uploadPendingIgnoringMasterToggle();
-        if (pending.get() == null) inactiveScenePublished = true;
+        if (pending.peek() == null) inactiveScenePublished = true;
     }
 
     private void uploadPendingIgnoringMasterToggle() {

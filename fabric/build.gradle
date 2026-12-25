@@ -150,7 +150,11 @@ if (!target12111) {
 
 // Plain-main tests (no JUnit): ./gradlew selfTest (includes bundled light definitions)
 sourceSets { test { java { srcDir 'src/test/java' } } }
-dependencies { testImplementation 'com.google.code.gson:gson:2.10.1' }
+dependencies {
+    testImplementation 'com.google.code.gson:gson:2.10.1'
+    // SoftracedFabricMixinPlugin implements IMixinConfigPlugin; the hook self test references it.
+    testImplementation 'net.fabricmc:sponge-mixin:0.17.5+mixin.0.8.7'
+}
 ['CoreSelfTest', 'FeatureSelfTest', 'PackSelfTest', 'RestirReference', 'RestirGiReference', 'TemporalFilterReference', 'TemporalMomentReference', 'ProposalSamplingReference', 'ReceiverProposalReference', 'GpuPassProfilerReference'].each { name ->
     tasks.register("self${name}", JavaExec) {
         classpath = sourceSets.test.runtimeClasspath
@@ -174,6 +178,14 @@ tasks.register('selfSoftracedConfigSelfTest', JavaExec) {
     workingDir = projectDir
 }
 tasks.named('selfTest') { dependsOn 'selfSoftracedConfigSelfTest' }
+
+// Multi-threading v2, modded dimensions/emissive blocks, and guarded Minecraft/Iris/Sodium hook checks.
+tasks.register('selfFabricMtModdedHooksSelfTest', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.softraced.core.FabricMtModdedHooksSelfTest'
+    workingDir = projectDir
+}
+tasks.named('selfTest') { dependsOn 'selfFabricMtModdedHooksSelfTest' }
 
 tasks.named('test') { enabled = false }
 

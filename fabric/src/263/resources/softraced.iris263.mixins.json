@@ -8,9 +8,12 @@
     "IrisVulkanComputeDispatchMixin263",
     "VulkanQueryPoolInvoker263",
     "IrisProgramNameMixin263",
-    "IrisShaderSourceProviderMixin263"
+    "IrisShaderSourceProviderMixin263",
+    "IrisPipelineLifecycleMixin",
+    "IrisReloadMixin"
   ],
   "injectors": {
     "defaultRequire": 0
-  }
+  },
+  "plugin": "dev.softraced.mixin.SoftracedFabricMixinPlugin"
 }

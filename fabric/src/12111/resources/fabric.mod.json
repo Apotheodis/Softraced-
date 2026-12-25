@@ -4,15 +4,27 @@
   "version": "${version}",
   "name": "Softraced",
   "description": "Experimental client-side voxel scene data and lighting integration for compatible Iris shader packs. Independent implementation; not affiliated with Photonics.",
-  "authors": ["Softraced contributors"],
+  "authors": [
+    "Softraced contributors"
+  ],
   "license": "LGPL-3.0-only",
   "environment": "client",
-  "mixins": ["softraced.iris.mixins.json", "softraced.sodium12111.mixins.json"],
+  "mixins": [
+    "softraced.iris.mixins.json",
+    "softraced.sodium12111.mixins.json",
+    "softraced.minecraft12111.mixins.json"
+  ],
   "entrypoints": {
-    "client": ["dev.softraced.client.SoftracedClient"],
-    "modmenu": ["dev.softraced.client.ModMenuIntegration"]
+    "client": [
+      "dev.softraced.client.SoftracedClient"
+    ],
+    "modmenu": [
+      "dev.softraced.client.ModMenuIntegration"
+    ]
   },
-  "suggests": { "modmenu": "*" },
+  "suggests": {
+    "modmenu": "*"
+  },
   "depends": {
     "fabricloader": ">=${loader_version}",
     "minecraft": "${minecraft_requirement}",

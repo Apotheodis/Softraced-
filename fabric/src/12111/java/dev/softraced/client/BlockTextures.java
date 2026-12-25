@@ -58,4 +58,32 @@ final class BlockTextures {
             ? data
             : data.withTextures((int[]) texture[0], (float[]) texture[1]);
     }
+
+    /**
+     * Recolours an emitter from the runtime resource-pack texture average (per-face colours already attached
+     * to the block), multiplied by the block colour tint, then the map colour. Does not consult a vanilla block list.
+     */
+    static BlockData applyEmissiveColor(BlockData d, net.minecraft.world.level.block.state.BlockState state) {
+        if (d == null || d.air() || d.emission() <= 0) return d;
+        int texture = -1;
+        if (d.faceColors() != null && d.faceColors().length == 6) {
+            long r = 0, g = 0, b = 0;
+            for (int c : d.faceColors()) { r += (c >> 16) & 255; g += (c >> 8) & 255; b += c & 255; }
+            texture = (int) ((r / 6) << 16 | (g / 6) << 8 | (b / 6));
+        }
+        int tint = blockTint(state);
+        int rgb = dev.softraced.core.SrEmissiveColor.resolveRgb(texture, tint, d.mapColor());
+        if (rgb < 0) return d;
+        int[] faces = new int[]{rgb, rgb, rgb, rgb, rgb, rgb};
+        return d.withTextures(faces, d.material());
+    }
+
+    private static int blockTint(net.minecraft.world.level.block.state.BlockState state) {
+        try {
+            int tint = Minecraft.getInstance().getBlockColors().getColor(state, null, null, 0);
+            return tint < 0 ? -1 : tint & 0xFFFFFF;
+        } catch (RuntimeException | LinkageError ignored) {
+            return -1;
+        }
+    }
 }
