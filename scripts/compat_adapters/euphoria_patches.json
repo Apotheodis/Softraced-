@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "kind": "pipeline-adapter",
+  "id": "org.softraced.adapter.euphoria-patches",
+  "version": "1.0.0",
+  "family": "complementary_family",
+  "profile": "euphoria_patches",
+  "priority": 100,
+  "description": "Euphoria Patches (EuphoriaPatcher mod) generated Complementary + EuphoriaPatches packs. EuphoriaPatcher verifies the base Complementary archive before patching and writes a separate 'Complementary<Style>_rX + EuphoriaPatches_Y' pack (a folder) into shaderpacks/. Adapt only that generated pack: it inherits Complementary's player-vertex SSBO at bufferObject.3 / binding 3, which collides with Softraced's Java-fixed ABI slot 3 (BUF_SHAPES). collision_policy remap relocates it automatically to the first free non-ABI slot (bufferObject.9 on Iris; --prefer-low-slots picks 1, which stays inside the Oculus 0..8 range). Softraced's injected lighting hook stays inert (no G-buffer adapter), so Euphoria's Advanced Colored Lighting (COLORED_LIGHTING / ACT) and its Photonics hooks keep exclusive ownership of the pack's lighting.",
+  "detect": {
+    "requiredFiles": [
+      "lib/pipelineSettings.glsl"
+    ],
+    "anyFiles": [
+      "lib/textRendering/new_Euphoria_Version.glsl",
+      "photonics/photonics.glsl",
+      "ph_lights.json"
+    ],
+    "anyText": [
+      "Exclusive Euphoria Profiles",
+      "screen.EUPHORIA_SETTINGS",
+      "screen.EP_VERSION"
+    ],
+    "archiveNameContains": [
+      "euphoriapatches"
+    ],
+    "rootFiles": [
+      "EuphoriaPatchesLicense.txt",
+      "InformationEuphoriaPatches.md"
+    ]
+  },
+  "basePackGuard": {
+    "family": "complementary_family",
+    "reason": "EuphoriaPatcher verifies the base Complementary archive (fingerprint/size) before applying EuphoriaPatches_*.patch. Adapting the base Complementary archive changes it, so EuphoriaPatcher rejects it or patches the wrong input. Keep the base .zip untouched and adapt the generated 'Complementary... + EuphoriaPatches_...' pack instead."
+  },
+  "propertiesSnippet": "shaderpacks/patches/families/softraced-properties.snippet",
+  "dimensionLayout": "world",
+  "lightingHook": {
+    "globs": [
+      "world0/composite.fsh",
+      "world-1/composite.fsh",
+      "world1/composite.fsh",
+      "composite.fsh"
+    ]
+  },
+  "gbufferAdapter": null,
+  "collisionPolicy": "remap",
+  "collision_policy": "remap",
+  "coexistence": {
+    "softracedLightingComposite": "inert",
+    "advancedColoredLighting": {
+      "option": "COLORED_LIGHTING",
+      "relatedPrefixes": ["ACT_"],
+      "defaultInGeneratedPack": 0
+    },
+    "photonics": {
+      "modMacro": "PHOTONICS",
+      "option": "PHOTONICS_LIGHTING_MODE",
+      "activation": "defined PHOTONICS && PHOTONICS_VERSION >= 301 && PHOTONICS_LIGHTING_MODE > 0 && defined IS_IRIS",
+      "defaultModeInGeneratedPack": 1,
+      "hookFiles": ["photonics/photonics.glsl", "ph_lights.json", "realtime.properties"]
+    }
+  }
+}
