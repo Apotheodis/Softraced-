@@ -7,7 +7,8 @@
     "GpuDispatchMixin263",
     "IrisVulkanComputeDispatchMixin263",
     "VulkanQueryPoolInvoker263",
-    "IrisProgramNameMixin263"
+    "IrisProgramNameMixin263",
+    "IrisShaderSourceProviderMixin263"
   ],
   "injectors": {
     "defaultRequire": 0
