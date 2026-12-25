@@ -38,6 +38,9 @@ public final class SrEngine {
     private final Map<String, VoxModel> models = new HashMap<>();
     private final Map<Long, SceneState.LightRec> worldLights = new HashMap<>();
     private int scanCursor, tickCounter;
+    // Height range {minY, maxY} of the world lights an 8x8 column may hold (a superset). Columns that are not
+    // listed hold none, so scans only look for stale lights inside this range.
+    private final Map<Long, int[]> litColumns = new HashMap<>();
     private int columns() { return (SrLayout.WINDOW_X / 8) * (SrLayout.WINDOW_Z / 8); }
 
     public record CapacityDiagnostics(
@@ -219,7 +222,7 @@ public final class SrEngine {
             SrLayout.setWide(config.wideWindow);
             grid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
             cache.clear(); snapshotDescriptions.clear(); snapshotInfoCache.clear(); preparedGeometryCache.clear(); pendingSnapshots.clear(); snapshotGeneration++;
-            worldLights.clear(); scanCursor = 0; colActive = new boolean[0];
+            worldLights.clear(); litColumns.clear(); scanCursor = 0; colActive = new boolean[0];
         }
     }
 
@@ -268,7 +271,7 @@ public final class SrEngine {
 
     public void resetWorld() {
         cache.clear(); snapshotDescriptions.clear(); snapshotInfoCache.clear(); pendingSnapshots.clear(); snapshotGeneration++;
-        worldLights.clear(); grid.clear(); grid.shapes.clear(); scanCursor = 0; colActive = new boolean[0];
+        worldLights.clear(); litColumns.clear(); grid.clear(); grid.shapes.clear(); scanCursor = 0; colActive = new boolean[0];
         scene.clearLights();
     }
 
@@ -388,10 +391,30 @@ public final class SrEngine {
     public void scanColumn(WorldView world, int bx, int bz) {
         long columnStarted = System.nanoTime();
         int top = Math.min(grid.originY() + SrLayout.WINDOW_Y, world.maxYExclusive());
+        boolean aligned = ((bx | bz) & 7) == 0;
+        long columnKey = columnKey(bx, bz);
+        int[] known = aligned ? litColumns.get(columnKey) : null;
+        int staleMin = !aligned ? Integer.MIN_VALUE : known == null ? Integer.MAX_VALUE : known[0];
+        int staleMax = !aligned ? Integer.MAX_VALUE : known == null ? Integer.MIN_VALUE : known[1];
+        int lightMin = Integer.MAX_VALUE, lightMax = Integer.MIN_VALUE;
+        ColumnSnapshot snapshot = world instanceof ColumnSnapshot s ? s : null;
+        Info[] memo = snapshot == null ? null : new Info[snapshot.uniqueStateCount() + 1];
+        // Sky fast path: an air layer over an empty brick changes nothing, unless a light or model spill could be there.
+        boolean canSkipAir = snapshot != null && bigModels == 0;
         for (int x = bx; x < bx + 8; x++) for (int z = bz; z < bz + 8; z++) {
             int prevOver = 0;                                                   // tall outline (fence/wall) spilling into this cell from below
             for (int y = grid.originY(); y < top; y++) {
-                Info info = info(world, world.stateAt(x, y, z));
+                if (canSkipAir && prevOver == 0 && ((y - grid.originY()) & 7) == 0 && snapshot.isAirLayer(y)
+                        && (y > staleMax || y + 7 < staleMin)
+                        && grid.contains(x, y, z) && grid.isBrickEmptyAt(x, y, z)) { y += 7; continue; }
+                Object state = world.stateAt(x, y, z);
+                Info info;
+                if (memo == null) info = info(world, state);
+                else {
+                    int slot = ColumnSnapshot.indexOf(state) + 1;
+                    info = memo[slot];
+                    if (info == null) memo[slot] = info = info(world, state);
+                }
                 int spill = 0;
                 if (bigModels > 0 && info.kind() == VoxelGrid.AIR) spill = spillInto(world, x, y, z);   // part of a multi-block model whose origin is a neighbour
                 if (prevOver != 0 && info.kind() == VoxelGrid.AIR) grid.setKind(x, y, z, prevOver, VoxelGrid.PARTIAL);
@@ -404,13 +427,23 @@ public final class SrEngine {
                 long key = (((long) x & 0x3FFFFFF) << 38) | (((long) z & 0x3FFFFFF) << 12) | ((long) (y - grid.originY()) & 0xFFF);
                 if (info.lightTemplate() != null) {
                     var t = info.lightTemplate();
+                    lightMin = Math.min(lightMin, y); lightMax = Math.max(lightMax, y);
                     worldLights.put(key, new SceneState.LightRec(key, x + 0.5f, y + 0.5f, z + 0.5f, t.radius(), t.r(), t.g(), t.b(), t.intensity(), false, t.traced()));
-                } else if (!worldLights.isEmpty()) worldLights.remove(key);
+                } else if (y >= staleMin && y <= staleMax && !worldLights.isEmpty()) worldLights.remove(key);
             }
+        }
+        if (aligned) {
+            if (lightMin <= lightMax) litColumns.put(columnKey, new int[]{lightMin, lightMax}); else litColumns.remove(columnKey);
+        } else if (lightMin <= lightMax) {
+            for (int x = bx >> 3; x <= (bx + 7) >> 3; x++) for (int z = bz >> 3; z <= (bz + 7) >> 3; z++)
+                litColumns.merge(columnKey(x << 3, z << 3), new int[]{lightMin, lightMax},
+                        (a, b) -> new int[]{Math.min(a[0], b[0]), Math.max(a[1], b[1])});
         }
         scanBlocksThisTick += (long) (top - grid.originY()) * 64L;
         scanColumnNanosThisTick += System.nanoTime() - columnStarted;
     }
+
+    private static long columnKey(int bx, int bz) { return ((long) (bx >> 3) << 32) | ((bz >> 3) & 0xFFFFFFFFL); }
 
     /** Shape id a multi-block model placed at (x-dx, y-dy, z-dz) puts into this (empty) cell, or 0. */
     private int spillInto(WorldView world, int x, int y, int z) {

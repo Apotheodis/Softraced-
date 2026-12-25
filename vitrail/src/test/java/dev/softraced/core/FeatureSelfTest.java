@@ -790,6 +790,61 @@ public final class FeatureSelfTest {
         boolean ran = jobRuns.await(5, TimeUnit.SECONDS), logged = reported.await(1, TimeUnit.SECONDS);
         failing.stop(); workerLog.removeHandler(capture);
         check(ran && logged && reports.get() == 1, "a repeating worker failure is logged exactly once (logs=" + reports.get() + ")");
+
+        // ---- signal() runs the job without waiting for the period ----
+        SrWorker signalled = new SrWorker(60_000);
+        java.util.concurrent.Semaphore wakeups = new java.util.concurrent.Semaphore(0);
+        signalled.start(wakeups::release);
+        boolean first = wakeups.tryAcquire(5, TimeUnit.SECONDS);
+        signalled.signal();
+        boolean second = wakeups.tryAcquire(5, TimeUnit.SECONDS);
+        signalled.stop();
+        check(first && second, "signal() wakes the worker before its period elapses");
+
+        // ---- a broken light leaves the scene, also after its column lost and regained lights ----
+        BlockData torch = new BlockData("minecraft:torch", null, 14, false, false, false, -1, null);
+        boolean[] lit = {true};
+        WorldView oneTorch = new WorldView() {
+            public int minY() { return 0; }
+            public int maxYExclusive() { return 16; }
+            public Object stateAt(int x, int y, int z) { return lit[0] && x == 3 && y == 4 && z == 5 ? "torch" : "air"; }
+            public BlockData describe(Object s) { return s.equals("torch") ? torch : BlockData.airBlock(); }
+        };
+        SrEngine relit = new SrEngine();
+        java.lang.reflect.Field lightsField = SrEngine.class.getDeclaredField("worldLights");
+        lightsField.setAccessible(true);
+        java.util.Map<?, ?> found = (java.util.Map<?, ?>) lightsField.get(relit);
+        StringBuilder seen = new StringBuilder();
+        for (boolean on : new boolean[]{true, false, true, false}) {
+            lit[0] = on;
+            relit.scanColumn(oneTorch, 0, 0);
+            seen.append(found.size());
+        }
+        check(seen.toString().equals("1010"), "world light follows its block across rescans (saw " + seen + ")");
+
+        // ---- the sky shortcut must still see blocks appear in and vanish from empty air ----
+        boolean[] placed = {false};
+        int[] reads = {0};
+        BlockData stone = new BlockData("minecraft:stone", null, 0, false, true, false, -1, null);
+        WorldView sky = new WorldView() {
+            public int minY() { return 0; }
+            public int maxYExclusive() { return 64; }
+            public boolean isAirSection(int x, int y, int z) { return !(placed[0] && y >= 32 && y < 48); }
+            public Object stateAt(int x, int y, int z) { reads[0]++; return placed[0] && x == 2 && y == 40 && z == 3 ? "stone" : "air"; }
+            public BlockData describe(Object s) { return s.equals("stone") ? stone : BlockData.airBlock(); }
+        };
+        SrEngine above = new SrEngine();
+        StringBuilder kinds = new StringBuilder();
+        for (boolean on : new boolean[]{false, true, false}) {
+            placed[0] = on;
+            reads[0] = 0;
+            ColumnSnapshot shot = ColumnSnapshot.capture(sky, 0, 0, 0, 64, new java.util.IdentityHashMap<>(), 0, false);
+            if (!on) check(reads[0] == 64, "an all-air column is captured with one read per plane (reads=" + reads[0] + ")");
+            above.scanColumn(shot, 0, 0);
+            kinds.append(above.grid.kindAt(2, 40, 3));
+        }
+        check(kinds.toString().equals("" + VoxelGrid.AIR + VoxelGrid.OPAQUE + VoxelGrid.AIR),
+                "a block placed in and removed from the sky is tracked (kinds " + kinds + ")");
         System.out.println(fails == 0 ? "ALL PASSED" : fails + " FAILED");
         if (fails > 0) System.exit(1);
     }
