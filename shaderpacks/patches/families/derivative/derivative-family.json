@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "kind": "pipeline-adapter",
+  "id": "org.softraced.adapter.derivative-family",
+  "version": "1.0.0",
+  "family": "derivative_family",
+  "description": "Derivative shader family (world0/world-1/world1, lib/Head). Derivative packs that already ship Softraced are reported as integrated and left byte-identical; unintegrated Derivative packs receive the shared properties block and an inert lighting hook.",
+  "detect": {
+    "anyText": [
+      "Derivative"
+    ],
+    "requiredFiles": [
+      "lib/Head/Common.inc"
+    ]
+  },
+  "propertiesSnippet": "shaderpacks/patches/families/softraced-properties.snippet",
+  "dimensionLayout": "world",
+  "lightingHook": {
+    "globs": [
+      "world0/composite.fsh",
+      "world-1/composite.fsh",
+      "world1/composite.fsh"
+    ]
+  },
+  "gbufferAdapter": "derivative-native",
+  "collisionPolicy": "fail"
+}

@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "kind": "pipeline-adapter",
+  "id": "org.softraced.adapter.legacy-glsl120",
+  "version": "1.0.0",
+  "family": "legacy_glsl120",
+  "description": "Fallback for unrecognized packs whose shader sources are predominantly #version 120 and that ship no compute programs. Properties and an inert hook are injected; the report flags that a dedicated fragment-stage adapter is required for lighting.",
+  "detect": {
+    "legacyGlsl120": true
+  },
+  "propertiesSnippet": "shaderpacks/patches/families/softraced-properties.snippet",
+  "dimensionLayout": "auto",
+  "lightingHook": {
+    "globs": [
+      "composite.fsh",
+      "world0/composite.fsh",
+      "world-1/composite.fsh",
+      "world1/composite.fsh"
+    ]
+  },
+  "gbufferAdapter": null,
+  "collisionPolicy": "fail"
+}

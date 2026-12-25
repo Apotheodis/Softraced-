@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "kind": "pipeline-adapter",
+  "id": "org.softraced.adapter.generic",
+  "version": "1.0.0",
+  "family": "unknown",
+  "description": "Fallback adapter for packs that match no known family. Applies collision-safe properties injection and an inert lighting hook, and reports the pack as unknown so a dedicated adapter can be written.",
+  "detect": {
+    "fallback": true
+  },
+  "propertiesSnippet": "shaderpacks/patches/families/softraced-properties.snippet",
+  "dimensionLayout": "auto",
+  "lightingHook": {
+    "globs": [
+      "composite.fsh",
+      "world0/composite.fsh",
+      "world-1/composite.fsh",
+      "world1/composite.fsh",
+      "composite1.fsh"
+    ]
+  },
+  "gbufferAdapter": null,
+  "collisionPolicy": "fail"
+}
