@@ -58,7 +58,7 @@ final class GlUploader {
 
     private Object lastHolder;
     private final int[] ids = new int[9];                          // GL ids by SSBO index (3..8 used)
-    private final AtomicReference<Packed> pending = new AtomicReference<>();
+    private final SrStagingHandoff<Packed> pending = new SrStagingHandoff<>();
     private volatile boolean ready, disabled, everUploaded;
     private boolean reportedNoBuffers;                             // render thread: log the "no buffers" state once
     private volatile int epoch;
@@ -70,7 +70,7 @@ final class GlUploader {
 
     boolean isLive() { return everUploaded && !disabled; }
     /** Forces a full re-upload (call with the engine lock held or from the render thread in single-thread mode). */
-    void invalidate() { reportedNoBuffers = false; pending.set(null); everUploaded = false; ready = false; disabled = false; lastHolder = null; epoch++; }
+    void invalidate() { reportedNoBuffers = false; pending.clear(); everUploaded = false; ready = false; disabled = false; lastHolder = null; epoch++; }
 
     /** Render thread: follows pipeline changes. Returns true when the pack's buffers are usable. */
     boolean syncHolder() {
@@ -84,7 +84,7 @@ final class GlUploader {
         }
         reportedNoBuffers = false;
         if (h != lastHolder) {
-            lastHolder = h; disabled = false; everUploaded = false; pending.set(null); epoch++;
+            lastHolder = h; disabled = false; everUploaded = false; pending.clear(); epoch++;
             ready = resolveBuffers(h);
             if (!ready) disabled = true;
         }
@@ -147,7 +147,7 @@ final class GlUploader {
     /** Worker thread: hands a packed set to the render thread (merging with one it has not picked up yet). */
     void publish(Packed p) {
         if (p == null || p.epoch != epoch) return;
-        pending.updateAndGet(old -> {
+        pending.publish(p, (old, incoming) -> {
             if (p.epoch != epoch) return old;
             if (old == null || old.epoch != p.epoch) { p.publishedNanos = System.nanoTime(); return p; }
             p.publishedNanos = old.publishedNanos == 0L ? System.nanoTime() : old.publishedNanos;
@@ -166,7 +166,7 @@ final class GlUploader {
 
     /** Render thread: uploads whatever the worker published. */
     void uploadPending() {
-        Packed p = pending.getAndSet(null);
+        Packed p = pending.take();
         if (p != null && p.epoch == epoch && ready && !disabled) upload(p);
     }
 
