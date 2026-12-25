@@ -34,6 +34,15 @@ All notable changes to **Softraced** are documented in this file.
 - **Bundled pack rejected by Vitrail:** `iris.features.required` listed `TESSELLATION_SHADERS`, which Vitrail 0.13.0-beta does not serve, so nothing was drawn. Tessellation is now optional (`iris.features.optional`), and Iris keeps using it where available.
 - **Vitrail Sodium range:** kept at `>=0.9.0 <=0.9.2`; Sodium 0.9.4+mc26.2 crashes Vitrail 0.13.0-beta and is rejected by Iris 1.11.4.
 
+### Repository Presentation & Hygiene
+
+- Rewrote `README.md` as a centered flagship overview with the temporary aperture icon, shields.io badges, highlights, a verified loader/target matrix, a Mermaid architecture overview, player and developer quick starts, and a documentation index.
+- Added `docs/ARCHITECTURE.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `.editorconfig`, `.gitattributes`, GitLab issue templates (bug report, feature request, shaderpack compatibility), and a default merge request template.
+- Upgraded `CONTRIBUTING.md` with the per-target JDK/Gradle matrix, shader validators, the Python test suite, the Markdown link check, and the headless Minecraft verification gate.
+- Added `scripts/check_markdown_links.py`, which checks relative links, images, and anchors in tracked Markdown files.
+- Removed the committed runtime log `latest.log` and the unreferenced third-party `Photonics-0.3.4-neoforge-1.21.1-fixed-with-restir.jar` (Photonics, All-Rights-Reserved) from the repository root. Both Derivative 26.5 shaderpack ZIPs stay at the root because CI and the Compatibility Engine tests read them there.
+- Extended `.gitignore` for logs, heap dumps, Python caches, and IDE files; replaced stale `github.com/DissipateIn/Softraced` links in Markdown with this GitLab project or plain historical references.
+
 ### Fixed (Wave 6 Audit & Polish)
 - **NeoForge `GL_INVALID_OPERATION in glBufferSubData`:** Replaced direct `glBufferSubData` on Iris's immutable SSBOs in `neoforge/.../IrisBridge.java` with bounds-checked immutable-storage detection and a reusable, capacity-doubling mutable staging buffer + `GL31C.glCopyBufferSubData` while preserving previous GL buffer bindings.
 - **Forge `OculusBridge` Staging Reuse:** Upgraded `forge/.../OculusBridge.java` staging buffer to reuse capacity across uploads and validate `GL15C.glIsBuffer(stagingBuffer)` across context recreations.

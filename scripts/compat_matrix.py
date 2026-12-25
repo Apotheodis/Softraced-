@@ -114,6 +114,15 @@ def render_markdown(data: dict) -> str:
         "python3 scripts/softraced_compat_engine.py validate <Adapted.zip> --idempotency-check",
         "```",
         "",
+        "## Minecraft 26.2 on Fabric",
+        "",
+        "| Target | Shader engine | Verified versions | Headless result |",
+        "| --- | --- | --- | --- |",
+        "| `vitrail/` | Vitrail Shaders 0.13.0-beta (native Vulkan) | Fabric Loader 0.20.1, Fabric API 0.161.2+26.2, Sodium 0.9.2+mc26.2, Mod Menu 20.0.5 | exit 0; shaderpack integration detected, dirty-section hooks active, SSBO upload submitted (7 buffers, 8,220,720 bytes) |",
+        "| `fabric/` `-Ptarget262=true` | Iris 1.11.4+mc26.2 (OpenGL) | Fabric Loader 0.20.1, Fabric API 0.161.2+26.2, Sodium 0.9.2+mc26.2, Mod Menu 20.0.5 | exit 0; Iris pipeline lifecycle hook active, dirty-section hooks active, SSBO upload submitted (7 buffers, 8,220,720 bytes) |",
+        "",
+        "Iris does publish Fabric builds for Minecraft 26.2 (latest `1.11.4+26.2-fabric`, Modrinth, 2026-09-13). Sodium 0.9.4+mc26.2 is not compatible with either 26.2 path.",
+        "",
     ])
     return "\n".join(lines)
 

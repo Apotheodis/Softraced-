@@ -1,6 +1,6 @@
 # Softraced Performance Benchmarks
 
-Status date: 2026-12-25. Source: `perf/photonics-restir-parity-presets`, branched from `origin/main` at `50cb214`.
+Status date: 2026-12-25. Results below were recorded on the branches named in each section and later merged into `main`; the current `main` includes Waves 1–6 (see [ROADMAP.md](../ROADMAP.md#14-completed-waves--current-execution-status-2026-12-25)).
 
 This document records the opt-in ReSTIR quality presets, the memory budget of
 each lighting mode, and the headless Minecraft results that were actually run.

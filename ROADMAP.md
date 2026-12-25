@@ -337,7 +337,7 @@ by this roadmap update.
 
 ## 14. Completed Waves & Current Execution Status (2026-12-25)
 
-### Merged & Headless-Verified Milestones (`!1`–`!26` + Wave 6)
+### Merged & Headless-Verified Milestones (`!1`–`!29`)
 
 - [x] **Waves 1–3 (`!6`–`!14`):** Sildur properties-injection fix, Iris 26.3 source-provider injection & CI runtime assertions, Softraced Compatibility Engine (`scripts/softraced_compat_engine.py`), SSBO collision remapping (`--remap-ssbo`, Complementary Reimagined r5.10.1), BSL v10.1.10 `SR_COMPAT_COMPOSITE` hook, structured 24-pack compatibility matrix, and opt-in `SR_RESTIR_PRESET` (Mobile / Low-VRAM & Photonics Parity) `[VERIFIED]`.
 - [x] **Jade-Style Settings UI + Mod Menu / Better ModList (`!15` NeoForge, `!16` Fabric, `!17` Forge):** Persistent `config/softraced.json` (atomic writes, clamping, corrupt-JSON recovery), searchable categorized `SoftracedConfigScreen`, optional Mod Menu (Fabric) and Mods / Better ModList (Forge & NeoForge) entrypoints `[VERIFIED headless; interactive GUI clicking UNTESTED]`.
@@ -360,3 +360,5 @@ by this roadmap update.
 
 - [x] Bring `vitrail/` (Fabric 26.2 + Vitrail 0.13.0-beta) to Wave 5/6 parity and verify it on a headless Minecraft 26.2 Vulkan runtime with the bundled shaderpack.
 - [x] Add `fabric/` `-Ptarget262=true` for Iris 1.11.4+mc26.2 and verify it on a headless Minecraft 26.2 OpenGL runtime with the bundled shaderpack.
+
+- [x] **Fabric 26.2 — Vitrail + Iris (`!29`):** `vitrail/` (Vitrail 0.13.0-beta, Vulkan) brought to Wave 5/6 parity (Multi-Threading v2, modded dimensions/emissives, guarded Minecraft/Sodium hooks, Jade-style settings + Mod Menu, synced packkit, aperture icon), with the Vitrail render-pass upload crash fixed and tessellation made optional in the bundled pack. New `fabric/` `-Ptarget262=true` profile for Iris 1.11.4+mc26.2 (OpenGL). Both verified headless on Minecraft 26.2 with Sodium 0.9.2: exit 0, integration detected, 7 SSBOs (8,220,720 bytes) `[VERIFIED]`. Sodium 0.9.4+mc26.2 is incompatible with both 26.2 paths.
