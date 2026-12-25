@@ -44,6 +44,8 @@ uint srGiPackMeta(float M, vec3 hitNormal, float age) {
 	}
 	uvec2 q = uvec2(round(clamp(oct * 0.5 + 0.5, 0.0, 1.0) * 63.0));
 	uint ageBits = uint(clamp(round(age), 0.0, 63.0));
+	// Six-bit octahedral normals free six payload bits for age. Store a finite
+	// float bit pattern with a fixed exponent so all 24 payload bits survive exactly.
 	return 0x40000000u | (sky << 23u) | (m << 18u) | (q.x << 12u) | (q.y << 6u) | ageBits;
 }
 
@@ -100,3 +102,4 @@ void srGiAccAdd(inout SrGiAcc a, SrGiRes cand, float w, float m) {
 	if (w > 0.0 && srRand() * a.wSum < w) a.y = cand;
 }
 #endif
+

@@ -1,5 +1,7 @@
 # Softraced
 
+<img src="docs/assets/softraced-icon.png" alt="Softraced icon" width="96" />
+
 [![Build Softraced](https://github.com/DissipateIn/Softraced/actions/workflows/build.yml/badge.svg)](https://github.com/DissipateIn/Softraced/actions/workflows/build.yml)
 
 Softraced is a client-side Minecraft Java mod that provides a Minecraft-world integration layer for compatible Iris and Oculus shader packs. It scans nearby blocks, voxelizes the scene, selects and tracks light sources, and uploads scene data through shader-storage buffers for use by the included shader integration.
@@ -16,7 +18,9 @@ The project is an independent implementation. It is not affiliated with, or deri
 - State-aware sparse cutout masks for vines and tall aquatic plants
 - Stable world-light selection and two handheld-light slots
 - Direct-light ReSTIR and ReSTIR GI shader passes
-- Opt-in half- or three-quarter-resolution ReSTIR GI receiver evaluation with full-resolution mapping and depth/normal/material-aware reconstruction; full resolution remains the default
+- Adjustable lower-resolution lighting (`SR_LOW_RES_LIGHTING`, active by default at `75%` Balanced; selectable `50%` / `75%` / `100%`) scaling all 11 compute passes with a depth- and normal-aware bilateral upscaler (`sr_upscale.glsl`) and 3×3 silhouette pinhole fallback
+- Multi-Threading v2 (lock-free staging handoff, zero-alloc per-thread scratch, camera-prioritized dirty sections), dynamic modded dimensions & emissive block color sampling, and bytecode-guarded Minecraft/Sodium/Embeddium/Iris/Oculus hooks across **Fabric (`1.21.11`, `26.3`, `26.4.1`)**, **NeoForge (`1.21.1`, `26.1.2`)**, and **Forge (`1.20.1`)**
+- First-class **Euphoria Patches** (`EuphoriaPatcher`) support and 8-family Compatibility Engine (`scripts/softraced_compat_engine.py`)
 - World-space GI hit history with receiver-depth/normal validation and material/albedo-aware temporal, spatial, and disocclusion reuse; it reuses direct-reservoir metadata when available to avoid an extra image binding
 - Direct-light history validates light identity
 - Depth/normal/material/albedo-validated temporal accumulation with motion-weighted history and neighborhood color clipping
@@ -237,3 +241,5 @@ The project metadata identifies the Softraced mod sources as [LGPL-3.0-only](LIC
 Softraced is being extended with a two-stage compatibility path: automatic adapters for recognized Iris/Oculus shader pipelines, plus a declarative patch system for shaderpacks that need targeted source or pipeline changes. The current patch-tool milestone can inspect shaderpack ZIPs, apply safe matching repairs, and write a separate patched archive without modifying the original.
 
 See [the injection architecture](docs/SHADERPACK_INJECTION_ARCHITECTURE.md) and [patch-tool guide](shaderpacks/patches/README.md). A successful patch or GLSL compile is not, by itself, proof that Softraced lighting is active; the matching ABI, buffer uploads, visible lighting, and stability must also be tested.
+
+

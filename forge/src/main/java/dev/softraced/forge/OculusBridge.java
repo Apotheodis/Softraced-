@@ -31,6 +31,7 @@ final class OculusBridge {
     private static Field holderField;
     private static boolean resolved, available;
     private static int stagingBuffer;
+    private static long stagingCapacity;
     private static boolean reportedImmutableFallback;
 
     private static synchronized void resolve() {
@@ -110,13 +111,25 @@ final class OculusBridge {
 
         // Iris can allocate immutable SSBO storage without DYNAMIC_STORAGE_BIT.
         // glBufferSubData is illegal for that storage; a server-side buffer copy remains legal.
-        if (stagingBuffer == 0) stagingBuffer = GL15C.glGenBuffers();
-        if (stagingBuffer == 0) throw new IllegalStateException("could not allocate Softraced SSBO staging buffer");
         int previousCopyRead = GL11C.glGetInteger(GL31C.GL_COPY_READ_BUFFER);
         int previousCopyWrite = GL11C.glGetInteger(GL31C.GL_COPY_WRITE_BUFFER);
         try {
+            if (stagingBuffer == 0 || !GL15C.glIsBuffer(stagingBuffer)) {
+                stagingBuffer = GL15C.glGenBuffers();
+                stagingCapacity = 0L;
+            }
+            if (stagingBuffer == 0) throw new IllegalStateException("could not allocate Softraced SSBO staging buffer");
             GL15C.glBindBuffer(GL31C.GL_COPY_READ_BUFFER, stagingBuffer);
-            GL15C.glBufferData(GL31C.GL_COPY_READ_BUFFER, data, GL15C.GL_STREAM_DRAW);
+            if (bytes > stagingCapacity) {
+                long nextCapacity = Math.max(4096L, stagingCapacity);
+                while (nextCapacity < bytes) {
+                    long doubled = nextCapacity > Long.MAX_VALUE / 2L ? bytes : nextCapacity * 2L;
+                    nextCapacity = Math.max(bytes, doubled);
+                }
+                GL15C.glBufferData(GL31C.GL_COPY_READ_BUFFER, nextCapacity, GL15C.GL_STREAM_DRAW);
+                stagingCapacity = nextCapacity;
+            }
+            GL15C.glBufferSubData(GL31C.GL_COPY_READ_BUFFER, 0L, data.duplicate());
             GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, id);
             GL31C.glCopyBufferSubData(GL31C.GL_COPY_READ_BUFFER, GL31C.GL_COPY_WRITE_BUFFER, 0L, offset, bytes);
         } finally {
