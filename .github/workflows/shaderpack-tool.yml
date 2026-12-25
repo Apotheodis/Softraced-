@@ -60,7 +60,7 @@ jobs:
               names = sorted(n for n in z.namelist() if n.startswith("shaders/"))
               compute = [n for n in names if n.lower().endswith((".csh", ".comp"))]
               related = [n for n in names if re.search(r"softraced|photonics|voxel|restir|svgf", n, re.I)]
-              wrappers = [n for n in names if re.fullmatch(r"shaders/(?:world-?\d+/)?deferred4_[a-z]\.csh", n)]
+              wrappers = [n for n in names if re.fullmatch(r"shaders/(?:world-?[0-9]+/)?deferred4_[a-z][.]csh", n)]
               print("=== Derivative compute source files ===")
               print("\n".join(compute))
               print("=== Derivative Softraced/Photonics/ReSTIR related filenames ===")
@@ -74,13 +74,20 @@ jobs:
               if props_name in z.namelist():
                   lines = z.read(props_name).decode("utf-8", errors="replace").splitlines()
                   print("=== Derivative SSBO and deferred4 program declarations ===")
-                  print("\n".join(f"{i+1}: {line}" for i, line in enumerate(lines)
-                      if re.search(r"bufferObject|program\..*deferred4_[a-z]", line, re.I)))
+                  relevant = [i for i, line in enumerate(lines)
+                      if re.search(r"bufferObject|program[.].*deferred4_[a-z]", line, re.I)]
+                  print("=== Derivative buffer/program property context ===")
+                  shown = set()
+                  for i in relevant:
+                      for j in range(max(0, i - 5), min(len(lines), i + 6)):
+                          if j not in shown:
+                              print(f"{j+1}: {lines[j]}")
+                              shown.add(j)
           PY
       - name: Compare Derivative Softraced sources with the bundled current ABI
         run: |
           python3 - <<'PY'
-          import difflib, hashlib, zipfile
+          import difflib, hashlib, re, zipfile
           archive = "Derivative-26.5-Softraced-Standalone-0.10.1 (2).zip"
           candidates = [
               "shaders/shaders.properties",
@@ -99,7 +106,14 @@ jobs:
           ]
           with zipfile.ZipFile(archive) as z:
               present = set(z.namelist())
-              print("=== Derivative source comparison to current bundled pack ===")
+              from pathlib import Path
+              candidates.extend(sorted(p.relative_to("pack").as_posix()
+                  for p in Path("pack/shaders").rglob("deferred4_*.csh")))
+              candidates.extend(sorted(p.relative_to("pack").as_posix()
+                  for p in Path("pack/shaders").rglob("*") if p.is_file() and
+                  ("softraced" in p.parts or p.name.lower().startswith("softraced"))))
+              candidates = list(dict.fromkeys(candidates))
+              print("=== Derivative source comparison to all bundled Softraced resources (full SHA-256) ===")
               for name in candidates:
                   bundled = "pack/" + name
                   if name not in present:
@@ -110,8 +124,8 @@ jobs:
                       continue
                   old = z.read(name)
                   new = __import__('pathlib').Path(bundled).read_bytes()
-                  old_hash = hashlib.sha256(old).hexdigest()[:12]
-                  new_hash = hashlib.sha256(new).hexdigest()[:12]
+                  old_hash = hashlib.sha256(old).hexdigest()
+                  new_hash = hashlib.sha256(new).hexdigest()
                   state = "IDENTICAL" if old == new else "DIFF"
                   print(f"{state}: {name} derivative={old_hash} bundled={new_hash} sizes={len(old)}/{len(new)}")
                   if old != new and name.endswith((".csh", ".comp", ".glsl")):
@@ -119,6 +133,34 @@ jobs:
                       after = new.decode("utf-8", errors="replace").splitlines()
                       diff = list(difflib.unified_diff(before, after, fromfile="Derivative", tofile="bundled", lineterm=""))
                       print("\n".join(diff[:18]))
+          PY
+      - name: Apply exact guarded Derivative 26.5 Softraced migration
+        run: |
+          set -euo pipefail
+          INPUT="Derivative-26.5-Softraced-Standalone-0.10.1 (2).zip"
+          PATCH="shaderpacks/patches/derivative/derivative-26.5-softraced-standalone-0.10.1.json"
+          OUTPUT="build/shaderpack-inspection/Derivative-26.5-Softraced-Migrated.zip"
+          python scripts/softraced_shaderpack.py apply "$INPUT" --patch "$PATCH" --output "$OUTPUT" > build/shaderpack-inspection/derivative-migration.json
+          cat build/shaderpack-inspection/derivative-migration.json
+          unzip -t "$OUTPUT"
+          for dim in world-1 world0 world1; do
+            for letter in f g h i j k; do
+              unzip -l "$OUTPUT" "shaders/$dim/deferred4_$letter.csh" | grep -F "shaders/$dim/deferred4_$letter.csh"
+            done
+          done
+          unzip -l "$OUTPUT" | grep -F 'shaders/program/Softraced_atrous.comp'
+          unzip -l "$OUTPUT" | grep -F 'shaders/softraced/sr_material.glsl'
+          unzip -l "$OUTPUT" | grep -F 'shaders/softraced/sr_gi_resolution.glsl'
+          unzip -l "$OUTPUT" | grep -F 'shaders/softraced_integration.json'
+          unzip -p "$OUTPUT" shaders/shaders.properties | grep -F 'image.sr_moment_image = sr_moment'
+          unzip -p "$OUTPUT" shaders/shaders.properties | grep -F 'image.sr_material_image = sr_material'
+          python scripts/softraced_shaderpack.py apply "$OUTPUT" --patch "$PATCH" --output build/shaderpack-inspection/Derivative-26.5-Softraced-Migrated-Again.zip > build/shaderpack-inspection/derivative-migration-idempotence.json
+          python3 - <<'PY'
+          import json
+          result = json.load(open("build/shaderpack-inspection/derivative-migration-idempotence.json", encoding="utf-8"))
+          assert result["applied"] == [], result
+          assert result["alreadyApplied"][0]["id"] == "org.softraced.derivative-26.5-standalone-0.10.1", result
+          print("Derivative migration is idempotent.")
           PY
       - name: Apply safe built-in repairs to real shaderpacks when their signatures match
         run: |

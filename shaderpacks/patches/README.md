@@ -26,7 +26,7 @@ The first automatic repair renames uses of the reserved GLSL identifier packed t
 
 ## Patch manifests
 
-A manifest declares a stable id/version, source signatures, and ordered operations. Supported operations are rename_identifier, rename_glsl_identifier, replace_text, regex_replace, insert_before, insert_after, append_text, add_file, and copy_file. Paths are relative to the pack's shaders directory. copy_file reads only from within this repository.
+A manifest declares a stable id/version, source signatures, and ordered operations. Supported operations are rename_identifier, rename_glsl_identifier, replace_text, regex_replace, insert_before, insert_after, append_text, add_file, copy_file, and replace_file. Paths are relative to the pack's shaders directory. copy_file reads only from within this repository. replace_file also reads from this repository, but it requires the existing shader file to match an explicit SHA-256 before replacing it; if the pack has changed, the operation fails closed.
 
 The patcher checks unique insertion anchors, fails closed when a pack does not match, records applied patch IDs in shaders/softraced-patches.json, and is idempotent. The source archive is never overwritten. Automatic patches must be conservative; behavior-changing adaptations remain pack-specific.
 

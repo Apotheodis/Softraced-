@@ -300,6 +300,30 @@ def apply_operation(op, files, root, repo_root):
         files[target] = data
         return 1
 
+    if kind == "replace_file":
+        source = (repo_root / op.get("source", "")).resolve()
+        try:
+            source.relative_to(repo_root.resolve())
+        except ValueError as exc:
+            raise PatchError("replace_file source escapes repository") from exc
+        if not source.is_file() or source.stat().st_size > MAX_ENTRY:
+            raise PatchError(f"Invalid replace_file source: {source}")
+        expected = op.get("expectedSha256")
+        if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+            raise PatchError("replace_file requires a lowercase expectedSha256")
+        target = pack_path(root, op.get("path", ""))
+        if target not in files:
+            raise PatchError(f"replace_file target does not exist: {op.get('path')}")
+        current = hashlib.sha256(files[target]).hexdigest()
+        replacement = source.read_bytes()
+        replacement_hash = hashlib.sha256(replacement).hexdigest()
+        if current == replacement_hash:
+            return 0
+        if current != expected:
+            raise PatchError(f"{op.get('path')}: source signature changed (expected {expected}, found {current}); refusing replacement")
+        files[target] = replacement
+        return 1
+
     if kind == "copy_file":
         source = (repo_root / op.get("source", "")).resolve()
         try:

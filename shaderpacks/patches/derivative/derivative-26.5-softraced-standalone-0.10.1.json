@@ -1,0 +1,300 @@
+{
+  "schemaVersion": 1,
+  "id": "org.softraced.derivative-26.5-standalone-0.10.1",
+  "version": "1.0.0",
+  "description": "Migrate the exact Derivative 26.5 Softraced Standalone 0.10.1 integration to the current Softraced shader ABI, compute schedule, resources and wrapper passes. Every existing file replacement is SHA-256 guarded; the upstream shaderpack ZIP remains unchanged.",
+  "automatic": false,
+  "match": {
+    "requiredFiles": [
+      "shaders.properties",
+      "softraced/sr_buffers.glsl",
+      "softraced/sr_lighting.glsl",
+      "program/Softraced_trace.comp",
+      "world0/deferred4_a.csh",
+      "world-1/deferred4_a.csh",
+      "world1/deferred4_a.csh"
+    ]
+  },
+  "operations": [
+    {
+      "type": "replace_file",
+      "path": "softraced/sr_buffers.glsl",
+      "source": "pack/shaders/softraced/sr_buffers.glsl",
+      "expectedSha256": "9c77f16e689f0f5081053e21dd088c70700c7d7b005d268460de04bbd878012f"
+    },
+    {
+      "type": "replace_file",
+      "path": "softraced/sr_lighting.glsl",
+      "source": "pack/shaders/softraced/sr_lighting.glsl",
+      "expectedSha256": "4b18d7b91b055e6e248937f979a578d597d7fb7395ef98693d10ba02d674e51c"
+    },
+    {
+      "type": "replace_file",
+      "path": "softraced/sr_restir.glsl",
+      "source": "pack/shaders/softraced/sr_restir.glsl",
+      "expectedSha256": "85684dd70ccaaf0ba36862a09a5e2114cf6c4b5bdce2f308a663a4fe76d08227"
+    },
+    {
+      "type": "replace_file",
+      "path": "softraced/sr_restir_gi.glsl",
+      "source": "pack/shaders/softraced/sr_restir_gi.glsl",
+      "expectedSha256": "664dfe1ec04f0d6c996228aba4f6c6f3bd9f9152d6c78225fcab41f743214927"
+    },
+    {
+      "type": "replace_file",
+      "path": "softraced/sr_trace.glsl",
+      "source": "pack/shaders/softraced/sr_trace.glsl",
+      "expectedSha256": "61f0f5c891f91bf916b8c93eccc6aef1443143b232aeb2d1cd64b4201d0acf89"
+    },
+    {
+      "type": "replace_file",
+      "path": "program/Softraced_trace.comp",
+      "source": "pack/shaders/program/Softraced_trace.comp",
+      "expectedSha256": "c4dbb660461f6e277c3a2b9878067e3bc1a2a8e4718139ec672fb322b0bfd30f"
+    },
+    {
+      "type": "replace_file",
+      "path": "program/Softraced_restir_a.comp",
+      "source": "pack/shaders/program/Softraced_restir_a.comp",
+      "expectedSha256": "f6baa14e4b3cb1a317e15a991506d30fcdab0a7a8534dfe99414b4b4774a5b44"
+    },
+    {
+      "type": "replace_file",
+      "path": "program/Softraced_restir_b.comp",
+      "source": "pack/shaders/program/Softraced_restir_b.comp",
+      "expectedSha256": "b37c4437cff63cad00a559d107a32af3fbe39ceeda34a0332ecac29485a16cf7"
+    },
+    {
+      "type": "replace_file",
+      "path": "program/Softraced_restir_gi.comp",
+      "source": "pack/shaders/program/Softraced_restir_gi.comp",
+      "expectedSha256": "9dc9b9cc992852ec1db05fd397fedbe835928ed7c37db42ac334400f007dfdbf"
+    },
+    {
+      "type": "replace_file",
+      "path": "program/Softraced_filter.comp",
+      "source": "pack/shaders/program/Softraced_filter.comp",
+      "expectedSha256": "8ab148cbfe9917effc768405e445ce9ba703f734b1c51ad59b3e000ec7f9b601"
+    },
+    {
+      "type": "replace_file",
+      "path": "program/Softraced_pixel.inc",
+      "source": "pack/shaders/program/Softraced_pixel.inc",
+      "expectedSha256": "2882fb5955beb45f06bc9b4f21ee4ac465e4a84d16a8486c0c262ddb9620acdd"
+    },
+    {
+      "type": "replace_file",
+      "path": "world-1/deferred4_a.csh",
+      "source": "pack/shaders/world-1/deferred4_a.csh",
+      "expectedSha256": "b82e2ce539275bff5cb5b061baa217f00b9212a54cde8b37249480d6e002dfc6"
+    },
+    {
+      "type": "replace_file",
+      "path": "world-1/deferred4_b.csh",
+      "source": "pack/shaders/world-1/deferred4_b.csh",
+      "expectedSha256": "19afce09ad20be57d88e65c188f1877491b5ed63bce02dfd711a1e40cb014193"
+    },
+    {
+      "type": "replace_file",
+      "path": "world-1/deferred4_c.csh",
+      "source": "pack/shaders/world-1/deferred4_c.csh",
+      "expectedSha256": "351e4009806b8e338f953e1cccf73518b609d3ab31000a01156cb1801b2d4794"
+    },
+    {
+      "type": "replace_file",
+      "path": "world-1/deferred4_d.csh",
+      "source": "pack/shaders/world-1/deferred4_d.csh",
+      "expectedSha256": "89215330c64897ac376573711dc35ae95c393f35a51e8e5548fbef0bc1c8326a"
+    },
+    {
+      "type": "replace_file",
+      "path": "world-1/deferred4_e.csh",
+      "source": "pack/shaders/world-1/deferred4_e.csh",
+      "expectedSha256": "8630d76bcb6bc0e327d941d0b21a18834453dadb14036a6a215a8eed249f8399"
+    },
+    {
+      "type": "replace_file",
+      "path": "world0/deferred4_a.csh",
+      "source": "pack/shaders/world0/deferred4_a.csh",
+      "expectedSha256": "9133f349de35a38ba44a6e73e83b9eef2a38ee42aca3088642381cab1e7e5e65"
+    },
+    {
+      "type": "replace_file",
+      "path": "world0/deferred4_b.csh",
+      "source": "pack/shaders/world0/deferred4_b.csh",
+      "expectedSha256": "641ebf4734e16afe90a6ef91d5c71672dde44eae79f93b10091ff963b44cc6b0"
+    },
+    {
+      "type": "replace_file",
+      "path": "world0/deferred4_c.csh",
+      "source": "pack/shaders/world0/deferred4_c.csh",
+      "expectedSha256": "8cf4ffa8e547eed00a298974aa11c7d9935dbb0d4da372d9471e2400a6299ea5"
+    },
+    {
+      "type": "replace_file",
+      "path": "world0/deferred4_d.csh",
+      "source": "pack/shaders/world0/deferred4_d.csh",
+      "expectedSha256": "26f13217f1bd35ec6f8afe5df1cabc547b5421e214a599f59a7c06b22b217175"
+    },
+    {
+      "type": "replace_file",
+      "path": "world0/deferred4_e.csh",
+      "source": "pack/shaders/world0/deferred4_e.csh",
+      "expectedSha256": "63314f0d975fb059ab481f72f73368cfdd1a8f532958ca86ffa6b67d27e9eb68"
+    },
+    {
+      "type": "replace_file",
+      "path": "world1/deferred4_a.csh",
+      "source": "pack/shaders/world1/deferred4_a.csh",
+      "expectedSha256": "73fdb143fd4660a946b15fc93bf896b10eb45c3ea60d1215a6127b6e4b778dbc"
+    },
+    {
+      "type": "replace_file",
+      "path": "world1/deferred4_b.csh",
+      "source": "pack/shaders/world1/deferred4_b.csh",
+      "expectedSha256": "bb1eb04409f73daecfcf13e49ee5c55abfdb75bd6155592a21f265cc649b7b69"
+    },
+    {
+      "type": "replace_file",
+      "path": "world1/deferred4_c.csh",
+      "source": "pack/shaders/world1/deferred4_c.csh",
+      "expectedSha256": "3e857050ec14fbf84de6c34aa57d6b96f3ab9eb6b611c90fadcd40301333215d"
+    },
+    {
+      "type": "replace_file",
+      "path": "world1/deferred4_d.csh",
+      "source": "pack/shaders/world1/deferred4_d.csh",
+      "expectedSha256": "72758ca3f23c107844282befa63d719ff42304ec08132df04504132d70f06dee"
+    },
+    {
+      "type": "replace_file",
+      "path": "world1/deferred4_e.csh",
+      "source": "pack/shaders/world1/deferred4_e.csh",
+      "expectedSha256": "dc4b98ed80f9f0fa80e8a8f3a56fe2c11723b4fad352d7c0c2c617164c3d9ba6"
+    },
+    {
+      "type": "copy_file",
+      "path": "program/Softraced_atrous.comp",
+      "source": "pack/shaders/program/Softraced_atrous.comp"
+    },
+    {
+      "type": "copy_file",
+      "path": "softraced/sr_gi_resolution.glsl",
+      "source": "pack/shaders/softraced/sr_gi_resolution.glsl"
+    },
+    {
+      "type": "copy_file",
+      "path": "softraced/sr_material.glsl",
+      "source": "pack/shaders/softraced/sr_material.glsl"
+    },
+    {
+      "type": "copy_file",
+      "path": "softraced_integration.json",
+      "source": "pack/shaders/softraced_integration.json"
+    },
+    {
+      "type": "copy_file",
+      "path": "world-1/deferred4_f.csh",
+      "source": "pack/shaders/world-1/deferred4_f.csh"
+    },
+    {
+      "type": "copy_file",
+      "path": "world-1/deferred4_g.csh",
+      "source": "pack/shaders/world-1/deferred4_g.csh"
+    },
+    {
+      "type": "copy_file",
+      "path": "world-1/deferred4_h.csh",
+      "source": "pack/shaders/world-1/deferred4_h.csh"
+    },
+    {
+      "type": "copy_file",
+      "path": "world-1/deferred4_i.csh",
+      "source": "pack/shaders/world-1/deferred4_i.csh"
+    },
+    {
+      "type": "copy_file",
+      "path": "world-1/deferred4_j.csh",
+      "source": "pack/shaders/world-1/deferred4_j.csh"
+    },
+    {
+      "type": "copy_file",
+      "path": "world-1/deferred4_k.csh",
+      "source": "pack/shaders/world-1/deferred4_k.csh"
+    },
+    {
+      "type": "copy_file",
+      "path": "world0/deferred4_f.csh",
+      "source": "pack/shaders/world0/deferred4_f.csh"
+    },
+    {
+      "type": "copy_file",
+      "path": "world0/deferred4_g.csh",
+      "source": "pack/shaders/world0/deferred4_g.csh"
+    },
+    {
+      "type": "copy_file",
+      "path": "world0/deferred4_h.csh",
+      "source": "pack/shaders/world0/deferred4_h.csh"
+    },
+    {
+      "type": "copy_file",
+      "path": "world0/deferred4_i.csh",
+      "source": "pack/shaders/world0/deferred4_i.csh"
+    },
+    {
+      "type": "copy_file",
+      "path": "world0/deferred4_j.csh",
+      "source": "pack/shaders/world0/deferred4_j.csh"
+    },
+    {
+      "type": "copy_file",
+      "path": "world0/deferred4_k.csh",
+      "source": "pack/shaders/world0/deferred4_k.csh"
+    },
+    {
+      "type": "copy_file",
+      "path": "world1/deferred4_f.csh",
+      "source": "pack/shaders/world1/deferred4_f.csh"
+    },
+    {
+      "type": "copy_file",
+      "path": "world1/deferred4_g.csh",
+      "source": "pack/shaders/world1/deferred4_g.csh"
+    },
+    {
+      "type": "copy_file",
+      "path": "world1/deferred4_h.csh",
+      "source": "pack/shaders/world1/deferred4_h.csh"
+    },
+    {
+      "type": "copy_file",
+      "path": "world1/deferred4_i.csh",
+      "source": "pack/shaders/world1/deferred4_i.csh"
+    },
+    {
+      "type": "copy_file",
+      "path": "world1/deferred4_j.csh",
+      "source": "pack/shaders/world1/deferred4_j.csh"
+    },
+    {
+      "type": "copy_file",
+      "path": "world1/deferred4_k.csh",
+      "source": "pack/shaders/world1/deferred4_k.csh"
+    },
+    {
+      "type": "insert_after",
+      "globs": [
+        "shaders.properties"
+      ],
+      "anchor": "image.sr_gi_image = sr_gi RGBA RGBA16F FLOAT false true 2.0 1.0",
+      "text": "\nimage.sr_moment_image = sr_moment RGBA RGBA16F FLOAT false true 2.0 1.0\nimage.sr_material_image = sr_material RGBA RGBA8 UNSIGNED_BYTE false true 2.0 1.0\n#ifndef SR_RESTIR\nimage.sr_gi_normal_image = sr_gi_normal RG RG16F HALF_FLOAT false true 2.0 1.0\n#endif\n#ifdef SR_RESTIR\nimage.sr_res_image = sr_res RGBA RGBA32F FLOAT false true 2.0 1.0\nimage.sr_spatial_res_image = sr_spatial_res RGBA RGBA32F FLOAT false true 1.0 1.0\n#endif\nimage.sr_gres_image = sr_gres RGBA RGBA32F FLOAT false true 4.0 1.0",
+      "expectedMatches": 1
+    },
+    {
+      "type": "append_text",
+      "path": "shaders.properties",
+      "text": "# Guard the extra sequential ReSTIR spatial-reuse rounds when ReSTIR is disabled.\n#if !defined SR_RESTIR\nprogram.world0/deferred4_d.enabled = false\nprogram.world-1/deferred4_d.enabled = false\nprogram.world1/deferred4_d.enabled = false\nprogram.world0/deferred4_e.enabled = false\nprogram.world-1/deferred4_e.enabled = false\nprogram.world1/deferred4_e.enabled = false\n#endif"
+    }
+  ]
+}

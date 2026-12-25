@@ -110,6 +110,43 @@ class ShaderpackToolTests(unittest.TestCase):
         with self.assertRaises(tool.PatchError):
             tool.apply_patch(files, "Sample/shaders", patch, self.root)
 
+
+    def test_replace_file_requires_exact_source_hash(self):
+        replacement = self.root / "replacement.glsl"
+        replacement.write_text("#version 430 core\\nvoid main() {}\\n", encoding="utf-8")
+        expected = __import__("hashlib").sha256(b"old source\\n").hexdigest()
+        patch = {"schemaVersion": 1, "id": "org.test.guarded-replace", "version": "1",
+                 "operations": [{"type": "replace_file", "path": "world0/deferred4_b.csh",
+                                 "source": str(replacement.relative_to(self.root)),
+                                 "expectedSha256": expected}]}
+        files = OrderedDict([("Sample/shaders/world0/deferred4_b.csh", b"old source\\n")])
+        changed, already = tool.apply_patch(files, "Sample/shaders", patch, self.root)
+        self.assertFalse(already)
+        self.assertEqual(changed, 1)
+        self.assertEqual(files["Sample/shaders/world0/deferred4_b.csh"], replacement.read_bytes())
+
+    def test_replace_file_refuses_unknown_source_revision(self):
+        replacement = self.root / "replacement.glsl"
+        replacement.write_text("new source\\n", encoding="utf-8")
+        patch = {"schemaVersion": 1, "id": "org.test.guarded-replace-fail", "version": "1",
+                 "operations": [{"type": "replace_file", "path": "world0/deferred4_b.csh",
+                                 "source": "replacement.glsl", "expectedSha256": "0" * 64}]}
+        files = OrderedDict([("Sample/shaders/world0/deferred4_b.csh", b"changed upstream source\\n")])
+        with self.assertRaises(tool.PatchError):
+            tool.apply_patch(files, "Sample/shaders", patch, self.root)
+
+    def test_replace_file_refuses_missing_target(self):
+        replacement = self.root / "replacement.glsl"
+        replacement.write_text("new source\\n", encoding="utf-8")
+        import hashlib
+        patch = {"schemaVersion": 1, "id": "org.test.guarded-replace-missing", "version": "1",
+                 "operations": [{"type": "replace_file", "path": "world0/missing.csh",
+                                 "source": "replacement.glsl",
+                                 "expectedSha256": hashlib.sha256(b"old").hexdigest()}]}
+        files = OrderedDict()
+        with self.assertRaises(tool.PatchError):
+            tool.apply_patch(files, "Sample/shaders", patch, self.root)
+
     def test_inspection_is_diagnostic_not_certification(self):
         report = tool.inspect_pack(self.source)
         self.assertEqual(report["shaderRoot"], "Sample/shaders")
