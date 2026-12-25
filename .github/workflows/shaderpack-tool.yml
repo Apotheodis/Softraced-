@@ -7,6 +7,8 @@ on:
       - '.github/workflows/shaderpack-tool.yml'
       - 'scripts/softraced_shaderpack.py'
       - 'scripts/test_softraced_shaderpack.py'
+      - 'scripts/inspect_legacy_shaderpack.py'
+      - 'scripts/test_inspect_legacy_shaderpack.py'
       - 'shaderpacks/patches/**'
       - 'docs/SHADERPACK_INJECTION_ARCHITECTURE.md'
   push:
@@ -34,6 +36,10 @@ jobs:
       - name: Run archive-safety, injection, and idempotence tests
         working-directory: scripts
         run: python -m unittest -v test_softraced_shaderpack.py
+      - name: Test the legacy shaderpack inspector
+        run: |
+          python -m py_compile scripts/inspect_legacy_shaderpack.py scripts/test_inspect_legacy_shaderpack.py
+          python -m unittest -v scripts/test_inspect_legacy_shaderpack.py
       - name: Verify CLI entry points
         run: |
           python scripts/softraced_shaderpack.py --help
@@ -51,6 +57,12 @@ jobs:
           cat build/shaderpack-inspection/derivative.json
           echo "=== Sildur's structural report ==="
           cat build/shaderpack-inspection/sildurs.json
+      - name: Map Sildur's legacy fragment pipeline and shader interfaces
+        run: |
+          set -euo pipefail
+          mkdir -p build/shaderpack-inspection
+          python scripts/inspect_legacy_shaderpack.py "shaderpacks/incoming/Sildur's Vibrant Shaders v2.02 Extreme-VL.zip" --output build/shaderpack-inspection/sildurs-legacy-pipeline.json
+          cat build/shaderpack-inspection/sildurs-legacy-pipeline.json
       - name: Map Derivative compute pipeline and Softraced-related sources
         run: |
           python3 - <<'PY'
