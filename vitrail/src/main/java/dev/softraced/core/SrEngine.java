@@ -776,7 +776,7 @@ public final class SrEngine {
                 }
                 if (!sp.isEmpty()) spillsOut = sp.stream().mapToInt(Integer::intValue).toArray();
             }
-            r = lin(avg[0]); g = lin(avg[1]); b = lin(avg[2]);
+            r = avg[0]; g = avg[1]; b = avg[2];
         }
         float er = 0, eg = 0, eb = 0;
         if (light != null) { float k = Math.min(light.intensity() * 0.02f, 8f); er = light.r() * k; eg = light.g() * k; eb = light.b() * k; }

@@ -12,6 +12,23 @@ import java.util.concurrent.TimeUnit;
 public final class FeatureSelfTest {
     static int fails;
     static void check(boolean c, String w) { if (!c) { fails++; System.out.println("FAIL: " + w); } else System.out.println("ok:   " + w); }
+    static void putIntLe(byte[] data, int offset, int value) {
+        data[offset] = (byte) value;
+        data[offset + 1] = (byte) (value >>> 8);
+        data[offset + 2] = (byte) (value >>> 16);
+        data[offset + 3] = (byte) (value >>> 24);
+    }
+
+    static boolean rejectsVoxRead(byte[] data) {
+        try { VoxFormat.read(data); return false; }
+        catch (IllegalArgumentException expected) { return true; }
+    }
+
+    static boolean rejectsVoxWrite(VoxModel model) {
+        try { VoxFormat.write(model); return false; }
+        catch (IllegalArgumentException expected) { return true; }
+    }
+
     /** Run deterministic engine fixtures without the production per-tick time cap. */
     static void exhaustive(SrEngine e) { e.config.perfMode = SrConfig.PERF_OFF; e.config.scanColumnsPerTick = 2000; e.config.scanBudgetOverrideNanos = Long.MAX_VALUE; }
 
@@ -316,9 +333,78 @@ public final class FeatureSelfTest {
         check(back.sizeX == 16 && back.voxels.size() == 256 && back.palette[1] == 0xFF00FF00, ".vox write -> read round trip");
         int[] mask = back.toMask(new float[3]);
         check(ShapeRaster.popcount(mask) == 256, "vox -> mask keeps voxel count");
+        VoxModel linearAverage = new VoxModel();
+        linearAverage.sizeX = 2; linearAverage.sizeY = 1; linearAverage.sizeZ = 1;
+        linearAverage.palette[0] = 0xFF0000FF; // opaque red in MagicaVoxel's ABGR storage
+        linearAverage.palette[1] = 0xFF000000; // opaque black
+        linearAverage.voxels.add(new int[]{0, 0, 0, 1});
+        linearAverage.voxels.add(new int[]{1, 0, 0, 2});
+        float[] cellsAverage = new float[3], maskAverage = new float[3];
+        linearAverage.toCells(cellsAverage);
+        linearAverage.toMask(maskAverage);
+        check(Math.abs(cellsAverage[0] - 0.5f) < 1e-6
+                        && Math.abs(cellsAverage[1]) < 1e-6 && Math.abs(cellsAverage[2]) < 1e-6
+                        && Math.abs(maskAverage[0] - 0.5f) < 1e-6
+                        && Math.abs(maskAverage[1]) < 1e-6 && Math.abs(maskAverage[2]) < 1e-6,
+                ".vox mixed-color model averages palette samples in linear light for both shape paths");
+
         boolean rejected = false;
         try { VoxModel big = new VoxModel(); big.sizeX = 32; big.sizeY = 1; big.sizeZ = 1; big.toMask(null); } catch (RuntimeException e) { rejected = true; }
         check(rejected, "vox larger than 16^3 is rejected");
+        VoxModel minimalVox = new VoxModel();
+        minimalVox.sizeX = minimalVox.sizeY = minimalVox.sizeZ = 1;
+        minimalVox.voxels.add(new int[]{0, 0, 0, 1});
+        byte[] minimalVoxBytes = VoxFormat.write(minimalVox);
+        check(VoxFormat.read(minimalVoxBytes).voxels.size() == 1,
+                ".vox minimal SIZE/XYZI/RGBA fixture parses");
+        check(rejectsVoxRead(null) && rejectsVoxRead(new byte[19]),
+                ".vox reader rejects null and truncated file headers");
+        check(rejectsVoxRead(java.util.Arrays.copyOf(minimalVoxBytes, minimalVoxBytes.length - 1)),
+                ".vox reader rejects a truncated root payload");
+        byte[] badRootLength = minimalVoxBytes.clone();
+        putIntLe(badRootLength, 16, minimalVoxBytes.length - 19);
+        check(rejectsVoxRead(badRootLength), ".vox reader rejects MAIN lengths outside the file");
+        byte[] badSize = minimalVoxBytes.clone();
+        putIntLe(badSize, 32, 257);
+        check(rejectsVoxRead(badSize), ".vox reader rejects dimensions beyond the 256-voxel file-format axis");
+        byte[] badSizeChunk = minimalVoxBytes.clone();
+        putIntLe(badSizeChunk, 24, 11);
+        check(rejectsVoxRead(badSizeChunk), ".vox reader rejects malformed SIZE chunk lengths");
+        byte[] badVoxelCount = minimalVoxBytes.clone();
+        putIntLe(badVoxelCount, 56, 2);
+        check(rejectsVoxRead(badVoxelCount), ".vox reader rejects XYZI counts inconsistent with chunk bytes");
+        byte[] badVoxelCoordinate = minimalVoxBytes.clone();
+        badVoxelCoordinate[60] = 1;
+        check(rejectsVoxRead(badVoxelCoordinate), ".vox reader rejects coordinates outside the declared dimensions");
+        byte[] badPalette = minimalVoxBytes.clone();
+        putIntLe(badPalette, 68, 1023);
+        check(rejectsVoxRead(badPalette), ".vox reader rejects truncated RGBA palettes");
+        VoxModel outsideVoxel = new VoxModel();
+        outsideVoxel.sizeX = outsideVoxel.sizeY = outsideVoxel.sizeZ = 1;
+        outsideVoxel.voxels.add(new int[]{1, 0, 0, 1});
+        check(rejectsVoxWrite(outsideVoxel), ".vox writer rejects voxels outside declared dimensions");
+        VoxModel zeroColor = new VoxModel();
+        zeroColor.sizeX = zeroColor.sizeY = zeroColor.sizeZ = 1;
+        zeroColor.voxels.add(new int[]{0, 0, 0, 0});
+        check(rejectsVoxWrite(zeroColor), ".vox writer rejects reserved palette index zero");
+        VoxModel duplicateVoxel = new VoxModel();
+        duplicateVoxel.sizeX = duplicateVoxel.sizeY = duplicateVoxel.sizeZ = 1;
+        duplicateVoxel.voxels.add(new int[]{0, 0, 0, 1});
+        duplicateVoxel.voxels.add(new int[]{0, 0, 0, 2});
+        check(rejectsVoxWrite(duplicateVoxel), ".vox writer rejects duplicate voxel coordinates");
+        VoxModel sceneExport = new VoxModel();
+        sceneExport.sizeX = sceneExport.sizeY = sceneExport.sizeZ = 255;
+        sceneExport.voxels.add(new int[]{254, 254, 254, 1});
+        VoxModel sceneExportRoundTrip = VoxFormat.read(VoxFormat.write(sceneExport));
+        check(sceneExportRoundTrip.sizeX == 255 && sceneExportRoundTrip.sizeY == 255
+                        && sceneExportRoundTrip.sizeZ == 255
+                        && sceneExportRoundTrip.voxels.get(0)[0] == 254,
+                ".vox file IO preserves large 255-block scene exports");
+        boolean customModelLimitPreserved = false;
+        try { sceneExportRoundTrip.cellCounts(); }
+        catch (IllegalArgumentException expected) { customModelLimitPreserved = true; }
+        check(customModelLimitPreserved,
+                "large scene exports remain valid files but stay outside the 32-voxel custom block-model limit");
 
         // ---- config ----
         SrConfig c = SrConfig.parse(new StringReader("{\"configVersion\":2,\"maxLightsPerChunk\":500,\"handheldLights\":false}"));
