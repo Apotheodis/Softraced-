@@ -153,15 +153,15 @@
     },
     {
       "id": "euphoria-patches",
-      "name": "Euphoria Patches (Complementary Add-on)",
+      "name": "Euphoria Patches 1.11.8 (EuphoriaPatcher mod, Complementary r5.10.1)",
       "family": "complementary_family",
-      "glslProfile": "GLSL 130 / 430 + compute (expected)",
-      "ssboAbiStatus": "Expected bufferObject.3 collision; supported via --remap-ssbo",
-      "analysisStatus": "UNTESTED",
-      "headlessRuntimeStatus": "UNTESTED",
+      "glslProfile": "GLSL 130 + 400/430 compatibility + compute (shadowcomp)",
+      "ssboAbiStatus": "Generated pack inherits bufferObject.3 (playerVerticesBuffer, 5376 bytes); euphoria_patches adapter (collision_policy remap) relocates it to bufferObject.9 automatically, or to bufferObject.1 with --prefer-low-slots (Oculus 0..8); Softraced 2..8 ABI intact",
+      "analysisStatus": "VERIFIED",
+      "headlessRuntimeStatus": "VERIFIED",
       "visualStatus": "UNTESTED",
-      "evidence": "No archive tested yet",
-      "nextStep": "Analyze patched Complementary+Euphoria archive for extra SSBOs or reserved identifiers"
+      "evidence": "EuphoriaPatcher 1.11.8-r5.10.1-fabric (Modrinth) generated folder packs from untouched Complementary Unbound r5.10.1 (sha256 1e0f191d...) and Complementary Reimagined r5.10.1 (sha256 f4044091...) on headless Fabric 1.21.11 + Iris 1.10.8 + Sodium + Softraced 0.10.4: exit 0, base zip hashes unchanged, 0 mixin conflicts. Both generated packs detected as profile euphoria_patches, adapted without --remap-ssbo (3->9), ABI validation and idempotency passed. Headless Fabric 1.21.11 + Iris 1.10.8 + Sodium + EuphoriaPatcher + Softraced loading the adapted Unbound Euphoria pack: exit 0, 0 GLSL compile/link errors, 0 mixin conflicts, Softraced shaderpack integration detected, Softraced SSBO upload submitted (7 buffers, 8220720 bytes). See docs/EUPHORIA_PATCHES.md",
+      "nextStep": "Build Complementary/Euphoria G-buffer composite adapter and verify visual lighting, including Euphoria ACT and Photonics toggles, on a physical GPU"
     },
     {
       "id": "rethinking-voxels",
