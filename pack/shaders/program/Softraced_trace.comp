@@ -71,8 +71,8 @@ void main() {
 		imageStore(sr_raw_dir_image, px, vec4(0.0, 0.0, 0.0, -1.0));
 		imageStore(sr_raw_gi_image, px, vec4(0.0, 0.0, 0.0, -1.0));
 		#ifndef SR_RESTIR
-			if ((frameCounter & 1) == 0) imageStore(sr_gi_normal_image, srPA(px), vec4(0.0));
-			else imageStore(sr_gi_normal_image, srPB(px), vec4(0.0));
+			if ((frameCounter & 1) == 0) imageStore(sr_gi_normal_image, srPA(px), vec4(-1.0, -1.0, 0.0, 0.0));
+			else imageStore(sr_gi_normal_image, srPB(px), vec4(-1.0, -1.0, 0.0, 0.0));
 		#endif
 		return;
 	}
@@ -83,8 +83,8 @@ void main() {
 		imageStore(sr_raw_dir_image, px, vec4(0.0));
 		imageStore(sr_raw_gi_image, px, vec4(0.0));
 		#ifndef SR_RESTIR
-			if ((frameCounter & 1) == 0) imageStore(sr_gi_normal_image, srPA(px), vec4(0.0));
-			else imageStore(sr_gi_normal_image, srPB(px), vec4(0.0));
+			if ((frameCounter & 1) == 0) imageStore(sr_gi_normal_image, srPA(px), vec4(-1.0, -1.0, 0.0, 0.0));
+			else imageStore(sr_gi_normal_image, srPB(px), vec4(-1.0, -1.0, 0.0, 0.0));
 		#endif
 		return;
 	}
