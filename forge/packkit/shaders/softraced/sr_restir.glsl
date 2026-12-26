@@ -1,7 +1,8 @@
 // Softraced ReSTIR DI (reservoir-based direct lighting) - original implementation from the published ReSTIR papers
 // (Bitterli et al. 2020). Mirrors test/RestirReference.java, which verifies the estimator is unbiased.
 //
-// Packkit reservoir layout (rgba32f): x = light slot (-1 = none), y = reserved, z = integer M plus age/64, w = W
+// Stored reservoir layout (rgba32f): x = light slot + identity epoch, y = packed surface normal,
+// z = integer M plus age/64, w = W (unbiased contribution weight). wSum is only needed before storage.
 // Target function p^ = luminance of the UNSHADOWED contribution; visibility is applied when shading (and zeroes W after the
 // initial/temporal stage, as in the paper).
 #ifndef SR_RESTIR_INCLUDED
@@ -15,26 +16,77 @@
 	#define SR_RESTIR_MAX_AGE 32
 #endif
 
-struct SrReservoir { float y; float wSum; float M; float W; float age; };
+struct SrReservoir { float y; float wSum; float M; float W; vec3 surfaceNormal; float age; };
 
-SrReservoir srResEmpty() { return SrReservoir(-1.0, 0.0, 0.0, 0.0, 0.0); }
+SrReservoir srResEmpty() { return SrReservoir(-1.0, 0.0, 0.0, 0.0, vec3(0.0), 0.0); }
 
+// Adapt new light candidates to validated temporal confidence. Invalid history always
+// receives the full budget; valid, mature history may reduce fresh candidates to one.
+// Reservoir M/W normalization remains unchanged because each submitted candidate is
+// still counted as one represented sample.
 int srAdaptiveCandidateCount(int maxCandidates, float historyM, float historyAge, float maxAge) {
     int baseCount = max(maxCandidates, 1);
     if (historyM < 2.0 || maxAge <= 0.0 || historyAge >= maxAge) return baseCount;
     float maturity = clamp((historyM - 2.0) / 10.0, 0.0, 1.0);
     float freshness = clamp(1.0 - historyAge / maxAge, 0.0, 1.0);
-    int reduction = int(floor(maturity * freshness * float(baseCount - 1) + 1e-6));
+    float confidence = maturity * freshness;
+    int reduction = int(floor(confidence * float(baseCount - 1) + 1e-6));
     return clamp(baseCount - reduction, 1, baseCount);
 }
-// Age shares the canonical pack's M channel; the fractional 1/64 steps preserve integer sample counts.
-SrReservoir srResLoad(vec4 v) {
-	float representedM = floor(v.z + 1e-4);
-	float age = clamp(floor(fract(v.z) * 64.0 + 0.5), 0.0, 63.0);
-	return SrReservoir(v.x, 0.0, representedM, v.w, age);
+
+uint srResEpoch(vec4 v) {
+	uint packedBits = uint(round(v.x < 0.0 ? -v.x - 1.0 : v.x));
+	return packedBits >> 9u;
 }
-vec4 srResStore(SrReservoir r) {
-	return vec4(r.y, 0.0, floor(r.M + 0.5) + clamp(r.age, 0.0, 63.0) / 64.0, r.W);
+
+uint srPackNormal(vec3 n) {
+	n /= max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+	vec2 p = n.xy;
+	if (n.z < 0.0) p = (1.0 - abs(p.yx)) * mix(vec2(-1.0), vec2(1.0), greaterThanEqual(p, vec2(0.0)));
+	uvec2 q = uvec2(round(clamp(p * 0.5 + 0.5, 0.0, 1.0) * 1023.0));
+	return q.x | (q.y << 10u);
+}
+
+vec3 srUnpackNormal(float packedBits) {
+	if (isnan(packedBits) || isinf(packedBits) || packedBits < 0.0) return vec3(0.0);
+	uint bits = uint(round(packedBits));
+	vec2 p = vec2(bits & 1023u, (bits >> 10u) & 1023u) / 1023.0 * 2.0 - 1.0;
+	vec3 n = vec3(p, 1.0 - abs(p.x) - abs(p.y));
+	if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * mix(vec2(-1.0), vec2(1.0), greaterThanEqual(n.xy, vec2(0.0)));
+	float len2 = dot(n, n);
+	return len2 > 1e-12 ? n * inversesqrt(len2) : vec3(0.0);
+}
+
+// Reuse the packed world-space receiver normal from direct reservoir metadata even when
+// the light-identity epoch changes (placing/breaking a light invalidates the light slot,
+// not the previous frame's receiver geometry). Sky/inactive pixels store v.y < 0.
+vec3 srResLoadSurfaceNormal(vec4 v, out bool valid) {
+	if (any(isnan(v)) || any(isinf(v)) || v.y < 0.0 || (v.x == 0.0 && v.y == 0.0 && v.z == 0.0 && v.w == 0.0)) {
+		valid = false;
+		return vec3(0.0);
+	}
+	vec3 n = srUnpackNormal(v.y);
+	valid = !any(isnan(n)) && !any(isinf(n)) && dot(n, n) > 0.5;
+	return n;
+}
+
+SrReservoir srResLoad(vec4 v) {
+	if (any(isnan(v)) || any(isinf(v))) return srResEmpty();
+	bool empty = v.x < 0.0;
+	uint packedBits = uint(round(empty ? -v.x - 1.0 : v.x));
+	uint epoch = packedBits >> 9u;
+	if (epoch != (srHeader.w & 0x7FFFu)) return srResEmpty();
+	float encodedAge = fract(v.z) * 64.0;
+	float representedM = floor(v.z + 1e-4);
+	float age = clamp(floor(encodedAge + 0.5), 0.0, 63.0);
+	if (empty) return SrReservoir(-1.0, 0.0, 0.0, 0.0, srUnpackNormal(v.y), age);
+	return SrReservoir(float(packedBits & 511u), 0.0, representedM, v.w, srUnpackNormal(v.y), age);
+}
+
+vec4 srResStore(SrReservoir r, vec3 N) {
+	uint packedEpoch = (srHeader.w & 0x7FFFu) << 9u;
+	float encodedSlot = r.y < 0.0 ? -1.0 - float(packedEpoch) : float(packedEpoch | uint(int(r.y)));
+	return vec4(encodedSlot, float(srPackNormal(N)), floor(r.M + 0.5) + clamp(r.age, 0.0, 63.0) / 64.0, r.W);
 }
 
 // unshadowed target at (pos, N) for light slot s

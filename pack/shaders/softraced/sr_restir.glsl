@@ -48,14 +48,30 @@ uint srPackNormal(vec3 n) {
 }
 
 vec3 srUnpackNormal(float packedBits) {
+	if (isnan(packedBits) || isinf(packedBits) || packedBits < 0.0) return vec3(0.0);
 	uint bits = uint(round(packedBits));
 	vec2 p = vec2(bits & 1023u, (bits >> 10u) & 1023u) / 1023.0 * 2.0 - 1.0;
 	vec3 n = vec3(p, 1.0 - abs(p.x) - abs(p.y));
 	if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * mix(vec2(-1.0), vec2(1.0), greaterThanEqual(n.xy, vec2(0.0)));
-	return normalize(n);
+	float len2 = dot(n, n);
+	return len2 > 1e-12 ? n * inversesqrt(len2) : vec3(0.0);
+}
+
+// Reuse the packed world-space receiver normal from direct reservoir metadata even when
+// the light-identity epoch changes (placing/breaking a light invalidates the light slot,
+// not the previous frame's receiver geometry). Sky/inactive pixels store v.y < 0.
+vec3 srResLoadSurfaceNormal(vec4 v, out bool valid) {
+	if (any(isnan(v)) || any(isinf(v)) || v.y < 0.0 || (v.x == 0.0 && v.y == 0.0 && v.z == 0.0 && v.w == 0.0)) {
+		valid = false;
+		return vec3(0.0);
+	}
+	vec3 n = srUnpackNormal(v.y);
+	valid = !any(isnan(n)) && !any(isinf(n)) && dot(n, n) > 0.5;
+	return n;
 }
 
 SrReservoir srResLoad(vec4 v) {
+	if (any(isnan(v)) || any(isinf(v))) return srResEmpty();
 	bool empty = v.x < 0.0;
 	uint packedBits = uint(round(empty ? -v.x - 1.0 : v.x));
 	uint epoch = packedBits >> 9u;
