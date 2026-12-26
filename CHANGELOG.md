@@ -2,6 +2,17 @@
 
 All notable changes to **Softraced** are documented in this file.
 
+## [0.9.0] - 2026-12-26
+
+### Changed
+- **Version rebaseline:** the mod version is now `0.9.0` on all eight targets (Fabric 1.21.11, 26.2, 26.3, 26.4.1; Forge 1.20.1; NeoForge 1.21.1, 26.1.2; Vitrail 26.2). This is a version-label change only; no behavior changes. Release JAR names follow the new version (`softraced-<loader>-<mc>-0.9.0.jar`).
+- **Included work:** this release carries everything previously shipped under `0.10.4`, including Waves 7A-8C:
+  - Wave 7A (!31): lighting A-E upgrades (saturation-preserving coloured bounce, power-weighted emissive RIS, secondary-origin leak guards, gradient-adaptive ReSTIR spatial radius, Beer-Lambert coloured glass and shadows, underwater caustics, volumetric fog-light).
+  - Wave 7B (!32): 21/24 shaderpacks headless-verified; `gbuffers_line` compatibility-profile rewrite to core.
+  - Wave 8A (!33): adaptive disocclusion recovery, motion-weighted history confidence, depth/normal validity guards, direct-reservoir normal reuse, BASIC image gating.
+  - Wave 8B (!34): LOW / MEDIUM / HIGH / CUSTOM quality presets and `memoryBudgetMb` staging backpressure on all 4 loaders.
+  - Wave 8C (!35): `ShaderOptionSync` writes the saved preset into the active pack's Iris/Oculus/Vitrail options file on all 4 loaders.
+
 ## [0.10.4] - 2026-12-25
 
 ### Added (Wave 8C: Preset Shader-Option Sync)

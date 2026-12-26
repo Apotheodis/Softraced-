@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | --- | --- |
-| 0.10.4 (current `main`) | Yes |
+| 0.9.0 (current `main`) | Yes |
 | Older snapshots | No — please reproduce on current `main` |
 
 ## Reporting a vulnerability

@@ -80,7 +80,7 @@ See `docs/COMPATIBILITY_MATRIX.md` (target `euphoria-patches`) for the recorded 
 | EuphoriaPatcher (Fabric) | `1.11.8-r5.10.1-fabric` (Modrinth, sha256 `5915364b...`) |
 | Base packs | Complementary Unbound r5.10.1 (sha256 `1e0f191d...`), Complementary Reimagined r5.10.1 (sha256 `f4044091...`) |
 | Generated packs | `ComplementaryUnbound_r5.10.1 + EuphoriaPatches_1.11.8/`, `ComplementaryReimagined_r5.10.1 + EuphoriaPatches_1.11.8/` |
-| Runtime | Fabric 1.21.11, Iris 1.10.8, Sodium 0.8.x, Fabric API 0.141.7, Softraced 0.10.4 |
+| Runtime | Fabric 1.21.11, Iris 1.10.8, Sodium 0.8.x, Fabric API 0.141.7, Softraced 0.9.0 |
 
 - Generation run (base packs + EuphoriaPatcher): exit 0, both Euphoria folders generated, base `.zip` SHA-256 unchanged, 0 mixin conflicts.
 - Adapted Unbound Euphoria pack loaded together with the EuphoriaPatcher JAR: exit 0, `Using shaderpack: ComplementaryUnbound_r5.10.1 + EuphoriaPatches_1.11.8.zip`, 0 GLSL compile/link errors, 0 mixin conflicts, `Softraced shaderpack integration detected.`, `Softraced SSBO upload submitted (7 buffers, 8220720 bytes)`.

@@ -321,8 +321,8 @@ fabric_262:
     - cd ..
     - mkdir -p dist/fabric-26.2
     - cp fabric/build/libs/*.jar dist/fabric-26.2/
-    - jar tf dist/fabric-26.2/softraced-fabric-26.2-0.10.4.jar | grep -Fx assets/softraced/icon.png
-    - jar tf dist/fabric-26.2/softraced-fabric-26.2-0.10.4.jar | grep -Fx softraced.iris262.mixins.json
+    - jar tf dist/fabric-26.2/softraced-fabric-26.2-0.9.0.jar | grep -Fx assets/softraced/icon.png
+    - jar tf dist/fabric-26.2/softraced-fabric-26.2-0.9.0.jar | grep -Fx softraced.iris262.mixins.json
   artifacts:
     expire_in: 14 days
     paths:

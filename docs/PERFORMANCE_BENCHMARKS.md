@@ -105,8 +105,8 @@ Notes:
 
 ## 4. Headless Minecraft runtime results
 
-JARs: `/workspace/softraced-artifacts/softraced-fabric-1.21.11-0.10.4.jar` and
-`softraced-fabric-26.3-0.10.4.jar`. Pack: this branch's `pack/`.
+JARs: `/workspace/softraced-artifacts/softraced-fabric-1.21.11-0.9.0.jar` and
+`softraced-fabric-26.3-0.9.0.jar`. Pack: this branch's `pack/`.
 Host: Xvfb, software rendering. "Wall" is the whole launch-to-exit time of the
 smoke run, including startup and world load; it is not a frame time.
 
