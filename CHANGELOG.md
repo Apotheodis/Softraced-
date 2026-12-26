@@ -13,6 +13,12 @@ All notable changes to **Softraced** are documented in this file.
   - Wave 8B (!34): LOW / MEDIUM / HIGH / CUSTOM quality presets and `memoryBudgetMb` staging backpressure on all 4 loaders.
   - Wave 8C (!35): `ShaderOptionSync` writes the saved preset into the active pack's Iris/Oculus/Vitrail options file on all 4 loaders.
 
+### Added (Wave 9: VoxelShape Partial-Block Occlusion & Enchanted-Item Light Strength)
+- **`enchantedItemLightStrength` (Fabric, Forge, NeoForge, Vitrail):** new `config/softraced.json` option, clamped to `[0.0, 2.0]`, default `1.0`; `0.0` disables enchanted-item glint light. Exposed as a - / value / + control (Fabric, Vitrail; steps of 0.1) or a step cycle (Forge, NeoForge; steps of 0.25) in `SoftracedConfigScreen`. Independent of the quality preset. Older config files without the key load with `1.0`.
+- **Enchanted-item glint light:** the existing glint contribution of emissive held/offhand items is scaled by the strength, and enchanted items without native emission now emit a faint violet glint light scaled the same way. The native held light is never modified, so stronger emissive items keep their full light. Dropped item entities are not tracked as dynamic lights, so the setting applies to held and offhand items.
+- **`VoxelShape`-aware partial-block light occlusion:** solid-render blocks whose occlusion/collision shape does not fill the cube (slabs, stairs, fences, walls, panes, trapdoors, carpets, lanterns, candles, pressure plates, buttons, modded partial blocks) are classified as partial geometry instead of full opaque occluders. Classification is cached per `BlockState` in the existing identity cache (no per-voxel shape queries or allocations). Leaves, glass, ice, water, lava, and full cubes are unchanged. The 7-buffer 8,220,720-byte SSBO ABI is unchanged.
+- **Tests:** new deterministic checks in every loader's `SoftracedConfigSelfTest` (defaults, missing-key fallback, clamping, round trip, screen control) and `FeatureSelfTest` (0.0 / 1.0 / 2.0 glint scaling, partial vs full shape classification, identity-cache reuse).
+
 ## [0.10.4] - 2026-12-25
 
 ### Added (Wave 8C: Preset Shader-Option Sync)

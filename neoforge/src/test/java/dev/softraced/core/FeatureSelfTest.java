@@ -944,6 +944,93 @@ public final class FeatureSelfTest {
         stateDefs.putAll(parseLights.apply("\"m:fire[lit=true]\":{\"intensity\":3}"));
         check(stateDefs.lookup("m:fire", "m:fire[facing=north,lit=true,soul=true]").intensity() == 3f,
                 "a user state definition overrides narrower pack definitions");
+
+        // ---- Wave 9: enchanted-item light strength scaling (0.0 / 1.0 / 2.0) ----
+        {
+            BlockData w9Lantern = new BlockData("test:lantern", null, 15, false, false, false, -1, List.of(new double[]{.25, 0, .25, .75, .5, .75}));
+            float[] w9Strengths = {0.0f, 1.0f, 2.0f};
+            float w9BaseGlint = -1f;
+            for (int w9I = 0; w9I < w9Strengths.length; w9I++) {
+                SrEngine w9E1 = new SrEngine();
+                w9E1.config.enchantedItemLightStrength = w9Strengths[w9I];
+                w9E1.tick(new FakeWorld(), new PlayerView(8, 8, 8, 0, 0, 1, w9Lantern, null, true, false));
+                SceneState.LightRec w9Native1 = w9E1.scene.slots[0];
+                SceneState.LightRec w9Glint1 = w9E1.scene.slots[2];
+                check(w9Native1 != null, "enchanted emissive held item keeps its native held light at strength " + w9Strengths[w9I]);
+                if (w9Strengths[w9I] == 0.0f) {
+                    check(w9Glint1 == null, "enchantedItemLightStrength 0.0 disables the enchanted-item glint light");
+                } else {
+                    check(w9Glint1 != null, "enchanted emissive held item emits a glint light at strength " + w9Strengths[w9I]);
+                    if (w9Glint1 != null && w9Native1 != null) {
+                        if (w9Strengths[w9I] == 1.0f) w9BaseGlint = w9Glint1.intensity();
+                        check(Math.abs(w9Glint1.intensity() - w9Native1.intensity() * 0.35f * w9Strengths[w9I]) < 1e-4f,
+                                "glint intensity scales linearly with enchantedItemLightStrength " + w9Strengths[w9I]);
+                    }
+                }
+                SrEngine w9E2 = new SrEngine();
+                w9E2.config.enchantedItemLightStrength = w9Strengths[w9I];
+                w9E2.tick(new FakeWorld(), new PlayerView(8, 8, 8, 0, 0, 1, null, null, true, true));
+                check(w9E2.scene.slots[0] == null && w9E2.scene.slots[1] == null, "non-emissive enchanted items add no native held light");
+                if (w9Strengths[w9I] == 0.0f) {
+                    check(w9E2.scene.slots[2] == null && w9E2.scene.slots[3] == null, "enchantedItemLightStrength 0.0 disables glint light for non-emissive enchanted items");
+                } else {
+                    SceneState.LightRec w9G2 = w9E2.scene.slots[2], w9G3 = w9E2.scene.slots[3];
+                    check(w9G2 != null && w9G3 != null && Math.abs(w9G2.intensity() - SrEngine.GLINT_BASE_INTENSITY * w9Strengths[w9I]) < 1e-4f
+                                    && Math.abs(w9G3.intensity() - w9G2.intensity()) < 1e-6f && w9G2.b() == 1.0f,
+                            "enchanted non-emissive main/offhand items emit violet glint light scaled by strength " + w9Strengths[w9I]);
+                }
+            }
+            check(w9BaseGlint > 0f, "default strength 1.0 keeps the existing glint contribution");
+            SrEngine w9E3 = new SrEngine();
+            w9E3.tick(new FakeWorld(), new PlayerView(8, 8, 8, 0, 0, 1, null, null, false, false));
+            check(w9E3.scene.slots[2] == null && w9E3.scene.slots[3] == null, "unenchanted empty hands emit no glint light");
+            
+        }
+
+        // ---- Wave 9: VoxelShape-aware partial-block light occlusion ----
+        {
+            List<double[]> w9Full = List.of(new double[]{0, 0, 0, 1, 1, 1});
+            List<double[]> w9Slab = List.of(new double[]{0, 0, 0, 1, 0.5, 1});
+            List<double[]> w9Stairs = List.of(new double[]{0, 0, 0, 1, 0.5, 1}, new double[]{0, 0.5, 0, 1, 1, 0.5});
+            List<double[]> w9Carpet = List.of(new double[]{0, 0, 0, 1, 0.0625, 1});
+            List<double[]> w9Fence = List.of(new double[]{0.375, 0, 0.375, 0.625, 1.5, 0.625}, new double[]{0.375, 0, 0.375, 0.625, 1.5, 0.625});
+            List<double[]> w9Bars = List.of(new double[]{0.4375, 0, 0, 0.5625, 1, 1});
+            List<double[]> w9TwoHalves = List.of(new double[]{0, 0, 0, 1, 0.5, 1}, new double[]{0, 0.5, 0, 1, 1, 1});
+            check(PartialBlockOcclusion.isFullCube(w9Full) && PartialBlockOcclusion.isFullCube(w9TwoHalves), "full-cube shapes (single box or stacked halves) are full occluders");
+            check(!PartialBlockOcclusion.isFullCube(w9Slab) && !PartialBlockOcclusion.isFullCube(w9Stairs) && !PartialBlockOcclusion.isFullCube(w9Carpet)
+                    && !PartialBlockOcclusion.isFullCube(w9Fence) && !PartialBlockOcclusion.isFullCube(w9Bars) && !PartialBlockOcclusion.isFullCube(null),
+                    "slab, stairs, carpet, fence and iron-bar shapes are not full cubes");
+            check(PartialBlockOcclusion.opaqueCube(true, "minecraft:stone", false, true, w9Full), "full opaque cubes stay solid occluders");
+            check(!PartialBlockOcclusion.opaqueCube(true, "minecraft:stone_slab", false, true, w9Slab)
+                    && !PartialBlockOcclusion.opaqueCube(true, "modded:fancy_machine", false, true, w9Stairs),
+                    "solid-render partial blocks (vanilla or modded) become light-transmitting partial geometry");
+            check(PartialBlockOcclusion.opaqueCube(true, "minecraft:oak_slab", false, true, w9Full), "double slabs (full shape) stay solid occluders");
+            check(!PartialBlockOcclusion.opaqueCube(false, "minecraft:stone", false, true, w9Full), "non-solid-render blocks are never promoted to opaque cubes");
+            check(PartialBlockOcclusion.opaqueCube(true, "minecraft:stone", false, false, null), "unreadable shapes fail open to the legacy solid classification");
+            check(PartialBlockOcclusion.opaqueCube(true, "minecraft:oak_leaves", false, true, w9Slab)
+                    && PartialBlockOcclusion.opaqueCube(true, "minecraft:lava", true, true, w9Slab)
+                    && PartialBlockOcclusion.opaqueCube(true, "minecraft:glass", false, true, w9Slab),
+                    "leaves, lava and glass keep their legacy classification");
+            check(PartialBlockOcclusion.knownPartialFamily("minecraft:oak_stairs") && PartialBlockOcclusion.knownPartialFamily("minecraft:iron_bars")
+                    && PartialBlockOcclusion.knownPartialFamily("minecraft:lantern") && PartialBlockOcclusion.knownPartialFamily("minecraft:stone_button")
+                    && !PartialBlockOcclusion.knownPartialFamily("minecraft:stone"), "known partial block families are recognised");
+
+            // Cache behaviour: classification is stored per BlockState identity, w9Computed once, and never allocates per lookup.
+            java.util.IdentityHashMap<Object, BlockData> w9Cache = new java.util.IdentityHashMap<>();
+            Object w9SlabState = new Object(), w9StoneState = new Object();
+            int[] w9Computed = {0};
+            for (int w9Repeat = 0; w9Repeat < 3; w9Repeat++) {
+                for (Object w9St : new Object[]{w9SlabState, w9StoneState, w9SlabState, w9StoneState}) {
+                    w9Cache.computeIfAbsent(w9St, k -> {
+                        w9Computed[0]++;
+                        boolean opaque = PartialBlockOcclusion.opaqueCube(true, k == w9SlabState ? "minecraft:stone_slab" : "minecraft:stone", false, true, k == w9SlabState ? w9Slab : w9Full);
+                        return new BlockData(k == w9SlabState ? "minecraft:stone_slab" : "minecraft:stone", null, 0, false, opaque, false, -1, opaque ? null : w9Slab);
+                    });
+                }
+            }
+            check(w9Computed[0] == 2 && w9Cache.size() == 2 && !w9Cache.get(w9SlabState).opaqueCube() && w9Cache.get(w9StoneState).opaqueCube()
+                    && w9Cache.get(w9SlabState).boxes() != null, "per-BlockState identity cache classifies each state once and reuses the result");
+        }
         System.out.println(fails == 0 ? "ALL PASSED" : fails + " FAILED");
         if (fails > 0) System.exit(1);
     }

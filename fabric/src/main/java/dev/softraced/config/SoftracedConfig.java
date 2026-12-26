@@ -43,6 +43,11 @@ public final class SoftracedConfig {
     public boolean emissiveBlockSync = true;
     /** Voxelize glass, ice and water as translucent (light passes through). Off = treat them as opaque occluders. */
     public boolean translucentBlockSync = true;
+    /**
+     * Wave 9: strength of the warm/violet light emitted by enchanted (glinting) held and offhand items, clamped to [0.0, 2.0].
+     * 1.0 = default, 0.0 disables enchanted-item glint light. Independent of the quality preset.
+     */
+    public float enchantedItemLightStrength = ENCHANTED_ITEM_LIGHT_DEFAULT;
 
     // ---- GPU & Performance
     /** CPU preparation pool worker cap; 0 = automatic (cores - 2, clamped 1..4). */
@@ -77,6 +82,15 @@ public final class SoftracedConfig {
     public boolean debugTelemetry = true;
     /** Allow the Iris 26.3 shader source-provider wrapper (in-memory GLSL compatibility transforms). */
     public boolean allowSourceProviderInjection = true;
+
+    public static final float ENCHANTED_ITEM_LIGHT_MIN = 0.0f;
+    public static final float ENCHANTED_ITEM_LIGHT_MAX = 2.0f;
+    public static final float ENCHANTED_ITEM_LIGHT_DEFAULT = 1.0f;
+    /** Clamps the enchanted-item light strength to [0, 2]; NaN / infinite values fall back to the default 1.0. */
+    public static float clampEnchantedItemLightStrength(float v) {
+        if (!Float.isFinite(v)) return ENCHANTED_ITEM_LIGHT_DEFAULT;
+        return Math.max(ENCHANTED_ITEM_LIGHT_MIN, Math.min(ENCHANTED_ITEM_LIGHT_MAX, v));
+    }
 
     public static final int MEMORY_BUDGET_MIN_MB = 16;
     public static final int MEMORY_BUDGET_MAX_MB = 256;
@@ -184,6 +198,7 @@ public final class SoftracedConfig {
         lightingScale = lightingScale <= 62 ? 50 : lightingScale <= 87 ? 75 : 100;
         restirPreset = clamp(restirPreset, 0, 2);
         memoryBudgetMb = clamp(memoryBudgetMb, MEMORY_BUDGET_MIN_MB, MEMORY_BUDGET_MAX_MB);
+        enchantedItemLightStrength = clampEnchantedItemLightStrength(enchantedItemLightStrength);
         qualityPreset = preset().name();
     }
 
@@ -199,6 +214,7 @@ public final class SoftracedConfig {
         c.irisBridgeStrictMode = irisBridgeStrictMode; c.logSsboUploads = logSsboUploads; c.debugTelemetry = debugTelemetry;
         c.allowSourceProviderInjection = allowSourceProviderInjection;
         c.qualityPreset = qualityPreset; c.lightingScale = lightingScale; c.restirPreset = restirPreset; c.memoryBudgetMb = memoryBudgetMb;
+        c.enchantedItemLightStrength = enchantedItemLightStrength;
         return c;
     }
 
@@ -252,6 +268,15 @@ public final class SoftracedConfig {
         } catch (RuntimeException ex) { return null; }
     }
 
+    private static float decimal(JsonObject o, String key, float def) {
+        try {
+            JsonElement e = o.get(key);
+            if (e == null || e.isJsonNull() || !e.isJsonPrimitive()) return def;
+            float v = e.getAsFloat();
+            return Float.isFinite(v) ? v : def;
+        } catch (RuntimeException ex) { return def; }
+    }
+
     private static int integer(JsonObject o, String key, int def) {
         try { JsonElement e = o.get(key); return e == null || e.isJsonNull() ? def : e.getAsInt(); }
         catch (RuntimeException ex) { return def; }
@@ -282,6 +307,8 @@ public final class SoftracedConfig {
         c.lightingScale = integer(o, "lightingScale", c.lightingScale);
         c.restirPreset = integer(o, "restirPreset", c.restirPreset);
         c.memoryBudgetMb = integer(o, "memoryBudgetMb", c.memoryBudgetMb);
+        // Backward compatibility: files written before Wave 9 lack this key and keep the default 1.0.
+        c.enchantedItemLightStrength = decimal(o, "enchantedItemLightStrength", c.enchantedItemLightStrength);
         // Backward compatibility: files without qualityPreset are classified from their coupled values.
         String storedPreset = string(o, "qualityPreset");
         c.clamp();
@@ -320,6 +347,7 @@ public final class SoftracedConfig {
         o.addProperty("lightingScale", lightingScale);
         o.addProperty("restirPreset", restirPreset);
         o.addProperty("memoryBudgetMb", memoryBudgetMb);
+        o.addProperty("enchantedItemLightStrength", clampEnchantedItemLightStrength(enchantedItemLightStrength));
     }
 
     /** Parses a whole softraced.json document; corrupt or non-object JSON falls back to defaults. */

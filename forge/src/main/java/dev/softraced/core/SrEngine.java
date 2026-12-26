@@ -393,16 +393,36 @@ public final class SrEngine {
         SceneState.LightRec off = handheld(p, p.offHand(), 1, -2L);
         scene.setHandheld(0, main);
         scene.setHandheld(1, off);
-        scene.setHandheld(2, p.mainHandEnchanted() ? glint(main, -3L) : null);
-        scene.setHandheld(3, p.offHandEnchanted() ? glint(off, -4L) : null);
+        scene.setHandheld(2, glint(main, p, p.mainHandEnchanted(), 0, -3L));
+        scene.setHandheld(3, glint(off, p, p.offHandEnchanted(), 1, -4L));
     }
 
-    /** Adds a distinct, lower-energy violet contribution without recolouring the item's native light. */
-    private static SceneState.LightRec glint(SceneState.LightRec source, long key) {
-        if (source == null) return null;
-        return new SceneState.LightRec(key, source.x(), source.y(), source.z(), source.radius(),
-                0.58f, 0.24f, 1.0f, source.intensity() * 0.35f, true, false);
+    /**
+     * Adds a distinct, lower-energy violet contribution without recolouring the item's native light.
+     * Wave 9: scaled by {@code enchantedItemLightStrength} (0.0 disables it, 2.0 doubles it). An enchanted item with no
+     * native handheld light (sword, tool, non-emissive block) emits a faint glint light of its own. The native held light in
+     * slots 0/1 is never modified, so stronger emissive items (torches, glowstone, lava buckets) keep their full light.
+     */
+    private SceneState.LightRec glint(SceneState.LightRec source, PlayerView p, boolean enchanted, int hand, long key) {
+        if (!enchanted) return null;
+        float strength = SrConfig.clampEnchantedItemLightStrength(config.enchantedItemLightStrength);
+        if (!(strength > 0f)) return null;
+        if (source != null) {
+            return new SceneState.LightRec(key, source.x(), source.y(), source.z(), source.radius(),
+                    0.58f, 0.24f, 1.0f, source.intensity() * GLINT_RELATIVE_INTENSITY * strength, true, false);
+        }
+        if (!config.handheld() || p == null) return null;
+        double side = hand == 0 ? 0.35 : -0.35;                          // same hand offsets as the native held light
+        return new SceneState.LightRec(key, (float) (p.x() + p.lookX() * 0.6 - p.lookZ() * side), (float) (p.eyeY() - 0.2 + p.lookY() * 0.6),
+                (float) (p.z() + p.lookZ() * 0.6 + p.lookX() * side), GLINT_BASE_RADIUS,
+                0.58f, 0.24f, 1.0f, GLINT_BASE_INTENSITY * strength, true, false);
     }
+
+    /** Relative intensity of the glint contribution next to an emissive held item (unchanged from earlier waves at strength 1.0). */
+    static final float GLINT_RELATIVE_INTENSITY = 0.35f;
+    /** Faint glint light for enchanted items without native emission: radius in blocks and intensity at strength 1.0. */
+    static final float GLINT_BASE_RADIUS = 5f;
+    static final float GLINT_BASE_INTENSITY = 7f;
 
     private SceneState.LightRec handheld(PlayerView p, BlockData held, int hand, long key) {
         if (!config.handheld() || held == null) return null;
