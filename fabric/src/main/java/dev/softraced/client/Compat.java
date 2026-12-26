@@ -92,6 +92,42 @@ final class Compat {
         return Boolean.TRUE.equals(result);
     }
 
+    /**
+     * Wave 9: occlusion VoxelShape boxes of a solid-render block (block-local x0,y0,z0,x1,y1,z1), falling back to the
+     * collision shape. Returns null when no shape can be read, so the caller keeps the legacy solid classification.
+     * Handles both the no-arg (26.x) and (BlockGetter, BlockPos) (1.21.x) occlusion-shape signatures.
+     */
+    static List<double[]> occlusionBoxes(Object state) {
+        try {
+            Object shape = null;
+            Method noArg = find(state.getClass(), 0, "getOcclusionShape");
+            if (noArg != null) shape = call(state, noArg);
+            Class<?> bg = Class.forName("net.minecraft.world.level.EmptyBlockGetter");
+            Object getter = bg.getField("INSTANCE").get(null);
+            Class<?> posCls = Class.forName("net.minecraft.core.BlockPos");
+            Object zero = posCls.getField("ZERO").get(null);
+            if (noArg == null) {
+                Method twoArg = find(state.getClass(), 2, "getOcclusionShape");
+                if (twoArg != null) shape = call(state, twoArg, getter, zero);
+            }
+            boolean empty = shape == null || Boolean.TRUE.equals(call(shape, find(shape.getClass(), 0, "isEmpty")));
+            if (empty) {
+                shape = call(state, find(state.getClass(), 2, "getCollisionShape"), getter, zero);
+                empty = shape == null || Boolean.TRUE.equals(call(shape, find(shape.getClass(), 0, "isEmpty")));
+            }
+            if (empty) return null;
+            Object aabbs = call(shape, find(shape.getClass(), 0, "toAabbs", "toAabbList"));
+            if (!(aabbs instanceof List<?> list) || list.isEmpty()) return null;
+            List<double[]> out = new ArrayList<>();
+            for (Object bb : list) {
+                Class<?> c = bb.getClass();
+                out.add(new double[]{c.getField("minX").getDouble(bb), c.getField("minY").getDouble(bb), c.getField("minZ").getDouble(bb),
+                        c.getField("maxX").getDouble(bb), c.getField("maxY").getDouble(bb), c.getField("maxZ").getDouble(bb)});
+            }
+            return out;
+        } catch (Throwable t) { return null; }
+    }
+
     /** Collision outline of a non-cube block as block-local boxes (x0,y0,z0,x1,y1,z1), or null if it has none. */
     static List<double[]> collisionBoxes(Object state, boolean outlineFallback) {
         try {

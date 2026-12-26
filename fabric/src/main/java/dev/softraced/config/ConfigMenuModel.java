@@ -79,6 +79,10 @@ public final class ConfigMenuModel {
         integer("maxLights", Category.WORLD_SYNC, 8, 8, 1, 508, d.maxLights, m -> m.legacy.maxLights, (m, v) -> m.legacy.maxLights = v);
         integer("lightReselectIntervalTicks", Category.WORLD_SYNC, -1, 1, 0, 200, x.lightReselectIntervalTicks, m -> m.expanded.lightReselectIntervalTicks, (m, v) -> m.expanded.lightReselectIntervalTicks = v);
         toggle("handheldLights", Category.WORLD_SYNC, 3, d.handheldLights, m -> m.legacy.handheldLights, (m, v) -> m.legacy.handheldLights = v != 0);
+        // Wave 9: enchanted-item glint light strength, 0.0..2.0 in steps of 0.1 (stored as tenths for the - value + control).
+        integer("enchantedItemLightStrength", Category.WORLD_SYNC, -1, 1, 0, 20, 10,
+                m -> Math.round(SoftracedConfig.clampEnchantedItemLightStrength(m.expanded.enchantedItemLightStrength) * 10f),
+                (m, v) -> m.expanded.enchantedItemLightStrength = SoftracedConfig.clampEnchantedItemLightStrength(v / 10f));
         toggle("emissiveBlockSync", Category.WORLD_SYNC, -1, x.emissiveBlockSync, m -> m.expanded.emissiveBlockSync, (m, v) -> m.expanded.emissiveBlockSync = v != 0);
         toggle("translucentBlockSync", Category.WORLD_SYNC, -1, x.translucentBlockSync, m -> m.expanded.translucentBlockSync, (m, v) -> m.expanded.translucentBlockSync = v != 0);
         toggle("tintFoliage", Category.WORLD_SYNC, 6, d.tintFoliage, m -> m.legacy.tintFoliage, (m, v) -> m.legacy.tintFoliage = v != 0);

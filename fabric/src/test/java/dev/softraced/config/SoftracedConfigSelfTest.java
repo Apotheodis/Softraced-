@@ -233,6 +233,43 @@ public final class SoftracedConfigSelfTest {
                 check(s.noneMatch(p -> p.getFileName().toString().endsWith(".tmp")), "sync leaves no temporary files behind");
             }
         }
+
+        // ---- Wave 9: enchanted-item light strength ----
+        {
+            SoftracedConfig w9Fresh = new SoftracedConfig();
+            check(w9Fresh.enchantedItemLightStrength == 1.0f, "enchantedItemLightStrength defaults to 1.0");
+            check(SoftracedConfig.parse("{}").enchantedItemLightStrength == 1.0f
+                    && SoftracedConfig.parse("{\"memoryBudgetMb\":64}").enchantedItemLightStrength == 1.0f,
+                    "configs written before Wave 9 (missing enchantedItemLightStrength) keep the default 1.0");
+            check(SoftracedConfig.parse("{\"enchantedItemLightStrength\":-0.5}").enchantedItemLightStrength == 0.0f, "enchantedItemLightStrength below 0 clamps to 0");
+            check(SoftracedConfig.parse("{\"enchantedItemLightStrength\":7}").enchantedItemLightStrength == 2.0f, "enchantedItemLightStrength above 2 clamps to 2");
+            check(SoftracedConfig.parse("{\"enchantedItemLightStrength\":\"oops\"}").enchantedItemLightStrength == 1.0f, "mistyped enchantedItemLightStrength falls back to 1.0");
+            check(SoftracedConfig.parse("{\"enchantedItemLightStrength\":0.25}").enchantedItemLightStrength == 0.25f, "in-range enchantedItemLightStrength loads unchanged");
+            Path w9Dir = Files.createTempDirectory("softraced-wave9");
+            Path w9File = w9Dir.resolve("softraced.json");
+            for (float w9V : new float[]{0.0f, 1.0f, 2.0f, 1.5f}) {
+                SoftracedConfig w9C = new SoftracedConfig();
+                w9C.enchantedItemLightStrength = w9V;
+                String w9PresetBefore = w9C.qualityPreset;
+                SoftracedConfig.save(w9File, new SrConfig(), w9C);
+                SoftracedConfig w9Back = SoftracedConfig.load(w9File);
+                check(w9Back.enchantedItemLightStrength == w9V && w9Back.qualityPreset.equals(w9PresetBefore),
+                        "enchantedItemLightStrength " + w9V + " survives a save/load round trip without changing the quality preset");
+            }
+            SoftracedConfig w9Cp = new SoftracedConfig();
+            w9Cp.enchantedItemLightStrength = 0.5f;
+            check(w9Cp.copy().enchantedItemLightStrength == 0.5f, "copy() preserves enchantedItemLightStrength");
+            ConfigMenuModel w9Model = new ConfigMenuModel(new SrConfig(), new SoftracedConfig(), null);
+            ConfigMenuModel.Option w9Strength = null;
+            for (ConfigMenuModel.Option o : ConfigMenuModel.options()) if (o.id.equals("enchantedItemLightStrength")) w9Strength = o;
+            check(w9Strength != null && w9Model.get(w9Strength) == 10, "settings screen exposes the enchanted-item light strength control at 1.0");
+            if (w9Strength != null) {
+                w9Model.activate(w9Strength, 1);
+                check(w9Model.get(w9Strength) == 11 && Math.abs(w9Model.expanded.enchantedItemLightStrength - 1.1f) < 1e-5f, "strength control steps by 0.1");
+                w9Model.reset(w9Strength);
+                check(w9Model.get(w9Strength) == 10, "strength control resets to 1.0");
+            }
+        }
         if (fails > 0) { System.out.println(fails + " config test(s) failed"); System.exit(1); }
         System.out.println("SoftracedConfigSelfTest passed");
     }

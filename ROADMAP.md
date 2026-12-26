@@ -106,6 +106,7 @@ Improve the existing voxel representation with:
 - Emissive blocks and custom light sources.
 - Animated block and entity updates.
 - Better support for complex block geometry.
+- [x] **Wave 9:** `VoxelShape`-aware partial-block light occlusion on all 4 loaders: solid-render blocks whose shape does not fill the cube are voxelized as partial geometry instead of full opaque occluders, cached per `BlockState`.
 - `Custom .vox` models that retain individual voxel material properties rather
   than relying on averaged model colors in rendering paths.
 
@@ -357,6 +358,7 @@ by this roadmap update.
 - [x] **Wave 8A (!33) Temporal Filtering, Disocclusion Recovery & Binding Audit:** adaptive disocclusion recovery, motion-weighted history confidence, depth/normal validity guards, direct-reservoir normal reuse, BASIC image gating [VERIFIED].
 - [x] **Wave 8B (!34) Quality Presets & Memory-Budget Staging:** LOW/MEDIUM/HIGH/CUSTOM presets and memoryBudgetMb backpressure across all 4 loaders [VERIFIED].
 - [x] **Wave 8C Preset Shader-Option Sync:** ShaderOptionSync writes the saved preset into the active pack's Iris/Oculus/Vitrail options file on all 4 loaders, preserving every other option and failing open when no pack is active or the file is read-only.
+- [x] **Wave 9 VoxelShape Partial-Block Occlusion & Enchanted-Item Light Strength:** partial/thin solid-render blocks no longer act as full opaque light occluders; new `enchantedItemLightStrength` (`0.0`-`2.0`, default `1.0`) scales enchanted held/offhand glint light on all 4 loaders. Mod version stays `0.9.0`.
 
 ### Remaining Open Items (Hardware / External Dependencies)
 

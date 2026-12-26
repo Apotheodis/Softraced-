@@ -115,6 +115,13 @@ public final class SoftracedSettingsModel {
                 c -> c.engine.handheldLights == defaults.engine.handheldLights,
                 c -> c.engine.handheldLights = defaults.engine.handheldLights,
                 () -> onOff(defaults.engine.handheldLights)));
+
+        options.add(new Option("enchanted_item_light", Category.GENERAL, Kind.STEP, -1,
+                c -> String.format(java.util.Locale.ROOT, "%.2f", dev.softraced.core.SrConfig.clampEnchantedItemLightStrength(c.engine.enchantedItemLightStrength)),
+                c -> { float v = dev.softraced.core.SrConfig.clampEnchantedItemLightStrength(c.engine.enchantedItemLightStrength) + 0.25f; c.engine.enchantedItemLightStrength = v > 2.0f + 1e-4f ? 0f : Math.min(2.0f, Math.round(v * 100f) / 100f); },
+                c -> c.engine.enchantedItemLightStrength == defaults.engine.enchantedItemLightStrength,
+                c -> c.engine.enchantedItemLightStrength = defaults.engine.enchantedItemLightStrength,
+                () -> "1.00"));
         options.add(new Option("tint_foliage", Category.GENERAL, Kind.TOGGLE, 6,
                 c -> onOff(c.engine.tintFoliage),
                 c -> c.engine.tintFoliage = !c.engine.tintFoliage,

@@ -221,15 +221,33 @@ public final class SoftracedClient implements ClientModInitializer {
     static BlockData describe(BlockState state) {
         if (state.isAir()) return BlockData.airBlock();
         String key = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
-        boolean opaque = state.isSolidRender();
+        boolean solid = state.isSolidRender();
+        boolean opaque = solid;
         List<double[]> boxes = null;
-        if (!opaque) {
+        if (!solid) {
             VoxelShape shape = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
-            if (shape.isEmpty()) shape = state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+            if (shape.isEmpty()) shape = state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);   // signs, heads, lanterns...
             if (!shape.isEmpty()) {
-                boxes = shape.toAabbs().stream()
-                    .map(bb -> new double[]{bb.minX, bb.minY, bb.minZ, bb.maxX, bb.maxY, bb.maxZ})
-                    .toList();
+                boxes = new ArrayList<>();
+                for (var bb : shape.toAabbs()) boxes.add(new double[]{bb.minX, bb.minY, bb.minZ, bb.maxX, bb.maxY, bb.maxZ});
+            }
+        } else {
+            // Wave 9: a solid-render block only stays a full opaque light occluder when its VoxelShape fills the cube.
+            boolean fluid = !state.getFluidState().isEmpty();
+            if (!PartialBlockOcclusion.preservesLegacyClassification(key, fluid)) {
+                List<double[]> occ = null;
+                try {
+                    VoxelShape shape = state.getOcclusionShape();
+                    if (shape == null || shape.isEmpty()) shape = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+                    if (shape != null && !shape.isEmpty()) {
+                        occ = new ArrayList<>();
+                        for (var bb : shape.toAabbs()) occ.add(new double[]{bb.minX, bb.minY, bb.minZ, bb.maxX, bb.maxY, bb.maxZ});
+                    }
+                } catch (RuntimeException | LinkageError ignored) {
+                    occ = null;   // fail open: keep the legacy solid classification
+                }
+                opaque = PartialBlockOcclusion.opaqueCube(true, key, fluid, occ != null, occ);
+                if (!opaque) boxes = occ;
             }
         }
         BlockData data = new BlockData(key, stateKey(key, state), SrEmissiveColor.emission(null, state.getLightEmission()), false, opaque,

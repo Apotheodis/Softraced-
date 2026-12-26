@@ -161,6 +161,12 @@ public final class SoftracedConfigScreen extends Screen {
         all.add(Option.toggle(Category.WORLD, "softraced.config.textures", "softraced.config.textures.tooltip",
                 () -> draft.textureColors, v -> draft.textureColors = v, () -> defaults.textureColors));
 
+        all.add(Option.cycle(Category.WORLD, "!Enchanted Item Light Strength", "!Scales the violet glint light of enchanted held and offhand items from 0.00 (off) to 2.00 in steps of 0.25. 1.00 is the default. Independent of the quality preset.",
+                () -> String.format(java.util.Locale.ROOT, "%.2f", SrConfig.clampEnchantedItemLightStrength(draft.enchantedItemLightStrength)),
+                () -> { float v = SrConfig.clampEnchantedItemLightStrength(draft.enchantedItemLightStrength) + 0.25f; draft.enchantedItemLightStrength = v > 2.0f + 1e-4f ? 0f : Math.min(2.0f, Math.round(v * 100f) / 100f); },
+                () -> draft.enchantedItemLightStrength == defaults.enchantedItemLightStrength,
+                () -> draft.enchantedItemLightStrength = defaults.enchantedItemLightStrength,
+                () -> "1.00"));
         all.add(Option.cycle(Category.PERFORMANCE, "!Quality Preset", "!Low: 50% lighting, BASIC ReSTIR, 1 worker, 32 MB. Medium: 75%, Balanced ReSTIR, auto workers, 64 MB. High: 100%, Photonics ReSTIR parity, 4 workers, 128 MB. Editing a coupled option switches to Custom.",
                 () -> presetLabel(SoftracedConfig.presetOf(draft)),
                 () -> SoftracedConfig.applyQualityPreset(draft, SoftracedConfig.nextQualityPreset(draft, 1)),

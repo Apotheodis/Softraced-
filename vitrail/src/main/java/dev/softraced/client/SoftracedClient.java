@@ -215,8 +215,18 @@ public final class SoftracedClient implements ClientModInitializer {
     static BlockData describe(BlockState state) {
         if (state.isAir()) return BlockData.airBlock();
         String key = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
-        boolean opaque = Compat.isOpaqueCube(state);
-        List<double[]> boxes = opaque ? null : Compat.collisionBoxes(state, SrEngine.wantsOutline(key));
+        boolean solid = Compat.isOpaqueCube(state);
+        boolean opaque = solid;
+        List<double[]> boxes = solid ? null : Compat.collisionBoxes(state, SrEngine.wantsOutline(key));
+        if (solid) {
+            // Wave 9: a solid-render block only stays a full opaque light occluder when its VoxelShape fills the cube.
+            boolean fluid = Compat.hasFluid(state);
+            if (!dev.softraced.core.PartialBlockOcclusion.preservesLegacyClassification(key, fluid)) {
+                List<double[]> occ = Compat.occlusionBoxes(state);
+                opaque = dev.softraced.core.PartialBlockOcclusion.opaqueCube(true, key, fluid, occ != null, occ);
+                if (!opaque) boxes = occ;
+            }
+        }
         BlockData d = new BlockData(key, stateKey(key, state), SrEmissiveColor.emission(null, state.getLightEmission()), false, opaque, Compat.hasFluid(state), Compat.mapColor(state, null, BlockPos.ZERO), boxes);
         if (texturesOn) d = BlockTextures.apply(d);
         if (d.emission() > 0) d = BlockTextures.applyEmissiveColor(d, state);
