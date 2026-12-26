@@ -19,7 +19,7 @@ Softraced is a client-side Minecraft Java mod that gives compatible Iris, Oculus
 
 Softraced is an independent project. It is **not affiliated with, endorsed by, or derived from** Photonics, Iris, Oculus, Sodium, Embeddium, Vitrail, or Euphoria Patches.
 
-> **Project status:** experimental, version `0.10.4`. Builds, self-tests, and headless Minecraft runtime checks (Mesa llvmpipe under Xvfb) passed for all eight targets in the matrix below (Wave 6 for six targets; the Fabric 26.2 Vitrail and Iris targets in !29). Headless runtime proof is **not** visual-quality or hardware-GPU performance proof.
+> **Project status:** experimental, version `0.9.0`. Builds, self-tests, and headless Minecraft runtime checks (Mesa llvmpipe under Xvfb) passed for all eight targets in the matrix below (Wave 6 for six targets; the Fabric 26.2 Vitrail and Iris targets in !29). Headless runtime proof is **not** visual-quality or hardware-GPU performance proof.
 
 ---
 
