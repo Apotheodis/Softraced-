@@ -63,17 +63,25 @@ void main() {
 		vec4 prevClip = gbufferPreviousProjection * vec4(prevView, 1.0);
 		vec2 prevUv = prevClip.xy / prevClip.w * 0.5 + 0.5;
 		bool reusableHistory = false;
+		float temporalMCap = SR_RESTIR_MCAP;
 		SrReservoir prev = srResEmpty();
 		if (!cameraCut && prevClip.w > 0.0 && all(greaterThan(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0)))) {
 			ivec2 pq = clamp(ivec2(prevUv * vec2(size)), ivec2(0), size - 1);
 			prev = srResLoad(even ? imageLoad(sr_res_image, srPB(pq)) : imageLoad(sr_res_image, srPA(pq)));
 			vec4 history = even ? imageLoad(sr_dir_image, srPB(pq)) : imageLoad(sr_dir_image, srPA(pq));
 			float expectedDepth = length(prevView);
-			bool sameSurface = srMaterialMatches(pq, even, px) && history.a > 0.0
+			bool sameSurface = srMaterialMatches(pq, even, px)
+					&& history.a > 0.0 && srDepthIsValid(history.a) && srDepthIsValid(expectedDepth)
+					&& srNormalIsValid(prev.surfaceNormal)
 					&& abs(history.a - expectedDepth) <= max(0.1, 0.02 * expectedDepth)
 					&& dot(prev.surfaceNormal, N) >= 0.85;
 			reusableHistory = sameSurface && prev.M > 0.0 && prev.W > 0.0
 					&& prev.age < float(SR_RESTIR_MAX_AGE);
+			if (reusableHistory) {
+				vec2 curUv = (vec2(srLightToFullPx(px, size)) + 0.5) / screenSize;
+				float motionPixels = length((prevUv - curUv) * screenSize);
+				temporalMCap = max(2.0, SR_RESTIR_MCAP * srMotionHistoryConfidence(motionPixels));
+			}
 		}
 		#ifdef SR_RESTIR_ADAPTIVE_CANDIDATES
 			int candidateBudget = srAdaptiveCandidateCount(SR_RESTIR_CANDIDATES,
@@ -89,13 +97,13 @@ void main() {
 		if (reusableHistory) {
 			SrReservoir m = srResEmpty();
 			srResUpdate(m, int(r.y), srTarget(int(r.y), local, N, hs) * r.W * r.M, r.M);
-			if (srResMerge(m, prev, local, N, hs, SR_RESTIR_MCAP)) m.age = min(prev.age + 1.0, 63.0);
+			if (srResMerge(m, prev, local, N, hs, temporalMCap)) m.age = min(prev.age + 1.0, 63.0);
 			srResFinish(m, local, N, hs);
 			if (m.y >= 0.0) r = m;
 		}
 	}
 	srMaterialStore(px, even, hasSurface);
-	vec4 o = srResStore(r, N);
+	vec4 o = hasSurface ? srResStore(r, N) : vec4(-1.0, -1.0, 0.0, 0.0);
 	if (even) imageStore(sr_res_image, srPA(px), o); else imageStore(sr_res_image, srPB(px), o);
 }
 
