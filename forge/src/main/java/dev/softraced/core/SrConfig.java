@@ -61,6 +61,17 @@ public final class SrConfig {
     public int restirPreset = 1;
     /** Memory budget in MiB for queued section snapshots and staged SSBO uploads; clamped to [16, 256]. */
     public int memoryBudgetMb = 64;
+    /**
+     * Wave 9: strength of the warm/violet light emitted by enchanted (glinting) held and offhand items, clamped to [0.0, 2.0].
+     * 1.0 = default, 0.0 disables enchanted-item glint light. Independent of the quality preset.
+     */
+    public float enchantedItemLightStrength = 1.0f;
+    public static final float ENCHANTED_ITEM_LIGHT_MIN = 0.0f, ENCHANTED_ITEM_LIGHT_MAX = 2.0f, ENCHANTED_ITEM_LIGHT_DEFAULT = 1.0f;
+    /** Clamps the enchanted-item light strength to [0, 2]; NaN / infinite values fall back to the default 1.0. */
+    public static float clampEnchantedItemLightStrength(float v) {
+        if (!Float.isFinite(v)) return ENCHANTED_ITEM_LIGHT_DEFAULT;
+        return Math.max(ENCHANTED_ITEM_LIGHT_MIN, Math.min(ENCHANTED_ITEM_LIGHT_MAX, v));
+    }
     /** Raw qualityPreset read from JSON; null when the file predates the option. Not serialized. */
     public transient String qualityPresetStored;
     /** CPU preparation pool size. 0 = automatic (1..4 by available processors), 1..8 = fixed. */
@@ -108,6 +119,11 @@ public final class SrConfig {
         if (o.has("lightingScale")) try { c.lightingScale = o.get("lightingScale").getAsInt(); } catch (RuntimeException ignored) { }
         if (o.has("restirPreset")) try { c.restirPreset = o.get("restirPreset").getAsInt(); } catch (RuntimeException ignored) { }
         if (o.has("memoryBudgetMb")) try { c.memoryBudgetMb = o.get("memoryBudgetMb").getAsInt(); } catch (RuntimeException ignored) { }
+        // Backward compatibility: files written before Wave 9 lack this key and keep the default 1.0.
+        if (o.has("enchantedItemLightStrength")) try {
+            float v = o.get("enchantedItemLightStrength").getAsFloat();
+            if (Float.isFinite(v)) c.enchantedItemLightStrength = v;
+        } catch (RuntimeException ignored) { }
         String storedQualityPreset = null;
         if (o.has("qualityPreset")) try { storedQualityPreset = o.get("qualityPreset").getAsString(); } catch (RuntimeException ignored) { }
         c.qualityPresetStored = storedQualityPreset;
@@ -145,6 +161,7 @@ public final class SrConfig {
         lightingScale = lightingScale <= 62 ? 50 : lightingScale <= 87 ? 75 : 100;
         restirPreset = Math.max(0, Math.min(2, restirPreset));
         memoryBudgetMb = Math.max(16, Math.min(256, memoryBudgetMb));
+        enchantedItemLightStrength = clampEnchantedItemLightStrength(enchantedItemLightStrength);
         qualityPreset = dev.softraced.config.SoftracedConfig.QualityPreset.parse(qualityPreset, dev.softraced.config.SoftracedConfig.QualityPreset.CUSTOM).name();
     }
 
@@ -177,7 +194,7 @@ public final class SrConfig {
         enabled = o.enabled; gpuProfiling = o.gpuProfiling; verboseDiagnostics = o.verboseDiagnostics;
         uploadIntervalTicks = o.uploadIntervalTicks; lightReselectIntervalTicks = o.lightReselectIntervalTicks;
         cpuWorkers = o.cpuWorkers;
-        qualityPreset = o.qualityPreset; lightingScale = o.lightingScale; restirPreset = o.restirPreset; memoryBudgetMb = o.memoryBudgetMb; uploadLatencyDiagnostics = o.uploadLatencyDiagnostics; cpuPoolDiagnostics = o.cpuPoolDiagnostics;
+        qualityPreset = o.qualityPreset; lightingScale = o.lightingScale; restirPreset = o.restirPreset; memoryBudgetMb = o.memoryBudgetMb; enchantedItemLightStrength = o.enchantedItemLightStrength; uploadLatencyDiagnostics = o.uploadLatencyDiagnostics; cpuPoolDiagnostics = o.cpuPoolDiagnostics;
         clamp();
     }
 

@@ -232,6 +232,7 @@ public final class SoftracedConfigScreen extends Screen {
             case "lighting_scale" -> "Lighting Resolution Scale";
             case "restir_preset" -> "ReSTIR Quality";
             case "memory_budget" -> "Memory Budget (MB)";
+            case "enchanted_item_light" -> "Enchanted Item Light Strength";
             default -> null;
         };
     }
@@ -242,6 +243,7 @@ public final class SoftracedConfigScreen extends Screen {
             case "lighting_scale" -> "Lighting resolution targeted by the quality preset. Changing it switches the preset to Custom.";
             case "restir_preset" -> "ReSTIR quality targeted by the preset: BASIC / Lightweight, Balanced ReSTIR, or Photonics ReSTIR parity.";
             case "memory_budget" -> "Caps queued section snapshots and staged SSBO upload bytes (16-256 MB).";
+            case "enchanted_item_light" -> "Scales the violet glint light of enchanted held and offhand items from 0.00 (off) to 2.00 in steps of 0.25. 1.00 is the default. Independent of the quality preset.";
             default -> null;
         };
     }

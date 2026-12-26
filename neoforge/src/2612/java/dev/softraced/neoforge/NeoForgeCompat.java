@@ -25,6 +25,11 @@ final class NeoForgeCompat {
         return manager.getResource(Identifier.fromNamespaceAndPath(namespace, path));
     }
 
+    /** Wave 9: occlusion VoxelShape (version-specific signature lives in this adapter). */
+    static net.minecraft.world.phys.shapes.VoxelShape occlusionShape(BlockState state) {
+        return state.getOcclusionShape();
+    }
+
     static boolean isSolidRender(BlockState state) {
         return state.isSolidRender();
     }

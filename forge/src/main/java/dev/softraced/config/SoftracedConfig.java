@@ -175,7 +175,7 @@ public final class SoftracedConfig {
             "traceRadius", "perfMode", "settingsKey", "tintFoliage", "textureColors", "multiThread", "exportRadius",
             "userLightsFile", "blockModels", "enabled", "gpuProfiling", "verboseDiagnostics", "uploadIntervalTicks",
             "lightReselectIntervalTicks", "cpuWorkers", "uploadLatencyDiagnostics", "cpuPoolDiagnostics",
-            "qualityPreset", "lightingScale", "restirPreset", "memoryBudgetMb");
+            "qualityPreset", "lightingScale", "restirPreset", "memoryBudgetMb", "enchantedItemLightStrength");
 
     private static final java.util.Set<String> BOOLEAN_KEYS = java.util.Set.of(
             "handheldLights", "wideWindow", "tintFoliage", "textureColors", "multiThread", "enabled", "gpuProfiling",

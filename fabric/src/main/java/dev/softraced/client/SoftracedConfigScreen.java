@@ -53,12 +53,14 @@ public final class SoftracedConfigScreen extends Screen {
             "qualityPreset", "Quality Preset",
             "lightingScale", "Lighting Resolution Scale",
             "restirPreset", "ReSTIR Quality",
-            "memoryBudgetMb", "Memory Budget (MB)");
+            "memoryBudgetMb", "Memory Budget (MB)",
+            "enchantedItemLightStrength", "Enchanted Item Light Strength");
     private static final java.util.Map<String, String> LITERAL_TIPS = java.util.Map.of(
             "qualityPreset", "Low: 50% lighting, BASIC ReSTIR, 1 worker, 32 MB. Medium: 75%, Balanced ReSTIR, auto workers, 64 MB. High: 100%, Photonics ReSTIR parity, 4 workers, 128 MB. Editing a coupled option switches to Custom.",
             "lightingScale", "Lighting resolution targeted by the quality preset: 50%, 75% or 100%. Changing it switches the preset to Custom.",
             "restirPreset", "ReSTIR quality targeted by the preset: BASIC / Lightweight, Balanced ReSTIR, or Photonics ReSTIR parity. Changing it switches the preset to Custom.",
-            "memoryBudgetMb", "Caps queued section snapshots and staged SSBO upload bytes (16-256 MB). Changing it switches the preset to Custom.");
+            "memoryBudgetMb", "Caps queued section snapshots and staged SSBO upload bytes (16-256 MB). Changing it switches the preset to Custom.",
+            "enchantedItemLightStrength", "Scales the violet glint light of enchanted held and offhand items from 0.0 (off) to 2.0. 1.0 is the default. Independent of the quality preset.");
     private static final java.util.Map<String, String> LITERAL_VALUES = java.util.Map.of(
             "quality.low", "Low", "quality.medium", "Medium", "quality.high", "High", "quality.custom", "Custom",
             "scale.50", "50%", "scale.75", "75%", "scale.100", "100%",
@@ -207,7 +209,8 @@ public final class SoftracedConfigScreen extends Screen {
         return switch (option.kind) {
             case TOGGLE -> tr(v != 0 ? "softraced.config.on" : "softraced.config.off");
             case CYCLE -> cycleLabel(option.cycleKeys()[Math.max(0, Math.min(option.cycleKeys().length - 1, v))]);
-            case INT -> v == 0 && (option.id.equals("workerThreads") || option.id.equals("uploadIntervalTicks") || option.id.equals("lightReselectIntervalTicks"))
+            case INT -> option.id.equals("enchantedItemLightStrength") ? Component.literal(String.format(java.util.Locale.ROOT, "%.1f", v / 10.0))
+                    : v == 0 && (option.id.equals("workerThreads") || option.id.equals("uploadIntervalTicks") || option.id.equals("lightReselectIntervalTicks"))
                     ? tr("softraced.config.auto")
                     : v == 0 && option.id.equals("ssboUploadBudgetKiB") ? tr("softraced.config.unlimited") : Component.literal(Integer.toString(v));
         };
@@ -218,7 +221,7 @@ public final class SoftracedConfigScreen extends Screen {
         String def = switch (option.kind) {
             case TOGGLE -> tr(option.defaultValue() != 0 ? "softraced.config.on" : "softraced.config.off").getString();
             case CYCLE -> cycleLabel(option.cycleKeys()[option.defaultValue()]).getString();
-            case INT -> Integer.toString(option.defaultValue());
+            case INT -> option.id.equals("enchantedItemLightStrength") ? String.format(java.util.Locale.ROOT, "%.1f", option.defaultValue() / 10.0) : Integer.toString(option.defaultValue());
         };
         tip.append("\n").append(tr("softraced.config.default", def));
         if (locked) tip.append("\n").append(tr("softraced.config.pack_controlled"));

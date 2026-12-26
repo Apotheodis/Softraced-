@@ -199,6 +199,29 @@ public final class SoftracedConfigSelfTest {
                 check(s.noneMatch(p -> p.getFileName().toString().endsWith(".tmp")), "sync leaves no temporary files behind");
             }
         }
+
+        // ---- Wave 9: enchanted-item light strength ----
+        {
+            check(new SrConfig().enchantedItemLightStrength == 1.0f, "enchantedItemLightStrength defaults to 1.0");
+            check(SrConfig.parse(new java.io.StringReader("{}")).enchantedItemLightStrength == 1.0f, "configs written before Wave 9 keep the default 1.0");
+            check(SrConfig.parse(new java.io.StringReader("{\"enchantedItemLightStrength\":-3}")).enchantedItemLightStrength == 0.0f, "enchantedItemLightStrength below 0 clamps to 0");
+            check(SrConfig.parse(new java.io.StringReader("{\"enchantedItemLightStrength\":9.5}")).enchantedItemLightStrength == 2.0f, "enchantedItemLightStrength above 2 clamps to 2");
+            check(SrConfig.parse(new java.io.StringReader("{\"enchantedItemLightStrength\":\"bad\"}")).enchantedItemLightStrength == 1.0f, "mistyped enchantedItemLightStrength falls back to 1.0");
+            Path w9Dir = Files.createTempDirectory("softraced-wave9");
+            for (float w9V : new float[]{0.0f, 1.0f, 2.0f, 1.25f}) {
+                SrConfig w9C = new SrConfig();
+                w9C.enchantedItemLightStrength = w9V;
+                SoftracedConfig.save(w9Dir, w9C);
+                SrConfig w9Back = SoftracedConfig.load(w9Dir).config();
+                check(w9Back.enchantedItemLightStrength == w9V && w9Back.qualityPreset.equals(w9C.qualityPreset),
+                        "enchantedItemLightStrength " + w9V + " survives a save/load round trip without changing the quality preset");
+            }
+            SrConfig w9Src = new SrConfig();
+            w9Src.enchantedItemLightStrength = 0.5f;
+            SrConfig w9Dst = new SrConfig();
+            w9Dst.copySettingsFrom(w9Src);
+            check(w9Dst.enchantedItemLightStrength == 0.5f, "settings-screen copy preserves enchantedItemLightStrength");
+        }
         if (fails != 0) {
             System.out.println(fails + " failure(s)");
             System.exit(1);
