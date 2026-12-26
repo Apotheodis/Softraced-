@@ -73,6 +73,25 @@ public final class SrTaskPool implements AutoCloseable {
         return Math.min(4, cores - 4);     // reserve render + chunk-builder headroom
     }
 
+    /** Applies the configured worker cap (0 = automatic) to the shared pool. */
+    public synchronized void applyConfiguredWorkerLimit() {
+        int configured = dev.softraced.config.SoftracedConfig.runtimeCpuWorkers();
+        setWorkerCount(configured > 0 ? configured : automaticWorkerCount());
+    }
+
+    /** Resizes this pool live. Clamped to 1..8. Running tasks finish normally. */
+    public synchronized int setWorkerCount(int workers) {
+        int want = Math.max(1, Math.min(8, workers));
+        if (want > executor.getMaximumPoolSize()) {
+            executor.setMaximumPoolSize(want);
+            executor.setCorePoolSize(want);
+        } else {
+            executor.setCorePoolSize(want);
+            executor.setMaximumPoolSize(want);
+        }
+        return want;
+    }
+
     /** Reused per calling thread so repeated batches do not allocate wrapper lists every call. */
     private final ThreadLocal<BatchScratch> scratch = ThreadLocal.withInitial(BatchScratch::new);
 

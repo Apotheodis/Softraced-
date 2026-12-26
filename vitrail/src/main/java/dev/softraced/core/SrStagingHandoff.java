@@ -34,4 +34,28 @@ public final class SrStagingHandoff<T> {
     public void clear() { published.set(null); }
 
     public boolean hasPending() { return published.get() != null; }
+
+    /**
+     * Memory-budget backpressure helper: splits a staged payload list into the prefix that fits {@code budgetBytes}
+     * and the deferred remainder. At least one payload is always kept so uploads make forward progress even when a
+     * single buffer is larger than the budget. Returns the number of payloads (in order) that fit.
+     */
+    public static int fittingPrefix(long[] payloadBytes, long budgetBytes) {
+        if (payloadBytes == null || payloadBytes.length == 0) return 0;
+        if (budgetBytes <= 0L) return payloadBytes.length;
+        long used = 0L;
+        int kept = 0;
+        for (long len : payloadBytes) {
+            long size = Math.max(0L, len);
+            if (kept > 0 && used + size > budgetBytes) break;
+            used += size;
+            kept++;
+        }
+        return kept;
+    }
+
+    /** True when {@code stagedBytes} already fills the memory budget, so producers should wait for the consumer. */
+    public static boolean budgetReached(long stagedBytes, long budgetBytes) {
+        return budgetBytes > 0L && stagedBytes >= budgetBytes;
+    }
 }

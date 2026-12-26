@@ -170,6 +170,50 @@ final class GlUploader {
         if (p != null && p.epoch == epoch && ready && !disabled) upload(p);
     }
 
+    /**
+     * Memory-budget backpressure: keeps the buffers that fit {@code memoryBudgetMb} and returns the rest for the next
+     * upload. At least one buffer is kept so a single oversized buffer still uploads. The first upload is never split.
+     */
+    private Packed applyMemoryBudget(Packed p) {
+        long budget = dev.softraced.config.SoftracedConfig.memoryBudgetBytes();
+        if (!everUploaded || budget <= 0L) return null;
+        java.util.List<Object> order = new java.util.ArrayList<>();
+        java.util.List<Long> sizes = new java.util.ArrayList<>();
+        for (int i = 0; i < p.data.length; i++) {
+            if (p.data[i] != null) { order.add(p.data[i]); sizes.add((long) p.data[i].remaining()); }
+            for (GpuPacker.BufferUpdate u : p.updates) if (u.bufferIndex() == i) { order.add(u); sizes.add((long) u.data().remaining()); }
+        }
+        long[] bytes = new long[sizes.size()];
+        for (int i = 0; i < bytes.length; i++) bytes[i] = sizes.get(i);
+        int keep = SrStagingHandoff.fittingPrefix(bytes, budget);
+        if (keep >= order.size()) return null;
+        java.util.Set<Object> deferredSet = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (int i = keep; i < order.size(); i++) deferredSet.add(order.get(i));
+        Packed rest = new Packed();
+        for (int i = 0; i < p.data.length; i++) {
+            if (p.data[i] != null && deferredSet.contains(p.data[i])) { rest.data[i] = p.data[i]; p.data[i] = null; }
+        }
+        java.util.Iterator<GpuPacker.BufferUpdate> it = p.updates.iterator();
+        while (it.hasNext()) {
+            GpuPacker.BufferUpdate u = it.next();
+            if (deferredSet.contains(u)) { rest.updates.add(u); it.remove(); }
+        }
+        rest.epoch = p.epoch;
+        rest.publishedNanos = p.publishedNanos;
+        rest.snapshotStartedNanos = p.snapshotStartedNanos;
+        return rest;
+    }
+
+    private void requeue(Packed rest) {
+        if (rest == null) return;
+        pending.publish(rest, (old, incoming) -> {
+            if (old == null || old.epoch != rest.epoch) return rest;
+            for (int i = 0; i < rest.data.length; i++) if (rest.data[i] != null && old.data[i] == null) old.data[i] = rest.data[i];
+            for (GpuPacker.BufferUpdate u : rest.updates) if (old.data[u.bufferIndex()] == null) old.updates.add(u);
+            return old;
+        });
+    }
+
     private void upload(Packed p) {
         if (dev.softraced.config.SoftracedConfig.uploadDiagnosticsEnabled()) {
             if (p.snapshotStartedNanos != 0L) PIPELINE_TIMING.record(System.nanoTime() - p.snapshotStartedNanos);
@@ -178,6 +222,7 @@ final class GlUploader {
         long bytes = 0L;
         int buffers = 0;
         boolean firstUpload = !everUploaded;
+        Packed deferred = applyMemoryBudget(p);
         try {
             for (int i = 0; i < p.data.length; i++) {
                 if (p.data[i] != null) {
@@ -198,6 +243,8 @@ final class GlUploader {
         } catch (Throwable t) {
             SoftracedForge.LOGGER.error("Softraced upload failed - disabled until the pack is reloaded", t);
             disabled = true;
+        } finally {
+            if (!disabled) requeue(deferred);
         }
     }
 

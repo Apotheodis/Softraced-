@@ -190,6 +190,17 @@ public final class ColumnSnapshot implements WorldView {
     public long generation() { return generation; }
     /** Immutable block descriptions captured on the client thread; safe for parallel CPU geometry preparation. */
     public BlockData[] descriptions() { return states.clone(); }
+
+    /** Approximate heap bytes retained by this immutable snapshot (arrays + references + object headers). */
+    public long estimatedRetainedBytes() {
+        long bytes = 96L;
+        if (tokens != null) bytes += 16L + 4L * tokens.length + 24L * tokens.length; // references + token objects
+        if (states != null) bytes += 16L + 4L * states.length;                     // references to shared BlockData
+        if (stateIds != null) bytes += 16L + 4L * stateIds.length;
+        if (fluidHeights != null) bytes += 16L + 4L * fluidHeights.length;
+        if (airLayers != null) bytes += 16L + airLayers.length;
+        return bytes;
+    }
     public int uniqueStateCount() { return states.length; }
     public int capturedCellCount() { return stateIds.length; }
 }
