@@ -1,0 +1,152 @@
+version: 2.1
+
+# Softraced CircleCI migration baseline.
+# The existing GitLab pipeline remains authoritative until all version-specific
+# build and headless runtime jobs have been ported and verified.
+
+commands:
+  setup-gradle-cache:
+    steps:
+      - restore_cache:
+          keys:
+            - gradle-v1-{{ checksum "gradle.properties" }}-{{ checksum "forge/gradle.properties" }}-{{ checksum "fabric/gradle.properties" }}
+            - gradle-v1-
+  save-gradle-cache:
+    steps:
+      - save_cache:
+          key: gradle-v1-{{ checksum "gradle.properties" }}-{{ checksum "forge/gradle.properties" }}-{{ checksum "fabric/gradle.properties" }}-{{ .Revision }}
+          paths:
+            - ~/.gradle/caches
+            - ~/.gradle/wrapper
+
+jobs:
+  shader-and-python-validation:
+    docker:
+      - image: python:3.11-bookworm
+    resource_class: small
+    steps:
+      - checkout
+      - run:
+          name: Install shader validator
+          command: |
+            apt-get update
+            apt-get install -y --no-install-recommends glslang-tools
+      - run:
+          name: Python unit tests and shader validation
+          command: |
+            set -euo pipefail
+            python3 -m unittest discover -s scripts -p 'test_*.py' -v
+            python3 scripts/validate_shader_manifest_dispatch.py
+            python3 scripts/validate_shaderpack_bindings.py
+            python3 scripts/validate_shaders.py
+
+  forge-1201:
+    docker:
+      - image: eclipse-temurin:17-jdk
+    resource_class: medium
+    steps:
+      - checkout
+      - setup-gradle-cache
+      - run:
+          name: Forge 1.20.1 self-tests and build
+          command: |
+            set -euo pipefail
+            cd forge
+            bash ../scripts/gradle-retry.sh selfTest --no-daemon
+            bash ../scripts/gradle-retry.sh build --no-daemon
+            mkdir -p ../dist/forge
+            cp build/libs/*.jar ../dist/forge/
+      - save-gradle-cache
+      - store_artifacts:
+          path: dist/forge
+          destination: forge-1.20.1
+
+  neoforge-1211:
+    docker:
+      - image: eclipse-temurin:21-jdk
+    resource_class: medium
+    steps:
+      - checkout
+      - setup-gradle-cache
+      - run:
+          name: NeoForge 1.21.1 self-tests and build
+          command: |
+            set -euo pipefail
+            cd neoforge
+            bash ../scripts/gradle-retry.sh selfTest --no-daemon
+            bash ../scripts/gradle-retry.sh build --no-daemon
+            mkdir -p ../dist/neoforge-1.21.1
+            cp build/libs/*.jar ../dist/neoforge-1.21.1/
+      - save-gradle-cache
+      - store_artifacts:
+          path: dist/neoforge-1.21.1
+          destination: neoforge-1.21.1
+
+  neoforge-2612:
+    docker:
+      - image: eclipse-temurin:25-jdk
+    resource_class: medium
+    steps:
+      - checkout
+      - setup-gradle-cache
+      - run:
+          name: NeoForge 26.1.2 self-tests and build
+          command: |
+            set -euo pipefail
+            cd neoforge
+            bash ../scripts/gradle-retry.sh selfTest -Ptarget2612=true --no-daemon
+            bash ../scripts/gradle-retry.sh build -Ptarget2612=true --no-daemon
+            mkdir -p ../dist/neoforge-26.1.2
+            cp build/libs/*.jar ../dist/neoforge-26.1.2/
+      - save-gradle-cache
+      - store_artifacts:
+          path: dist/neoforge-26.1.2
+          destination: neoforge-26.1.2
+
+  fabric-263:
+    docker:
+      - image: eclipse-temurin:25-jdk
+    resource_class: medium
+    steps:
+      - checkout
+      - setup-gradle-cache
+      - run:
+          name: Download pinned Fabric 26.3 compile dependencies
+          command: |
+            set -euo pipefail
+            cd fabric
+            mkdir -p libs
+            IRIS_URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/iris/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%2226.3%22%5D' | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(f["url"] for v in d if "1.12.3" in v["version_number"] and "26.3" in v["game_versions"] for f in v["files"][:1]))')
+            curl -fL --retry 3 "$IRIS_URL" -o libs/iris-fabric-1.12.3_mc26.3.jar
+            MODMENU_URL=$(curl -fsSL --retry 3 'https://api.modrinth.com/v2/project/modmenu/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%2226.3%22%5D' | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(f["url"] for v in d if "21.0.3" in v["version_number"] and "26.3" in v["game_versions"] for f in v["files"][:1]))')
+            curl -fL --retry 3 "$MODMENU_URL" -o libs/modmenu-21.0.3.jar
+            jar tf libs/iris-fabric-1.12.3_mc26.3.jar >/dev/null
+            jar tf libs/modmenu-21.0.3.jar >/dev/null
+      - run:
+          name: Fabric 26.3 self-tests, benchmark and build
+          command: |
+            set -euo pipefail
+            cd fabric
+            bash ../scripts/gradle-retry.sh selfTest --no-daemon
+            bash ../scripts/gradle-retry.sh benchmarkVoxelUploads --no-daemon
+            bash ../scripts/gradle-retry.sh build --no-daemon
+            mkdir -p ../dist/fabric-26.3 ../dist/benchmarks
+            cp build/libs/*.jar ../dist/fabric-26.3/
+            cp build/reports/voxel-upload-benchmark.csv ../dist/benchmarks/ 2>/dev/null || true
+            cp build/reports/voxel-packing-parallelism.csv ../dist/benchmarks/ 2>/dev/null || true
+      - save-gradle-cache
+      - store_artifacts:
+          path: dist/fabric-26.3
+          destination: fabric-26.3
+      - store_artifacts:
+          path: dist/benchmarks
+          destination: benchmarks
+
+workflows:
+  softraced-ci:
+    jobs:
+      - shader-and-python-validation
+      - forge-1201
+      - neoforge-1211
+      - neoforge-2612
+      - fabric-263
