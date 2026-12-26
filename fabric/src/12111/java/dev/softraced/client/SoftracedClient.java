@@ -441,6 +441,7 @@ public final class SoftracedClient implements ClientModInitializer {
     }
 
     private void saveExpandedSettings(dev.softraced.config.ConfigMenuModel model) {
+
         boolean restart;
         worker.lock();
         try {
@@ -453,6 +454,11 @@ public final class SoftracedClient implements ClientModInitializer {
                 uploader.invalidate();
             }
         } finally { worker.unlock(); }
+        // Wave 8C: mirror the saved quality preset into the active shader pack's option file (fails open).
+        try {
+            var syncResult = dev.softraced.config.ShaderOptionSync.sync(dev.softraced.iris.PackFiles.optionsFile(), dev.softraced.config.SoftracedConfig.active().restirPreset, dev.softraced.config.SoftracedConfig.active().lightingScale);
+            if (syncResult == dev.softraced.config.ShaderOptionSync.Result.UPDATED) LOG.info("Softraced preset synced to the active shader pack options; reload shaders to apply it.");
+        } catch (Throwable ignored) { /* fail open: never block saving settings */ }
         dev.softraced.core.SrTaskPool.shared().applyConfiguredWorkerLimit();
         try { dev.softraced.config.SoftracedConfig.save(configDir.resolve("softraced.json"), engine.config, dev.softraced.config.SoftracedConfig.active()); }
         catch (IOException e) { LOG.warn("Could not save softraced.json", e); }

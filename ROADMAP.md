@@ -51,18 +51,18 @@ The current ReSTIR GI implementation is one-bounce. Improve it in stages:
 12. Add better importance sampling and indirect-light sampling.
 13. [x] Implement receiver-material-aware ReSTIR GI candidate sampling: weight the reservoir proposal by the destination receiver's linear RGB albedo while keeping reservoir radiance unalbedoed for the existing single downstream composite multiply. Four-loader CPU references verify chromatic preference, white-albedo baseline parity, candidate-order invariance, and exact unbiased RGB expectation. GPU profiling and rendered-image validation remain pending.
 14. Improve emissive surface handling.
-15. Improve disocclusion recovery.
+15. [x] Improve disocclusion recovery (Wave 8A, `!33`): direct and GI ReSTIR detect disoccluded, zero-weight, reactive, and low-`M` pixels, widen the spatial search (1.45x direct, up to 24 px GI, normal-edge-clamped) with stratified ring taps while keeping depth, normal (>= 0.85), material-class, and 0.08 linear-albedo rejection `[VERIFIED SPIR-V + headless Fabric 26.3]`.
 
 Multi-bounce indirect illumination should be added only after the
 single-bounce implementation is visually and numerically stable.
 
 ### Temporal filtering
 
-- Improve motion-weighted history reuse.
+- [x] Improve motion-weighted history reuse (Wave 8A, `!33`): `srMotionHistoryConfidence` adds a 0.35 px sub-pixel deadzone and smooth fast-pan decay, plus a `cameraCut` guard `[VERIFIED]`.
 - [x] Encode a reactive-history bit for wind-deformed foliage, simulated water displacement, block entities, entities, and transient particles; reject temporal direct, GI, and SVGF reuse for these surfaces when previous object-space geometry is unavailable.
-- Preserve receiver depth and normal validity.
-- Reuse direct-reservoir metadata where it remains valid.
-- Remove unnecessary or stale image bindings.
+- [x] Preserve receiver depth and normal validity (Wave 8A, `!33`): `srDepthIsValid` / `srNormalIsValid` reject NaN/Inf depths, zero-length normals, and sky pixels `[VERIFIED]`.
+- [x] Reuse direct-reservoir metadata where it remains valid (Wave 8A, `!33`): packed world normals in `sr_res_image` are reused across light-epoch changes and spatial taps `[VERIFIED]`.
+- [x] Remove unnecessary or stale image bindings (Wave 8A, `!33`): `image.sr_gres_image` is gated to `SR_LIGHTING_MODE == 2`, so BASIC/Mobile uses 8 Softraced images (<= 8) and ReSTIR stays at 15-16 (<= 16) `[VERIFIED]`.
 - [x] Retain ping-ponged linear-albedo and material-code history; reject temporal reuse when either changes.
 - [x] Complete three iterative à-trous filtering passes using temporal moments
   and variance-guided multi-scale weighting.
@@ -219,8 +219,8 @@ Softraced should scale across low-, medium-, and high-performance GPUs:
 - [ ] Validate the offline block-motion-compensated temporal diagnostic against representative camera pans, parallax, disocclusions, animated content, and real renderer captures before using it as an acceptance metric. Synthetic regressions now also stress in-plane camera rotation with spatially varying block vectors and two-depth parallax with distinct near/far shifts; these do not constitute depth-aware reprojection or real capture validation.
 - [x] Require separate GPU vendor/model, graphics API, renderer/backend, driver, shader-pack build, loader, and Minecraft identity fields in every GPU capture CSV; A/B comparisons validate these fields by default.
 - [ ] Record actual target-device benchmark captures with this metadata.
-- Memory-budget-aware history buffers.
-- Separate low-, medium-, and high-performance quality presets.
+- [x] Memory-budget-aware history buffers (Wave 8B, `!34`): `memoryBudgetMb` (`[16, 256]` MiB) caps queued section snapshots and staged SSBO uploads with backpressure `[VERIFIED selfTest on 8/8 targets]`.
+- [x] Separate low-, medium-, and high-performance quality presets (Wave 8B, !34; shader-option sync in Wave 8C): LOW / MEDIUM / HIGH / CUSTOM presets in SoftracedConfig and the settings screen on all 4 loaders; saving settings mirrors SR_LIGHTING_MODE, SR_RESTIR_PRESET, and SR_LIGHTING_SCALE into the active shader pack option file [VERIFIED selfTest].
 
 ## 8. Standalone integration cleanup (completed)
 
@@ -351,6 +351,12 @@ by this roadmap update.
 - [x] **First-Class Euphoria Patches Support (`!24`):** Dedicated `euphoria_patches` adapter (`--euphoria-safe`, automatic `bufferObject.3` relocation) headless-verified with real `EuphoriaPatcher 1.11.8-r5.10.1` + Complementary Unbound `r5.10.1` (0 mixin conflicts, 0 GLSL errors, 7 SSBOs uploaded) `[VERIFIED]`.
 - [x] **Cross-Loader Multi-Threading v2 + Modded Dimensions/Emissives + Guarded Photonics-Style Hooks (`!18`/`!21` Forge `1.20.1`, `!25` NeoForge `1.21.1`/`26.1.2`, `!26` Fabric `1.21.11`/`26.3`/`26.4.1`):** Lock-free `SrStagingHandoff`, zero-alloc per-thread scratch in `SrTaskPool`, `SrSectionPriority`, dynamic `SrDimensionProfile`, dynamic `SrEmissiveColor`, and bytecode-guarded Mixins for Minecraft, Sodium/Embeddium, and Iris/Oculus via `SrHookRouter` `[VERIFIED across all 6 loader targets]`.
 - [x] **Wave 6 (Full-Repo Audit, Immutable SSBO Fix & Release Polish):** Fixed NeoForge `IrisBridge.writeRange` `GL_INVALID_OPERATION in glBufferSubData` via reusable staging buffer + `glCopyBufferSubData`, upgraded Forge `OculusBridge` staging reuse, synced all 4 `packkit/` directories with Wave 4/5 shaders, fixed `scripts/tests/` discovery (all 157 Python tests), added `neoforge_2612` & `fabric_2641` to `.gitlab-ci.yml`, and published `CHANGELOG.md` `[VERIFIED]`.
+
+- [x] **Wave 7A (!31) Lighting & GPU Performance:** lighting A-E upgrades (coloured bounce, power-weighted emissive RIS, GI leak guards, gradient-adaptive ReSTIR radius, Beer-Lambert coloured glass/shadows, underwater caustics, volumetric fog-light) with 60 SPIR-V variants and headless Fabric 26.3 BASIC/ReSTIR [VERIFIED].
+- [x] **Wave 7B (!32) Shaderpack Matrix:** 21/24 shaderpacks headless-verified; gbuffers_line compatibility-profile rewrite to core for Mesa core-profile llvmpipe [VERIFIED].
+- [x] **Wave 8A (!33) Temporal Filtering, Disocclusion Recovery & Binding Audit:** adaptive disocclusion recovery, motion-weighted history confidence, depth/normal validity guards, direct-reservoir normal reuse, BASIC image gating [VERIFIED].
+- [x] **Wave 8B (!34) Quality Presets & Memory-Budget Staging:** LOW/MEDIUM/HIGH/CUSTOM presets and memoryBudgetMb backpressure across all 4 loaders [VERIFIED].
+- [x] **Wave 8C Preset Shader-Option Sync:** ShaderOptionSync writes the saved preset into the active pack's Iris/Oculus/Vitrail options file on all 4 loaders, preserving every other option and failing open when no pack is active or the file is read-only.
 
 ### Remaining Open Items (Hardware / External Dependencies)
 
