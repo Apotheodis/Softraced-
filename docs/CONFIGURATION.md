@@ -87,7 +87,20 @@ Applying `LOW`, `MEDIUM`, or `HIGH` rewrites the four coupled fields determinist
 | `restirPreset` | `1` | ReSTIR quality targeted by the preset: `0` BASIC / Lightweight, `1` Balanced ReSTIR, `2` Photonics ReSTIR parity. |
 | `memoryBudgetMb` | `64` | Memory budget in MiB for queued section snapshots and staged SSBO uploads. Clamped to `[16, 256]`. |
 
-The worker cap and `memoryBudgetMb` take effect in the mod runtime as soon as the config is saved. `lightingScale` and `restirPreset` record the preset's lighting target in `softraced.json`; the shader pack still compiles its own `SR_LIGHTING_SCALE` and `SR_RESTIR_PRESET` options from the shader pack settings menu, and those pack options remain authoritative for GPU lighting resolution and ReSTIR sample counts. Note that the pack option `SR_RESTIR_PRESET` uses a different numbering (`0` Custom, `1` Mobile / Low-VRAM, `2` Photonics Parity).
+The worker cap and `memoryBudgetMb` take effect in the mod runtime as soon as the config is saved.
+
+### Preset -> shader pack option sync
+
+Since Wave 8C, saving or applying settings in the Softraced settings screen also syncs the preset directly into the active shader pack's Iris/Oculus/Vitrail option file, `shaderpacks/<active pack>.txt` (Fabric, Forge/Oculus, NeoForge, and Vitrail). Only `SR_LIGHTING_MODE`, `SR_RESTIR_PRESET`, and `SR_LIGHTING_SCALE` are updated; every other option in that file stays untouched.
+
+| Saved `restirPreset` | Saved `lightingScale` | Written shader options |
+| --- | --- | --- |
+| `0` (LOW / BASIC) | `50` | `SR_LIGHTING_MODE=1`, `SR_LIGHTING_SCALE=50` (`SR_RESTIR_PRESET` left as the player set it, since BASIC ignores it) |
+| `1` (MEDIUM / Balanced ReSTIR) | `75` | `SR_LIGHTING_MODE=2`, `SR_RESTIR_PRESET=1`, `SR_LIGHTING_SCALE=75` |
+| `2` (HIGH / Photonics parity) | `100` | `SR_LIGHTING_MODE=2`, `SR_RESTIR_PRESET=2`, `SR_LIGHTING_SCALE=100` |
+| `CUSTOM` | any | Uses the saved `restirPreset` and `lightingScale` with the same mapping |
+
+The synced values take effect on the next shader reload or pack load (for example `F3+R`, toggling shaders, or reselecting the pack). The sync is idempotent and atomic, creates the options file if the pack has none yet, and fails open: if no shader pack is active, or the options file is read-only, settings are still saved and the pack file is left unchanged. Editing the same options later in the shader pack's own menu overrides the synced values until settings are saved again. `SR_LIGHTING_SCALE` only changes the resolution while the pack option `SR_LOW_RES_LIGHTING` is enabled (the default).
 
 ### Backward compatibility
 

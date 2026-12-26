@@ -472,6 +472,7 @@ final class SoftracedClient {
     }
 
     private void saveSettings(dev.softraced.config.SoftracedSettingsModel m) {
+
         boolean restart;
         dev.softraced.config.SoftracedConfig edited = m.edited.copy();
         boolean requestedWide = edited.engine.wideWindow;
@@ -484,6 +485,11 @@ final class SoftracedClient {
             storedConfig = edited;
             storedConfig.applyRuntime();
         } finally { worker.unlock(); }
+        // Wave 8C: mirror the saved quality preset into the active shader pack's option file (fails open).
+        try {
+            var syncResult = dev.softraced.config.ShaderOptionSync.sync(PackFiles.optionsFile(), storedConfig.engine.restirPreset, storedConfig.engine.lightingScale);
+            if (syncResult == dev.softraced.config.ShaderOptionSync.Result.UPDATED) SoftracedForge.LOGGER.info("Softraced preset synced to the active shader pack options; reload shaders to apply it.");
+        } catch (Throwable ignored) { /* fail open: never block saving settings */ }
         try {
             storedConfig.save(configDir.resolve("softraced.json"));
             SoftracedForge.LOGGER.info("Softraced config saved to {} (cpuWorkers={}, gpuProfiling={}, uploadLatencyDiagnostics={}, cpuPoolDiagnostics={})",

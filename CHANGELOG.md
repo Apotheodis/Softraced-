@@ -4,6 +4,24 @@ All notable changes to **Softraced** are documented in this file.
 
 ## [0.10.4] - 2026-12-25
 
+### Added (Wave 8C: Preset Shader-Option Sync)
+- **Preset -> Shaderpack Sync (Fabric, Forge, NeoForge, Vitrail):** saving settings now mirrors the quality preset into the active shader pack's Iris/Oculus/Vitrail option file (shaderpacks/<pack>.txt) through the loader-independent ShaderOptionSync helper: restirPreset=0 writes SR_LIGHTING_MODE=1 (BASIC), restirPreset=1 writes SR_LIGHTING_MODE=2 + SR_RESTIR_PRESET=1, restirPreset=2 writes SR_LIGHTING_MODE=2 + SR_RESTIR_PRESET=2, and lightingScale (50/75/100) writes SR_LIGHTING_SCALE. Only those keys change; every other option, comment, and line ending is preserved. The write is atomic and idempotent, creates the options file when the pack has none, and fails open when no pack is active or the file is read-only. Changes apply on the next shader reload or pack load. Covered by new deterministic checks in all 4 loader SoftracedConfigSelfTest suites.
+- **Docs:** ROADMAP.md checks off the Wave 8A temporal/binding items and the Wave 8B memory-budget and quality-preset items; docs/CONFIGURATION.md documents the preset sync.
+
+### Added (Wave 8B, !34: Quality Presets & Memory Budget)
+- LOW (0.50x, BASIC, 1 worker, 32 MiB), MEDIUM (0.75x, Balanced ReSTIR, automatic workers, 64 MiB), HIGH (1.00x, Photonics ReSTIR parity, 4 workers, 128 MiB), and CUSTOM presets in SoftracedConfig and the settings screen on all 4 loaders; manual edits of a coupled field switch to CUSTOM.
+- memoryBudgetMb ([16, 256] MiB) backpressure for queued section snapshots and staged SSBO uploads in SrEngine / SrStagingHandoff.
+
+### Added (Wave 8A, !33: Temporal Filtering, Disocclusion & Bindings)
+- Adaptive disocclusion recovery in Softraced_restir_b.comp and Softraced_restir_gi.comp (wider, normal-edge-clamped spatial search with stratified ring taps), srMotionHistoryConfidence motion-weighted history reuse with a camera-cut guard, NaN/Inf/sky-safe depth and normal validity checks, and packed world-normal reuse from sr_res_image.
+- image.sr_gres_image gated to ReSTIR mode: BASIC/Mobile uses 8 Softraced images, ReSTIR 15-16. All 4 packkit/ directories synced.
+
+### Added (Wave 7B, !32: Shaderpack Matrix)
+- 12 additional shaderpacks headless-verified (21/24 total). Compatibility engine rewrites gbuffers_line #version from compatibility to core, leaving already-integrated Derivative archives untouched.
+
+### Added (Wave 7A, !31: Lighting & GPU Performance)
+- Lighting A-E upgrades: saturation-preserving coloured bounce, power-weighted emissive RIS, secondary-origin leak guards, gradient-adaptive ReSTIR spatial radius, Beer-Lambert coloured glass and shadows, underwater caustics, and volumetric fog-light.
+
 ### Added
 - **Six Verified Loader Targets:**
   - **Fabric** `1.21.11`, `26.3`, and `26.4.1` (`-Ptarget12111=true`, default, `-Ptarget2641=true`)
