@@ -85,7 +85,17 @@ public final class ConfigMenuModel {
         toggle("textureColors", Category.WORLD_SYNC, 7, d.textureColors, m -> m.legacy.textureColors, (m, v) -> m.legacy.textureColors = v != 0);
 
         // GPU & Performance
-        integer("workerThreads", Category.PERFORMANCE, -1, 1, 0, 8, x.workerThreads, m -> m.expanded.workerThreads, (m, v) -> m.expanded.workerThreads = v);
+        cycle("qualityPreset", Category.PERFORMANCE, -1, new String[]{"quality.low", "quality.medium", "quality.high", "quality.custom"},
+                SoftracedConfig.QualityPreset.MEDIUM.ordinal(), m -> m.expanded.preset().ordinal(),
+                (m, v) -> m.expanded.applyQualityPreset(SoftracedConfig.QualityPreset.values()[Math.max(0, Math.min(3, v))]));
+        cycle("lightingScale", Category.PERFORMANCE, -1, new String[]{"scale.50", "scale.75", "scale.100"}, 1,
+                m -> m.expanded.lightingScale == 50 ? 0 : m.expanded.lightingScale == 100 ? 2 : 1,
+                (m, v) -> { m.expanded.lightingScale = v == 0 ? 50 : v == 2 ? 100 : 75; m.expanded.noteCoupledEdit(); });
+        cycle("restirPreset", Category.PERFORMANCE, -1, new String[]{"restir.basic", "restir.balanced", "restir.photonics"}, 1,
+                m -> m.expanded.restirPreset, (m, v) -> { m.expanded.restirPreset = v; m.expanded.noteCoupledEdit(); });
+        integer("memoryBudgetMb", Category.PERFORMANCE, -1, 16, 16, 256, x.memoryBudgetMb, m -> m.expanded.memoryBudgetMb,
+                (m, v) -> { m.expanded.memoryBudgetMb = v; m.expanded.noteCoupledEdit(); });
+        integer("workerThreads", Category.PERFORMANCE, -1, 1, 0, 8, x.workerThreads, m -> m.expanded.workerThreads, (m, v) -> { m.expanded.workerThreads = v; m.expanded.noteCoupledEdit(); });
         integer("uploadIntervalTicks", Category.PERFORMANCE, -1, 1, 0, 200, x.uploadIntervalTicks, m -> m.expanded.uploadIntervalTicks, (m, v) -> m.expanded.uploadIntervalTicks = v);
         integer("ssboUploadBudgetKiB", Category.PERFORMANCE, -1, 256, 0, 65536, x.ssboUploadBudgetKiB, m -> m.expanded.ssboUploadBudgetKiB, (m, v) -> m.expanded.ssboUploadBudgetKiB = v);
         toggle("deferSsboOutsideRenderPass", Category.PERFORMANCE, -1, x.deferSsboOutsideRenderPass, m -> m.expanded.deferSsboOutsideRenderPass, (m, v) -> m.expanded.deferSsboOutsideRenderPass = v != 0);
@@ -143,9 +153,31 @@ public final class ConfigMenuModel {
 
     public boolean isDefault(Option o) { return get(o) == o.defaultValue; }
 
-    public void reset(Option o) { if (!isPackControlled(o)) set(o, o.defaultValue); }
+    public void reset(Option o) {
+        if (isPackControlled(o)) return;
+        set(o, o.defaultValue);
+        if (COUPLED.contains(o.id)) noteCoupledEdit();
+    }
 
-    public void resetAll() { for (Option o : OPTIONS) reset(o); }
+    private void noteCoupledEdit() { expanded.noteCoupledEdit(); }
+
+    private static final java.util.Set<String> COUPLED = java.util.Set.of("lightingScale", "restirPreset", "workerThreads", "memoryBudgetMb");
+
+    /** Display label for the quality preset row (literal, independent of language files). */
+    public String qualityPresetLabel() {
+        return switch (expanded.preset()) {
+            case LOW -> "Low";
+            case MEDIUM -> "Medium";
+            case HIGH -> "High";
+            case CUSTOM -> "Custom";
+        };
+    }
+
+    public void resetAll() {
+        for (Option o : OPTIONS) reset(o);
+        // Defaults are exactly the MEDIUM preset.
+        expanded.qualityPreset = SoftracedConfig.QualityPreset.MEDIUM.name();
+    }
 
     public boolean anyModified() { for (Option o : OPTIONS) if (!isDefault(o)) return true; return false; }
 

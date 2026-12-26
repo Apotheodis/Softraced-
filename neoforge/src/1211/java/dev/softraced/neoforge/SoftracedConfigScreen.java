@@ -1,6 +1,8 @@
 package dev.softraced.neoforge;
 
 import dev.softraced.core.SrConfig;
+import dev.softraced.core.SrTaskPool;
+import dev.softraced.config.SoftracedConfig;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
@@ -81,6 +83,7 @@ public final class SoftracedConfigScreen extends Screen {
         this.addRenderableWidget(Button.builder(Component.translatable("softraced.config.reset_all"), b -> {
             SrConfig fresh = new SrConfig();
             this.draft.copySettingsFrom(fresh);
+            this.draft.qualityPreset = "MEDIUM";
             this.list.refresh();
         }).bounds(bx, by, bw, 20).build());
         this.addRenderableWidget(Button.builder(Component.translatable("softraced.config.cancel"), b -> this.onClose())
@@ -158,6 +161,36 @@ public final class SoftracedConfigScreen extends Screen {
         all.add(Option.toggle(Category.WORLD, "softraced.config.textures", "softraced.config.textures.tooltip",
                 () -> draft.textureColors, v -> draft.textureColors = v, () -> defaults.textureColors));
 
+        all.add(Option.cycle(Category.PERFORMANCE, "!Quality Preset", "!Low: 50% lighting, BASIC ReSTIR, 1 worker, 32 MB. Medium: 75%, Balanced ReSTIR, auto workers, 64 MB. High: 100%, Photonics ReSTIR parity, 4 workers, 128 MB. Editing a coupled option switches to Custom.",
+                () -> presetLabel(SoftracedConfig.presetOf(draft)),
+                () -> SoftracedConfig.applyQualityPreset(draft, SoftracedConfig.nextQualityPreset(draft, 1)),
+                () -> SoftracedConfig.presetOf(draft) == SoftracedConfig.QualityPreset.MEDIUM,
+                () -> SoftracedConfig.applyQualityPreset(draft, SoftracedConfig.QualityPreset.MEDIUM),
+                () -> "Medium"));
+        all.add(Option.cycle(Category.PERFORMANCE, "!Lighting Resolution Scale", "!Lighting resolution targeted by the quality preset: 50%, 75% or 100%. Changing it switches the preset to Custom.",
+                () -> draft.lightingScale + "%",
+                () -> { draft.lightingScale = draft.lightingScale == 50 ? 75 : draft.lightingScale == 75 ? 100 : 50; SoftracedConfig.noteCoupledEdit(draft); },
+                () -> draft.lightingScale == defaults.lightingScale,
+                () -> { draft.lightingScale = defaults.lightingScale; SoftracedConfig.noteCoupledEdit(draft); },
+                () -> defaults.lightingScale + "%"));
+        all.add(Option.cycle(Category.PERFORMANCE, "!ReSTIR Quality", "!ReSTIR quality targeted by the preset: BASIC / Lightweight, Balanced ReSTIR, or Photonics ReSTIR parity.",
+                () -> restirLabel(draft.restirPreset),
+                () -> { draft.restirPreset = (draft.restirPreset + 1) % 3; SoftracedConfig.noteCoupledEdit(draft); },
+                () -> draft.restirPreset == defaults.restirPreset,
+                () -> { draft.restirPreset = defaults.restirPreset; SoftracedConfig.noteCoupledEdit(draft); },
+                () -> restirLabel(defaults.restirPreset)));
+        all.add(Option.cycle(Category.PERFORMANCE, "!Memory Budget (MB)", "!Caps queued section snapshots and staged SSBO upload bytes (16-256 MB). Changing it switches the preset to Custom.",
+                () -> draft.memoryBudgetMb + " MB",
+                () -> { draft.memoryBudgetMb = next(MEMORY_STEPS, draft.memoryBudgetMb); SoftracedConfig.noteCoupledEdit(draft); },
+                () -> draft.memoryBudgetMb == defaults.memoryBudgetMb,
+                () -> { draft.memoryBudgetMb = defaults.memoryBudgetMb; SoftracedConfig.noteCoupledEdit(draft); },
+                () -> defaults.memoryBudgetMb + " MB"));
+        all.add(Option.cycle(Category.PERFORMANCE, "!CPU Workers", "!CPU preparation worker cap. Auto follows the processor count. Changing it switches the quality preset to Custom.",
+                () -> draft.cpuWorkers == 0 ? "Auto (" + SrTaskPool.automaticWorkerCount() + ")" : Integer.toString(draft.cpuWorkers),
+                () -> { draft.cpuWorkers = next(WORKER_STEPS, draft.cpuWorkers); SoftracedConfig.noteCoupledEdit(draft); },
+                () -> draft.cpuWorkers == defaults.cpuWorkers,
+                () -> { draft.cpuWorkers = defaults.cpuWorkers; SoftracedConfig.noteCoupledEdit(draft); },
+                () -> "Auto (" + SrTaskPool.automaticWorkerCount() + ")"));
         all.add(Option.cycle(Category.PERFORMANCE, "softraced.config.perf_mode", "softraced.config.perf_mode.tooltip",
                 () -> SrConfig.PERF_NAMES[Math.max(0, Math.min(2, draft.perfMode))],
                 () -> draft.perfMode = (draft.perfMode + 1) % 3,
@@ -323,12 +356,12 @@ public final class SoftracedConfigScreen extends Screen {
             return new Option(category, nameKey, tooltipKey, value, activate, isDefault, reset, defaultValue);
         }
 
-        Component name() { return Component.translatable(nameKey); }
+        Component name() { return nameKey.startsWith("!") ? Component.literal(nameKey.substring(1)) : Component.translatable(nameKey); }
 
         Component valueText() { return Component.literal(value.get()); }
 
         Component tooltip() {
-            return Component.translatable(tooltipKey).append(Component.literal("\n")).append(Component.translatable("softraced.config.default", defaultValue.get()));
+            return (tooltipKey.startsWith("!") ? Component.literal(tooltipKey.substring(1)) : Component.translatable(tooltipKey)).append(Component.literal("\n")).append(Component.translatable("softraced.config.default", defaultValue.get()));
         }
 
         boolean isDefault() { return isDefault.getAsBoolean(); }
@@ -336,5 +369,16 @@ public final class SoftracedConfigScreen extends Screen {
         void activate() { activate.run(); }
 
         void reset() { reset.run(); }
+    }
+
+    private static final int[] MEMORY_STEPS = {16, 32, 48, 64, 96, 128, 192, 256};
+    private static final int[] WORKER_STEPS = {0, 1, 2, 3, 4, 6, 8};
+
+    private static String presetLabel(SoftracedConfig.QualityPreset p) {
+        return switch (p) { case LOW -> "Low"; case MEDIUM -> "Medium"; case HIGH -> "High"; case CUSTOM -> "Custom"; };
+    }
+
+    private static String restirLabel(int v) {
+        return v <= 0 ? "BASIC / Lightweight" : v == 1 ? "Balanced ReSTIR" : "Photonics Parity";
     }
 }

@@ -67,3 +67,33 @@ Block entities are voxelized through their block states; there is no separate bl
 
 Shader-pack lighting options (GI distance, lighting mode, ReSTIR presets) stay in the shader pack's own settings menu.
 
+## Quality presets
+
+`qualityPreset` selects a one-click performance profile in the **GPU & Performance** category of the settings screen on Fabric, Forge, NeoForge, and Vitrail. The cycle order is **Low -> Medium -> High -> Custom -> Low**.
+
+| Preset | `lightingScale` | `restirPreset` | Worker cap | `memoryBudgetMb` | Intended hardware |
+| --- | --- | --- | --- | --- | --- |
+| `LOW` | `50` (0.50x) | `0` BASIC / Lightweight | `1` | `32` | Mobile, iGPU, GL4ES, Zink |
+| `MEDIUM` | `75` (0.75x) | `1` Balanced ReSTIR | `0` (automatic) | `64` | Balanced default |
+| `HIGH` | `100` (1.00x) | `2` Photonics ReSTIR parity | `4` | `128` | Desktop high-end |
+| `CUSTOM` | unchanged | unchanged | unchanged | unchanged | Any manual combination |
+
+Applying `LOW`, `MEDIUM`, or `HIGH` rewrites the four coupled fields deterministically. Selecting `CUSTOM` keeps the current values. Editing `lightingScale`, `restirPreset`, the worker cap (`workerThreads` on Fabric/Vitrail, `cpuWorkers` on Forge/NeoForge), or `memoryBudgetMb` by hand switches the reported preset to `CUSTOM` without changing the other values. **Reset All** restores the `MEDIUM` defaults.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `qualityPreset` | `MEDIUM` | `LOW`, `MEDIUM`, `HIGH`, or `CUSTOM`. |
+| `lightingScale` | `75` | Lighting resolution targeted by the preset: `50`, `75`, or `100`. Other values snap to the nearest supported scale. |
+| `restirPreset` | `1` | ReSTIR quality targeted by the preset: `0` BASIC / Lightweight, `1` Balanced ReSTIR, `2` Photonics ReSTIR parity. |
+| `memoryBudgetMb` | `64` | Memory budget in MiB for queued section snapshots and staged SSBO uploads. Clamped to `[16, 256]`. |
+
+The worker cap and `memoryBudgetMb` take effect in the mod runtime as soon as the config is saved. `lightingScale` and `restirPreset` record the preset's lighting target in `softraced.json`; the shader pack still compiles its own `SR_LIGHTING_SCALE` and `SR_RESTIR_PRESET` options from the shader pack settings menu, and those pack options remain authoritative for GPU lighting resolution and ReSTIR sample counts. Note that the pack option `SR_RESTIR_PRESET` uses a different numbering (`0` Custom, `1` Mobile / Low-VRAM, `2` Photonics Parity).
+
+### Backward compatibility
+
+A `softraced.json` written before this option existed has no `qualityPreset`. On load it is classified as `MEDIUM` when its coupled values equal the defaults, otherwise as `CUSTOM`, and no existing value is rewritten. A stored named preset whose coupled values were edited by hand in the file loads as `CUSTOM`. Unknown preset names load as `CUSTOM`. Fabric and Vitrail write `schemaVersion` `4`.
+
+### Memory-budget backpressure
+
+- **Section queue:** scanning pauses (asynchronous mode) or drains the queue (synchronous mode) when the pending snapshot queue reaches its configured limit, or when the bytes retained by queued section snapshots and pending captures would exceed `memoryBudgetMb`. An empty queue is never blocked, so one oversized section still makes progress. The budget also derives a queued-section cap of `memoryBudgetMb / 2 MiB` (LOW 16, MEDIUM 32, HIGH 64), which only tightens the existing pending-snapshot limit.
+- **Upload staging:** each render-thread upload submits only the staged SSBO payloads that fit within `memoryBudgetMb` and requeues the rest for the next upload. At least one payload is uploaded per pass so a single oversized buffer cannot stall. On Fabric and Vitrail the effective per-upload budget is the smaller of `ssboUploadBudgetKiB` (when non-zero) and `memoryBudgetMb`. The first upload after a pack load is not split.

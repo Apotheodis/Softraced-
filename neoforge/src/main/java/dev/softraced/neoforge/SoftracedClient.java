@@ -463,6 +463,8 @@ final class SoftracedClient {
     }
 
     private void applyRuntimeFlags() {
+        dev.softraced.config.SoftracedConfig.applyRuntime(engine.config);
+        SrTaskPool.shared().applyConfiguredWorkerLimit();
         NeoForgeGpuPassProfiler.setUserEnabled(engine.config.gpuProfiling);
         texturesOn = engine.config.textureColors();
     }

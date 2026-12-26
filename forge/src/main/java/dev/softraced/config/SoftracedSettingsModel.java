@@ -57,6 +57,7 @@ public final class SoftracedSettingsModel {
     private static final int[] SCAN_STEPS = {1, 2, 4, 6, 12, 24, 48, 96};
     private static final int[] EXPORT_STEPS = {8, 16, 32, 48, 64, 96, 128};
     private static final int[] WORKER_STEPS = {0, 1, 2, 3, 4, 6, 8};
+    private static final int[] MEMORY_STEPS = {16, 32, 48, 64, 96, 128, 192, 256};
     private static final int[] UPLOAD_STEPS = {0, 5, 8, 12, 20, 40, 60};
     private static final int[] RESELECT_STEPS = {0, 4, 6, 10, 20, 40};
     /** GLFW key codes offered for the settings key: disabled, K, J, O, P, F8, F9, F10, Right Shift. */
@@ -86,6 +87,14 @@ public final class SoftracedSettingsModel {
     }
 
     private int traceCap(SrConfig c) { return c.wideWindow ? 256 : 128; }
+
+    public static String presetLabel(SoftracedConfig.QualityPreset p) {
+        return switch (p) { case LOW -> "Low"; case MEDIUM -> "Medium"; case HIGH -> "High"; case CUSTOM -> "Custom"; };
+    }
+
+    public static String restirLabel(int v) {
+        return v <= 0 ? "BASIC / Lightweight" : v == 1 ? "Balanced ReSTIR" : "Photonics Parity";
+    }
 
     public static String keyName(int key) {
         for (int i = 0; i < KEY_STEPS.length; i++) if (KEY_STEPS[i] == key) return KEY_NAMES[i];
@@ -162,6 +171,30 @@ public final class SoftracedSettingsModel {
                 () -> onOff(defaults.engine.wideWindow)));
 
         // ---------------- GPU & Performance
+        options.add(new Option("quality_preset", Category.PERFORMANCE, Kind.CYCLE, -1,
+                c -> presetLabel(SoftracedConfig.presetOf(c.engine)),
+                c -> SoftracedConfig.applyQualityPreset(c.engine, SoftracedConfig.nextQualityPreset(c.engine, 1)),
+                c -> SoftracedConfig.presetOf(c.engine) == SoftracedConfig.QualityPreset.MEDIUM,
+                c -> SoftracedConfig.applyQualityPreset(c.engine, SoftracedConfig.QualityPreset.MEDIUM),
+                () -> "Medium"));
+        options.add(new Option("lighting_scale", Category.PERFORMANCE, Kind.CYCLE, -1,
+                c -> c.engine.lightingScale + "%",
+                c -> { c.engine.lightingScale = c.engine.lightingScale == 50 ? 75 : c.engine.lightingScale == 75 ? 100 : 50; SoftracedConfig.noteCoupledEdit(c.engine); },
+                c -> c.engine.lightingScale == defaults.engine.lightingScale,
+                c -> { c.engine.lightingScale = defaults.engine.lightingScale; SoftracedConfig.noteCoupledEdit(c.engine); },
+                () -> defaults.engine.lightingScale + "%"));
+        options.add(new Option("restir_preset", Category.PERFORMANCE, Kind.CYCLE, -1,
+                c -> restirLabel(c.engine.restirPreset),
+                c -> { c.engine.restirPreset = (c.engine.restirPreset + 1) % 3; SoftracedConfig.noteCoupledEdit(c.engine); },
+                c -> c.engine.restirPreset == defaults.engine.restirPreset,
+                c -> { c.engine.restirPreset = defaults.engine.restirPreset; SoftracedConfig.noteCoupledEdit(c.engine); },
+                () -> restirLabel(defaults.engine.restirPreset)));
+        options.add(new Option("memory_budget", Category.PERFORMANCE, Kind.STEP, -1,
+                c -> c.engine.memoryBudgetMb + " MB",
+                c -> { c.engine.memoryBudgetMb = next(MEMORY_STEPS, c.engine.memoryBudgetMb); SoftracedConfig.noteCoupledEdit(c.engine); },
+                c -> c.engine.memoryBudgetMb == defaults.engine.memoryBudgetMb,
+                c -> { c.engine.memoryBudgetMb = defaults.engine.memoryBudgetMb; SoftracedConfig.noteCoupledEdit(c.engine); },
+                () -> defaults.engine.memoryBudgetMb + " MB"));
         options.add(new Option("perf_mode", Category.PERFORMANCE, Kind.CYCLE, 0,
                 c -> SrConfig.PERF_NAMES[Math.max(0, Math.min(2, c.engine.perfMode))],
                 c -> c.engine.perfMode = (c.engine.perfMode + 1) % 3,
@@ -188,9 +221,9 @@ public final class SoftracedSettingsModel {
                 () -> "Auto"));
         options.add(new Option("cpu_workers", Category.PERFORMANCE, Kind.STEP, -1,
                 c -> c.engine.cpuWorkers == SoftracedConfig.CPU_WORKERS_AUTO ? "Auto (" + SrTaskPool.automaticWorkerCount() + ")" : Integer.toString(c.engine.cpuWorkers),
-                c -> c.engine.cpuWorkers = next(WORKER_STEPS, c.engine.cpuWorkers),
+                c -> { c.engine.cpuWorkers = next(WORKER_STEPS, c.engine.cpuWorkers); SoftracedConfig.noteCoupledEdit(c.engine); },
                 c -> c.engine.cpuWorkers == defaults.engine.cpuWorkers,
-                c -> c.engine.cpuWorkers = defaults.engine.cpuWorkers,
+                c -> { c.engine.cpuWorkers = defaults.engine.cpuWorkers; SoftracedConfig.noteCoupledEdit(c.engine); },
                 () -> "Auto (" + SrTaskPool.automaticWorkerCount() + ")"));
 
         // ---------------- Compatibility & Diagnostics
@@ -244,6 +277,7 @@ public final class SoftracedSettingsModel {
         for (Option o : options) if (isPackControlled(o)) keep.put(o.id, o.value.apply(edited));
         boolean wide = edited.engine.wideWindow;
         edited.resetToDefaults();
+        edited.engine.qualityPreset = "MEDIUM";
         for (Option o : options) {
             if (!keep.containsKey(o.id)) continue;
             // restore pack-controlled option by stepping until the displayed value matches (bounded)

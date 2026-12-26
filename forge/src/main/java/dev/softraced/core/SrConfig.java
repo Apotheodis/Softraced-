@@ -52,6 +52,17 @@ public final class SrConfig {
     public int uploadIntervalTicks = 0;
     /** Ticks between world-light re-selections. 0 = automatic from the CPU update budget. */
     public int lightReselectIntervalTicks = 0;
+
+    /** Performance quality preset: LOW, MEDIUM, HIGH or CUSTOM (see {@link dev.softraced.config.SoftracedConfig.QualityPreset}). */
+    public String qualityPreset = "MEDIUM";
+    /** Lighting resolution scale targeted by the quality preset: 50, 75 or 100 percent. */
+    public int lightingScale = 75;
+    /** ReSTIR quality targeted by the preset: 0 = BASIC/Lightweight, 1 = Balanced ReSTIR, 2 = Photonics ReSTIR parity. */
+    public int restirPreset = 1;
+    /** Memory budget in MiB for queued section snapshots and staged SSBO uploads; clamped to [16, 256]. */
+    public int memoryBudgetMb = 64;
+    /** Raw qualityPreset read from JSON; null when the file predates the option. Not serialized. */
+    public transient String qualityPresetStored;
     /** CPU preparation pool size. 0 = automatic (1..4 by available processors), 1..8 = fixed. */
     public int cpuWorkers = 0;
     /** Periodic snapshot-to-upload and publish-to-upload latency percentile logs. */
@@ -94,6 +105,12 @@ public final class SrConfig {
         if (o.has("verboseDiagnostics")) c.verboseDiagnostics = o.get("verboseDiagnostics").getAsBoolean();
         if (o.has("uploadIntervalTicks")) c.uploadIntervalTicks = o.get("uploadIntervalTicks").getAsInt();
         if (o.has("lightReselectIntervalTicks")) c.lightReselectIntervalTicks = o.get("lightReselectIntervalTicks").getAsInt();
+        if (o.has("lightingScale")) try { c.lightingScale = o.get("lightingScale").getAsInt(); } catch (RuntimeException ignored) { }
+        if (o.has("restirPreset")) try { c.restirPreset = o.get("restirPreset").getAsInt(); } catch (RuntimeException ignored) { }
+        if (o.has("memoryBudgetMb")) try { c.memoryBudgetMb = o.get("memoryBudgetMb").getAsInt(); } catch (RuntimeException ignored) { }
+        String storedQualityPreset = null;
+        if (o.has("qualityPreset")) try { storedQualityPreset = o.get("qualityPreset").getAsString(); } catch (RuntimeException ignored) { }
+        c.qualityPresetStored = storedQualityPreset;
         if (o.has("cpuWorkers")) c.cpuWorkers = o.get("cpuWorkers").getAsInt();
         if (o.has("uploadLatencyDiagnostics")) c.uploadLatencyDiagnostics = o.get("uploadLatencyDiagnostics").getAsBoolean();
         if (o.has("cpuPoolDiagnostics")) c.cpuPoolDiagnostics = o.get("cpuPoolDiagnostics").getAsBoolean();
@@ -108,6 +125,7 @@ public final class SrConfig {
         }
         c.configVersion = 2;
         c.clamp();
+        dev.softraced.config.SoftracedConfig.reconcileQualityPreset(c, storedQualityPreset);
         return c;
     }
 
@@ -124,7 +142,15 @@ public final class SrConfig {
         cpuWorkers = Math.max(0, Math.min(8, cpuWorkers));
         // ClientLevel and resource-manager access are client-thread-only.
         multiThread = false; // Ignore the legacy user toggle; worker-pool scheduling is automatic.
+        lightingScale = lightingScale <= 62 ? 50 : lightingScale <= 87 ? 75 : 100;
+        restirPreset = Math.max(0, Math.min(2, restirPreset));
+        memoryBudgetMb = Math.max(16, Math.min(256, memoryBudgetMb));
+        qualityPreset = dev.softraced.config.SoftracedConfig.QualityPreset.parse(qualityPreset, dev.softraced.config.SoftracedConfig.QualityPreset.CUSTOM).name();
     }
+
+    public long memoryBudgetBytes() { return (long) Math.max(16, Math.min(256, memoryBudgetMb)) * 1024L * 1024L; }
+
+    public int memoryBudgetSectionCap() { return (int) Math.max(1L, memoryBudgetBytes() / (2L * 1024L * 1024L)); }
 
     // ---- values actually used by the engine/uploaders (performance mode applied)
     private double perfScale(double off, double balanced, double low) { return perf() == PERF_OFF ? off : perf() == PERF_BALANCED ? balanced : low; }
@@ -150,7 +176,8 @@ public final class SrConfig {
         scanColumnsPerTick = o.scanColumnsPerTick; traceRadius = o.traceRadius; tintFoliage = o.tintFoliage; textureColors = o.textureColors; multiThread = o.multiThread; perfMode = o.perfMode; settingsKey = o.settingsKey; exportRadius = o.exportRadius;
         enabled = o.enabled; gpuProfiling = o.gpuProfiling; verboseDiagnostics = o.verboseDiagnostics;
         uploadIntervalTicks = o.uploadIntervalTicks; lightReselectIntervalTicks = o.lightReselectIntervalTicks;
-        cpuWorkers = o.cpuWorkers; uploadLatencyDiagnostics = o.uploadLatencyDiagnostics; cpuPoolDiagnostics = o.cpuPoolDiagnostics;
+        cpuWorkers = o.cpuWorkers;
+        qualityPreset = o.qualityPreset; lightingScale = o.lightingScale; restirPreset = o.restirPreset; memoryBudgetMb = o.memoryBudgetMb; uploadLatencyDiagnostics = o.uploadLatencyDiagnostics; cpuPoolDiagnostics = o.cpuPoolDiagnostics;
         clamp();
     }
 
