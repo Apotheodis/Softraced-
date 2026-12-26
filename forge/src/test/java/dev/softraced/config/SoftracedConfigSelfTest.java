@@ -166,6 +166,68 @@ public final class SoftracedConfigSelfTest {
         presetModel.resetAll();
         check(presetModel.edited.engine.qualityPreset.equals("MEDIUM") && presetModel.edited.engine.memoryBudgetMb == 64, "reset all restores MEDIUM preset");
 
+
+        // ---- Wave 8C: preset -> shaderpack option sync ----
+        {
+            java.util.Map<String, String> low = ShaderOptionSync.desiredOptions(0, 50);
+            check("1".equals(low.get("SR_LIGHTING_MODE")) && "50".equals(low.get("SR_LIGHTING_SCALE")) && !low.containsKey("SR_RESTIR_PRESET"),
+                    "LOW maps to SR_LIGHTING_MODE=1, SR_LIGHTING_SCALE=50 and leaves SR_RESTIR_PRESET alone");
+            java.util.Map<String, String> med = ShaderOptionSync.desiredOptions(1, 75);
+            check("2".equals(med.get("SR_LIGHTING_MODE")) && "1".equals(med.get("SR_RESTIR_PRESET")) && "75".equals(med.get("SR_LIGHTING_SCALE")),
+                    "MEDIUM maps to SR_LIGHTING_MODE=2, SR_RESTIR_PRESET=1, SR_LIGHTING_SCALE=75");
+            java.util.Map<String, String> high = ShaderOptionSync.desiredOptions(2, 100);
+            check("2".equals(high.get("SR_LIGHTING_MODE")) && "2".equals(high.get("SR_RESTIR_PRESET")) && "100".equals(high.get("SR_LIGHTING_SCALE")),
+                    "HIGH maps to SR_LIGHTING_MODE=2, SR_RESTIR_PRESET=2, SR_LIGHTING_SCALE=100");
+            check("75".equals(ShaderOptionSync.desiredOptions(1, 80).get("SR_LIGHTING_SCALE")) && "2".equals(ShaderOptionSync.desiredOptions(9, 100).get("SR_RESTIR_PRESET")),
+                    "shader option mapping snaps scale and clamps restirPreset");
+
+            Path packs = Files.createTempDirectory("softraced-shader-sync");
+            Path opts = packs.resolve("Softraced.zip.txt");
+            String original = "#Iris option file\nshadowMapResolution=512\nSR_LIGHTING_MODE=0\nBLOOM_ENABLED=false\nSR_LIGHTING_SCALE = 100\nSR_MOD_PERF_MODE=2\n";
+            Files.writeString(opts, original);
+            check(ShaderOptionSync.sync(opts, 2, 100) == ShaderOptionSync.Result.UPDATED, "HIGH sync updates an existing options file");
+            String afterHigh = Files.readString(opts);
+            check(afterHigh.equals("#Iris option file\nshadowMapResolution=512\nSR_LIGHTING_MODE=2\nBLOOM_ENABLED=false\nSR_LIGHTING_SCALE = 100\nSR_MOD_PERF_MODE=2\nSR_RESTIR_PRESET=2\n"),
+                    "HIGH sync rewrites only managed keys in place and appends the missing SR_RESTIR_PRESET");
+            check(ShaderOptionSync.sync(opts, 2, 100) == ShaderOptionSync.Result.UNCHANGED && Files.readString(opts).equals(afterHigh),
+                    "repeating the same preset sync is idempotent");
+            check(ShaderOptionSync.sync(opts, 0, 50) == ShaderOptionSync.Result.UPDATED, "LOW sync updates the options file");
+            check(Files.readString(opts).equals("#Iris option file\nshadowMapResolution=512\nSR_LIGHTING_MODE=1\nBLOOM_ENABLED=false\nSR_LIGHTING_SCALE = 50\nSR_MOD_PERF_MODE=2\nSR_RESTIR_PRESET=2\n"),
+                    "LOW sync sets BASIC mode and 50 scale while preserving SR_RESTIR_PRESET and every other option");
+            check(ShaderOptionSync.sync(opts, 1, 75) == ShaderOptionSync.Result.UPDATED
+                    && Files.readString(opts).equals("#Iris option file\nshadowMapResolution=512\nSR_LIGHTING_MODE=2\nBLOOM_ENABLED=false\nSR_LIGHTING_SCALE = 75\nSR_MOD_PERF_MODE=2\nSR_RESTIR_PRESET=1\n"),
+                    "MEDIUM sync sets ReSTIR balanced preset and 75 scale");
+
+            Path crlf = packs.resolve("crlf.txt");
+            Files.writeString(crlf, "A=1\r\n# SR_LIGHTING_MODE=0\r\nSR_LIGHTING_SCALE:25\r\nB=2");
+            ShaderOptionSync.sync(crlf, 1, 75);
+            check(Files.readString(crlf).equals("A=1\r\n# SR_LIGHTING_MODE=0\r\nSR_LIGHTING_SCALE:75\r\nB=2\r\nSR_LIGHTING_MODE=2\r\nSR_RESTIR_PRESET=1\r\n"),
+                    "CRLF endings, comments mentioning a key, colon separators and a missing final newline are preserved");
+
+            Path dup = packs.resolve("dup.txt");
+            Files.writeString(dup, "SR_LIGHTING_MODE=1\nSR_LIGHTING_MODE=0\n");
+            ShaderOptionSync.sync(dup, 2, 100);
+            check(Files.readString(dup).equals("SR_LIGHTING_MODE=2\nSR_LIGHTING_MODE=2\nSR_RESTIR_PRESET=2\nSR_LIGHTING_SCALE=100\n"),
+                    "duplicate managed keys are all updated so the last-wins value matches");
+
+            Path fresh = packs.resolve("fresh.txt");
+            check(ShaderOptionSync.sync(fresh, 0, 50) == ShaderOptionSync.Result.UPDATED
+                    && Files.readString(fresh).equals("SR_LIGHTING_MODE=1\nSR_LIGHTING_SCALE=50\n"),
+                    "missing options file is created with only the managed keys");
+            check(ShaderOptionSync.sync(null, 1, 75) == ShaderOptionSync.Result.NO_PACK, "no active pack fails open");
+            check(ShaderOptionSync.sync(packs.resolve("missing-dir").resolve("x.txt"), 1, 75) == ShaderOptionSync.Result.NO_PACK, "missing shaderpacks directory fails open");
+            check(ShaderOptionSync.sync(packs, 1, 75) == ShaderOptionSync.Result.FAILED, "directory in place of the options file fails open");
+            Path ro = packs.resolve("readonly.txt");
+            Files.writeString(ro, "SR_LIGHTING_MODE=0\n");
+            if (ro.toFile().setWritable(false) && !Files.isWritable(ro)) {
+                check(ShaderOptionSync.sync(ro, 2, 100) == ShaderOptionSync.Result.FAILED && Files.readString(ro).equals("SR_LIGHTING_MODE=0\n"),
+                        "read-only options file fails open and stays untouched");
+                ro.toFile().setWritable(true);
+            }
+            try (var s = Files.list(packs)) {
+                check(s.noneMatch(p -> p.getFileName().toString().endsWith(".tmp")), "sync leaves no temporary files behind");
+            }
+        }
         if (fails > 0) { System.out.println(fails + " failure(s)"); System.exit(1); }
         System.out.println("SoftracedConfigSelfTest: all checks passed");
     }

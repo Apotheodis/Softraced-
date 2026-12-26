@@ -453,6 +453,12 @@ final class SoftracedClient {
     }
 
     private void saveConfig(SrConfig edited) {
+        // Wave 8C: mirror the saved quality preset into the active shader pack's option file (fails open).
+        try {
+            var syncResult = dev.softraced.config.ShaderOptionSync.sync(PackFiles.optionsFile(), edited.restirPreset, edited.lightingScale);
+            if (syncResult == dev.softraced.config.ShaderOptionSync.Result.UPDATED) SoftracedNeoForge.LOGGER.info("Softraced preset synced to the active shader pack options; reload shaders to apply it.");
+        } catch (Throwable ignored) { /* fail open: never block saving settings */ }
+
         boolean restart;
         worker.lock();
         try { restart = engine.applySettings(edited); } finally { worker.unlock(); }
