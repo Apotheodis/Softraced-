@@ -275,7 +275,8 @@ public final class GpuUploader {
 
     /** Applies the configured per-upload byte budget, returning the deferred remainder (or null). */
     private Packed applyUploadBudget(Packed p) {
-        long budget = dev.softraced.config.SoftracedConfig.active().ssboUploadBudgetBytes();
+        // ssboUploadBudgetKiB and the memoryBudgetMb staging cap; the tighter of the two wins.
+        long budget = dev.softraced.config.SoftracedConfig.active().effectiveUploadBudgetBytes();
         if (budget == Long.MAX_VALUE || !everUploaded) return null;
         long used = 0L;
         int kept = 0;

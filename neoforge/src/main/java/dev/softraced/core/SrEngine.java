@@ -328,7 +328,7 @@ public final class SrEngine {
                 colHookDirty[col] = false; hookDirtyColumns--;
                 continue;
             }
-            if (pendingSnapshots.size() + pendingCaptures.size() >= MAX_PENDING_SNAPSHOTS) {
+            if (pendingQueueAtCapacity()) {
                 if (asyncSnapshotProcessing) break;
                 processPendingSnapshots();
             }
@@ -359,7 +359,7 @@ public final class SrEngine {
                 }
                 continue;
             }
-            if (pendingSnapshots.size() + pendingCaptures.size() >= MAX_PENDING_SNAPSHOTS) {
+            if (pendingQueueAtCapacity()) {
                 if (asyncSnapshotProcessing) break;
                 processPendingSnapshots();
             }
@@ -697,6 +697,30 @@ public final class SrEngine {
     }
 
     public int pendingSnapshotCount() { return pendingSnapshots.size() + pendingCaptures.size(); }
+
+    /** Conservative estimate for a queued capture that has not been materialized into a snapshot yet. */
+    static final long ESTIMATED_PENDING_CAPTURE_BYTES = 2L * 1024L * 1024L;
+
+    /** Heap bytes currently retained by queued section snapshots and pending captures. */
+    public long pendingSnapshotBytes() {
+        long bytes = (long) pendingCaptures.size() * ESTIMATED_PENDING_CAPTURE_BYTES;
+        for (ColumnSnapshot snapshot : pendingSnapshots) bytes += snapshot.estimatedRetainedBytes();
+        return bytes;
+    }
+
+    /**
+     * Backpressure: the queue is full at {@code MAX_PENDING_SNAPSHOTS}, or when queued section bytes would exceed the
+     * configured {@code memoryBudgetMb}. An empty queue never reports full, so one oversized section still progresses.
+     */
+    public boolean pendingQueueAtCapacity() {
+        int count = pendingSnapshots.size() + pendingCaptures.size();
+        if (count >= MAX_PENDING_SNAPSHOTS) return true;
+        if (count == 0) return false;
+        long budget = config.memoryBudgetBytes();
+        long queued = pendingSnapshotBytes();
+        return queued >= budget || (queued + ESTIMATED_PENDING_CAPTURE_BYTES > budget && count >= config.memoryBudgetSectionCap());
+    }
+
     /** True after a detached section-palette snapshot has been built by the CPU worker pool. */
     public boolean hasCompletedWorkerCapture() { return WORKER_CAPTURE_LOGGED.get(); }
     /** Total immutable geometry-preparation tasks submitted to the bounded CPU pool. */

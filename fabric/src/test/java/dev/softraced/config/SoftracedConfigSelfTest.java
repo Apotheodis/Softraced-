@@ -37,7 +37,7 @@ public final class SoftracedConfigSelfTest {
         check(loadedLegacy.traceRadius == 48 && loadedLegacy.maxLights == 64, "legacy SrConfig keys survive merged save");
         check(!loaded.enabled && loaded.workerThreads == 3 && loaded.dirtySectionRebuildLimit == 7 && loaded.mobileSafeMode && loaded.ssboUploadBudgetKiB == 512,
                 "expanded keys round-trip through save/load");
-        check(saved.contains("\"schemaVersion\": 3"), "schema version written");
+        check(saved.contains("\"schemaVersion\": 4"), "schema version written");
 
         SoftracedConfig bad = SoftracedConfig.parse("{ this is not json");
         check(bad.enabled && bad.workerThreads == 0 && bad.dirtySectionRebuildLimit == 16, "corrupt JSON falls back to defaults");
@@ -97,6 +97,79 @@ public final class SoftracedConfigSelfTest {
         ConfigMenuModel.Option trace = ConfigMenuModel.options().stream().filter(o -> o.id.equals("traceRadius")).findFirst().orElseThrow();
         locked.activate(trace, 1);
         check(locked.isPackControlled(trace) && locked.isDefault(trace), "shader-pack-controlled rows are not edited");
+
+
+        // ---- Wave 8B: quality presets, CUSTOM dirty tracking, JSON compatibility, memory budget
+        SoftracedConfig qp = new SoftracedConfig();
+        check(qp.preset() == SoftracedConfig.QualityPreset.MEDIUM && qp.lightingScale == 75 && qp.restirPreset == 1 && qp.workerThreads == 0 && qp.memoryBudgetMb == 64,
+                "fresh config defaults to the MEDIUM preset");
+        qp.applyQualityPreset(SoftracedConfig.QualityPreset.LOW);
+        check(qp.lightingScale == 50 && qp.restirPreset == 0 && qp.workerThreads == 1 && qp.memoryBudgetMb == 32 && qp.preset() == SoftracedConfig.QualityPreset.LOW,
+                "LOW preset applies 0.50x scale, BASIC ReSTIR, 1 worker, 32 MB");
+        qp.applyQualityPreset(SoftracedConfig.QualityPreset.HIGH);
+        check(qp.lightingScale == 100 && qp.restirPreset == 2 && qp.workerThreads == 4 && qp.memoryBudgetMb == 128 && qp.preset() == SoftracedConfig.QualityPreset.HIGH,
+                "HIGH preset applies 1.00x scale, Photonics ReSTIR, 4 workers, 128 MB");
+        qp.applyQualityPreset(SoftracedConfig.QualityPreset.MEDIUM);
+        check(qp.lightingScale == 75 && qp.restirPreset == 1 && qp.workerThreads == 0 && qp.memoryBudgetMb == 64, "MEDIUM preset applies balanced values");
+        qp.memoryBudgetMb = 48;
+        qp.noteCoupledEdit();
+        check(qp.preset() == SoftracedConfig.QualityPreset.CUSTOM && qp.memoryBudgetMb == 48 && qp.lightingScale == 75, "manual coupled edit switches to CUSTOM without clobbering values");
+        qp.applyQualityPreset(SoftracedConfig.QualityPreset.CUSTOM);
+        check(qp.memoryBudgetMb == 48, "selecting CUSTOM keeps current values");
+
+        ConfigMenuModel pm = new ConfigMenuModel(new SrConfig(), new SoftracedConfig(), java.util.Set.of());
+        ConfigMenuModel.Option presetRow = ConfigMenuModel.options().stream().filter(o -> o.id.equals("qualityPreset")).findFirst().orElseThrow();
+        ConfigMenuModel.Option memRow = ConfigMenuModel.options().stream().filter(o -> o.id.equals("memoryBudgetMb")).findFirst().orElseThrow();
+        ConfigMenuModel.Option scaleRow = ConfigMenuModel.options().stream().filter(o -> o.id.equals("lightingScale")).findFirst().orElseThrow();
+        check(pm.get(presetRow) == SoftracedConfig.QualityPreset.MEDIUM.ordinal() && pm.qualityPresetLabel().equals("Medium"), "menu shows MEDIUM by default");
+        pm.activate(presetRow, 1);
+        check(pm.expanded.preset() == SoftracedConfig.QualityPreset.HIGH && pm.expanded.memoryBudgetMb == 128 && pm.expanded.lightingScale == 100, "menu cycle MEDIUM -> HIGH applies HIGH");
+        pm.activate(presetRow, 1);
+        check(pm.expanded.preset() == SoftracedConfig.QualityPreset.CUSTOM && pm.expanded.memoryBudgetMb == 128, "menu cycle HIGH -> CUSTOM keeps values");
+        pm.activate(presetRow, 1);
+        check(pm.expanded.preset() == SoftracedConfig.QualityPreset.LOW && pm.expanded.workerThreads == 1, "menu cycle CUSTOM -> LOW applies LOW");
+        pm.activate(memRow, 1);
+        check(pm.expanded.memoryBudgetMb == 48 && pm.expanded.preset() == SoftracedConfig.QualityPreset.CUSTOM, "editing memory budget in menu switches to CUSTOM");
+        pm.activate(presetRow, -1);
+        check(pm.expanded.preset() == SoftracedConfig.QualityPreset.HIGH, "menu cycle backwards CUSTOM -> HIGH");
+        pm.activate(scaleRow, 1);
+        check(pm.expanded.preset() == SoftracedConfig.QualityPreset.CUSTOM, "editing lighting scale in menu switches to CUSTOM");
+        pm.resetAll();
+        check(pm.expanded.preset() == SoftracedConfig.QualityPreset.MEDIUM && !pm.anyModified(), "reset all restores MEDIUM defaults");
+
+        SoftracedConfig legacyFile = SoftracedConfig.parse("{\"workerThreads\": 0, \"traceRadius\": 64}");
+        check(legacyFile.preset() == SoftracedConfig.QualityPreset.MEDIUM && legacyFile.memoryBudgetMb == 64, "config without qualityPreset and default values is MEDIUM");
+        SoftracedConfig legacyEdited = SoftracedConfig.parse("{\"workerThreads\": 3}");
+        check(legacyEdited.preset() == SoftracedConfig.QualityPreset.CUSTOM && legacyEdited.workerThreads == 3, "config without qualityPreset and edited workers is CUSTOM");
+        SoftracedConfig stale = SoftracedConfig.parse("{\"qualityPreset\": \"LOW\", \"lightingScale\": 50, \"restirPreset\": 0, \"workerThreads\": 2, \"memoryBudgetMb\": 32}");
+        check(stale.preset() == SoftracedConfig.QualityPreset.CUSTOM && stale.workerThreads == 2, "stored preset with hand-edited coupled value loads as CUSTOM");
+        SoftracedConfig badPreset = SoftracedConfig.parse("{\"qualityPreset\": \"ULTRA\"}");
+        check(badPreset.preset() == SoftracedConfig.QualityPreset.CUSTOM, "unknown preset name falls back to CUSTOM");
+        SoftracedConfig rt = new SoftracedConfig();
+        rt.applyQualityPreset(SoftracedConfig.QualityPreset.LOW);
+        String rtJson = SoftracedConfig.mergeJson(null, new SrConfig(), rt);
+        SoftracedConfig rtBack = SoftracedConfig.parse(rtJson);
+        check(rtBack.preset() == SoftracedConfig.QualityPreset.LOW && rtBack.lightingScale == 50 && rtBack.restirPreset == 0 && rtBack.workerThreads == 1 && rtBack.memoryBudgetMb == 32,
+                "LOW preset round-trips through softraced.json");
+        check(SoftracedConfig.parse("{\"memoryBudgetMb\": 4}").memoryBudgetMb == 16, "memoryBudgetMb clamps to minimum 16");
+        SoftracedConfig clampMb = SoftracedConfig.parse("{\"memoryBudgetMb\": 9999}");
+        check(clampMb.memoryBudgetMb == 256 && clampMb.memoryBudgetBytes() == 256L * 1024L * 1024L, "memoryBudgetMb clamps to maximum 256");
+        SoftracedConfig lowMb = new SoftracedConfig();
+        lowMb.applyQualityPreset(SoftracedConfig.QualityPreset.LOW);
+        check(lowMb.memoryBudgetSectionCap() == 16 && new SoftracedConfig().memoryBudgetSectionCap() == 32, "memory budget derives queued-section caps (LOW 16, MEDIUM 32)");
+        check(lowMb.effectiveUploadBudgetBytes() == 32L * 1024L * 1024L, "staging upload budget is capped by memoryBudgetMb");
+        lowMb.ssboUploadBudgetKiB = 1024;
+        check(lowMb.effectiveUploadBudgetBytes() == 1024L * 1024L, "tighter ssboUploadBudgetKiB still wins");
+        check(SoftracedConfig.parse("{\"lightingScale\": 90}").lightingScale == 100 && SoftracedConfig.parse("{\"lightingScale\": 60}").lightingScale == 50, "lightingScale snaps to 50/75/100");
+
+        check(dev.softraced.core.SrStagingHandoff.fittingPrefix(new long[]{6_000_000L, 6_000_000L, 6_000_000L, 20_000_000L}, 16L * 1024L * 1024L) == 2,
+                "staging prefix keeps only payloads within the memory budget");
+        check(dev.softraced.core.SrStagingHandoff.fittingPrefix(new long[]{40_000_000L, 1_000L}, 16L * 1024L * 1024L) == 1,
+                "staging always keeps one oversized payload for forward progress");
+        check(dev.softraced.core.SrStagingHandoff.budgetReached(32L * 1024L * 1024L, 32L * 1024L * 1024L), "staging budget reached detection");
+
+        dev.softraced.core.SrEngine budgetEngine = new dev.softraced.core.SrEngine();
+        check(!budgetEngine.pendingQueueAtCapacity(new SoftracedConfig()), "empty pending queue is never at capacity");
 
         if (fails > 0) { System.out.println(fails + " config test(s) failed"); System.exit(1); }
         System.out.println("SoftracedConfigSelfTest passed");

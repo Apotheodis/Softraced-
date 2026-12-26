@@ -104,7 +104,7 @@ public final class SoftracedConfigScreen extends Screen {
         if (list == null) return;
         double scroll = list.getScrollAmount();
         list.clear();
-        List<Option> visible = model.visible(category, query, o -> Component.translatable(o.nameKey()).getString() + " " + Component.translatable(o.descriptionKey()).getString());
+        List<Option> visible = model.visible(category, query, o -> optionName(o).getString() + " " + optionDescription(o).getString());
         for (Option o : visible) list.add(list.new OptionEntry(o));
         list.setScrollAmount(scroll);
     }
@@ -169,8 +169,8 @@ public final class SoftracedConfigScreen extends Screen {
 
         private Component tooltip() {
             return Component.empty()
-                    .append(Component.translatable(option.nameKey()).withStyle(ChatFormatting.YELLOW)).append("\n")
-                    .append(Component.translatable(option.descriptionKey()).withStyle(ChatFormatting.GRAY)).append("\n")
+                    .append(optionName(option).copy().withStyle(ChatFormatting.YELLOW)).append("\n")
+                    .append(optionDescription(option).copy().withStyle(ChatFormatting.GRAY)).append("\n")
                     .append(Component.translatable("softraced.config.default", model.defaultText(option)).withStyle(ChatFormatting.DARK_GRAY))
                     .append(model.isPackControlled(option)
                             ? Component.literal("\n").append(Component.translatable("softraced.config.pack_controlled.tooltip").withStyle(ChatFormatting.GOLD))
@@ -186,7 +186,7 @@ public final class SoftracedConfigScreen extends Screen {
             valueButton.setX(valueX); valueButton.setY(y); valueButton.setWidth(valueW);
             resetButton.setX(resetX); resetButton.setY(y); resetButton.setWidth(resetW);
 
-            MutableComponent name = Component.translatable(option.nameKey());
+            MutableComponent name = optionName(option).copy();
             if (!model.isDefault(option)) name = name.withStyle(ChatFormatting.ITALIC);
             String label = font.plainSubstrByWidth(name.getString(), Math.max(10, valueX - left - 8));
             g.drawString(font, label, left + 4, top + (height - 8) / 2, model.isPackControlled(option) ? 0xA0A0A0 : 0xFFFFFF, false);
@@ -223,5 +223,36 @@ public final class SoftracedConfigScreen extends Screen {
             return List.of(valueButton, resetButton);
         }
     }
+    }
+
+    /** Literal labels for the Wave 8B quality-preset rows (no language-file dependency). */
+    static String literalName(String id) {
+        return switch (id) {
+            case "quality_preset" -> "Quality Preset";
+            case "lighting_scale" -> "Lighting Resolution Scale";
+            case "restir_preset" -> "ReSTIR Quality";
+            case "memory_budget" -> "Memory Budget (MB)";
+            default -> null;
+        };
+    }
+
+    static String literalDescription(String id) {
+        return switch (id) {
+            case "quality_preset" -> "Low: 50% lighting, BASIC ReSTIR, 1 worker, 32 MB. Medium: 75%, Balanced ReSTIR, auto workers, 64 MB. High: 100%, Photonics ReSTIR parity, 4 workers, 128 MB. Editing a coupled option switches to Custom.";
+            case "lighting_scale" -> "Lighting resolution targeted by the quality preset. Changing it switches the preset to Custom.";
+            case "restir_preset" -> "ReSTIR quality targeted by the preset: BASIC / Lightweight, Balanced ReSTIR, or Photonics ReSTIR parity.";
+            case "memory_budget" -> "Caps queued section snapshots and staged SSBO upload bytes (16-256 MB).";
+            default -> null;
+        };
+    }
+
+    static Component optionName(Option option) {
+        String literal = literalName(option.id);
+        return literal != null ? Component.literal(literal) : Component.translatable(option.nameKey());
+    }
+
+    static Component optionDescription(Option option) {
+        String literal = literalDescription(option.id);
+        return literal != null ? Component.literal(literal) : Component.translatable(option.descriptionKey());
     }
 }

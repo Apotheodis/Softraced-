@@ -20,7 +20,7 @@ import java.nio.file.StandardCopyOption;
  * Loader-independent (Gson + java.nio only) so it is unit-testable without Minecraft.
  */
 public final class SoftracedConfig {
-    public static final int SCHEMA_VERSION = 3;
+    public static final int SCHEMA_VERSION = 4;
     public static final String FILE_NAME = "softraced.json";
 
     // ---- General
@@ -47,6 +47,18 @@ public final class SoftracedConfig {
     // ---- GPU & Performance
     /** CPU preparation pool worker cap; 0 = automatic (cores - 2, clamped 1..4). */
     public int workerThreads = 0;
+    /**
+     * Performance quality preset: LOW, MEDIUM, HIGH or CUSTOM. Applying LOW/MEDIUM/HIGH rewrites the coupled fields
+     * ({@link #lightingScale}, {@link #restirPreset}, {@link #workerThreads}, {@link #memoryBudgetMb}) deterministically;
+     * editing any coupled field by hand switches the preset to CUSTOM without touching the other values.
+     */
+    public String qualityPreset = QualityPreset.MEDIUM.name();
+    /** Lighting resolution scale targeted by the quality preset: 50, 75 or 100 percent. */
+    public int lightingScale = 75;
+    /** ReSTIR quality targeted by the preset: 0 = BASIC/Lightweight, 1 = Balanced ReSTIR, 2 = Photonics ReSTIR parity. */
+    public int restirPreset = 1;
+    /** Memory budget in MiB for queued section snapshots and staged SSBO uploads; clamped to [16, 256]. */
+    public int memoryBudgetMb = 64;
     /** Minimum ticks between full/dirty voxel buffer uploads; 0 = follow the CPU performance mode. */
     public int uploadIntervalTicks = 0;
     /** Per-upload SSBO byte budget in KiB; 0 = unlimited. Buffers beyond the budget are deferred to the next upload. */
@@ -65,6 +77,74 @@ public final class SoftracedConfig {
     public boolean debugTelemetry = true;
     /** Allow the Iris 26.3 shader source-provider wrapper (in-memory GLSL compatibility transforms). */
     public boolean allowSourceProviderInjection = true;
+
+    public static final int MEMORY_BUDGET_MIN_MB = 16;
+    public static final int MEMORY_BUDGET_MAX_MB = 256;
+    /** Conservative retained-bytes estimate for one queued section (snapshot + worker capture copy + geometry scratch). */
+    public static final long ESTIMATED_QUEUED_SECTION_BYTES = 2L * 1024L * 1024L;
+
+    /** One-click performance quality presets. */
+    public enum QualityPreset {
+        LOW(50, 0, 1, 32), MEDIUM(75, 1, 0, 64), HIGH(100, 2, 4, 128), CUSTOM(-1, -1, -1, -1);
+        public final int lightingScale, restirPreset, workerThreads, memoryBudgetMb;
+        QualityPreset(int lightingScale, int restirPreset, int workerThreads, int memoryBudgetMb) {
+            this.lightingScale = lightingScale; this.restirPreset = restirPreset;
+            this.workerThreads = workerThreads; this.memoryBudgetMb = memoryBudgetMb;
+        }
+        public static QualityPreset parse(String name, QualityPreset fallback) {
+            if (name == null) return fallback;
+            try { return valueOf(name.trim().toUpperCase(java.util.Locale.ROOT)); }
+            catch (IllegalArgumentException e) { return fallback; }
+        }
+    }
+
+    public QualityPreset preset() { return QualityPreset.parse(qualityPreset, QualityPreset.CUSTOM); }
+
+    /** Applies LOW/MEDIUM/HIGH deterministically. CUSTOM only marks the preset and keeps every value. */
+    public void applyQualityPreset(QualityPreset preset) {
+        if (preset == null) return;
+        if (preset != QualityPreset.CUSTOM) {
+            lightingScale = preset.lightingScale;
+            restirPreset = preset.restirPreset;
+            workerThreads = preset.workerThreads;
+            memoryBudgetMb = preset.memoryBudgetMb;
+        }
+        qualityPreset = preset.name();
+    }
+
+    /** True when the coupled fields equal the values the given named preset writes. */
+    public boolean matchesPreset(QualityPreset preset) {
+        return preset != null && preset != QualityPreset.CUSTOM && lightingScale == preset.lightingScale
+                && restirPreset == preset.restirPreset && workerThreads == preset.workerThreads
+                && memoryBudgetMb == preset.memoryBudgetMb;
+    }
+
+    /** Call after a manual edit of a coupled field: a named preset that no longer matches becomes CUSTOM. */
+    public void noteCoupledEdit() {
+        QualityPreset p = preset();
+        if (p != QualityPreset.CUSTOM && !matchesPreset(p)) qualityPreset = QualityPreset.CUSTOM.name();
+    }
+
+    /** Next preset in the cycle LOW -> MEDIUM -> HIGH -> CUSTOM -> LOW. Selecting CUSTOM keeps current values. */
+    public QualityPreset nextQualityPreset(int direction) {
+        QualityPreset[] all = QualityPreset.values();
+        return all[Math.floorMod(preset().ordinal() + (direction < 0 ? -1 : 1), all.length)];
+    }
+
+    public long memoryBudgetBytes() { return (long) clamp(memoryBudgetMb, MEMORY_BUDGET_MIN_MB, MEMORY_BUDGET_MAX_MB) * 1024L * 1024L; }
+
+    /**
+     * Pending-section cap derived from the memory budget (budget / estimate), never below 1.
+     * Combined with the configured pending-snapshot limit by the engine.
+     */
+    public int memoryBudgetSectionCap() {
+        return (int) Math.max(1L, Math.min(Integer.MAX_VALUE, memoryBudgetBytes() / ESTIMATED_QUEUED_SECTION_BYTES));
+    }
+
+    /** Per-upload SSBO byte budget after applying the memory budget: staged uploads never exceed memoryBudgetMb. */
+    public long effectiveUploadBudgetBytes() {
+        return Math.min(ssboUploadBudgetBytes(), memoryBudgetBytes());
+    }
 
     private static volatile SoftracedConfig active = new SoftracedConfig();
     private static volatile boolean loaded;
@@ -100,6 +180,11 @@ public final class SoftracedConfig {
         uploadIntervalTicks = uploadIntervalTicks <= 0 ? 0 : clamp(uploadIntervalTicks, 1, 200);
         ssboUploadBudgetKiB = ssboUploadBudgetKiB <= 0 ? 0 : clamp(ssboUploadBudgetKiB, 64, 65536);
         telemetrySamplingInterval = clamp(telemetrySamplingInterval, 10, 600);
+        // Snap to the supported lighting scales (50 / 75 / 100), nearest value wins.
+        lightingScale = lightingScale <= 62 ? 50 : lightingScale <= 87 ? 75 : 100;
+        restirPreset = clamp(restirPreset, 0, 2);
+        memoryBudgetMb = clamp(memoryBudgetMb, MEMORY_BUDGET_MIN_MB, MEMORY_BUDGET_MAX_MB);
+        qualityPreset = preset().name();
     }
 
     private static int clamp(int v, int lo, int hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -113,6 +198,7 @@ public final class SoftracedConfig {
         c.deferSsboOutsideRenderPass = deferSsboOutsideRenderPass; c.telemetrySamplingInterval = telemetrySamplingInterval;
         c.irisBridgeStrictMode = irisBridgeStrictMode; c.logSsboUploads = logSsboUploads; c.debugTelemetry = debugTelemetry;
         c.allowSourceProviderInjection = allowSourceProviderInjection;
+        c.qualityPreset = qualityPreset; c.lightingScale = lightingScale; c.restirPreset = restirPreset; c.memoryBudgetMb = memoryBudgetMb;
         return c;
     }
 
@@ -159,6 +245,13 @@ public final class SoftracedConfig {
         catch (RuntimeException ex) { return def; }
     }
 
+    private static String string(JsonObject o, String key) {
+        try {
+            JsonElement e = o.get(key);
+            return e == null || e.isJsonNull() || !e.isJsonPrimitive() ? null : e.getAsString();
+        } catch (RuntimeException ex) { return null; }
+    }
+
     private static int integer(JsonObject o, String key, int def) {
         try { JsonElement e = o.get(key); return e == null || e.isJsonNull() ? def : e.getAsInt(); }
         catch (RuntimeException ex) { return def; }
@@ -186,7 +279,20 @@ public final class SoftracedConfig {
         c.logSsboUploads = bool(o, "logSsboUploads", c.logSsboUploads);
         c.debugTelemetry = bool(o, "debugTelemetry", c.debugTelemetry);
         c.allowSourceProviderInjection = bool(o, "allowSourceProviderInjection", c.allowSourceProviderInjection);
+        c.lightingScale = integer(o, "lightingScale", c.lightingScale);
+        c.restirPreset = integer(o, "restirPreset", c.restirPreset);
+        c.memoryBudgetMb = integer(o, "memoryBudgetMb", c.memoryBudgetMb);
+        // Backward compatibility: files without qualityPreset are classified from their coupled values.
+        String storedPreset = string(o, "qualityPreset");
         c.clamp();
+        if (storedPreset == null) {
+            c.qualityPreset = QualityPreset.CUSTOM.name();
+            for (QualityPreset p : new QualityPreset[]{QualityPreset.MEDIUM, QualityPreset.LOW, QualityPreset.HIGH})
+                if (c.matchesPreset(p)) { c.qualityPreset = p.name(); break; }
+        } else {
+            c.qualityPreset = QualityPreset.parse(storedPreset, QualityPreset.CUSTOM).name();
+            c.noteCoupledEdit();
+        }
         return c;
     }
 
@@ -210,6 +316,10 @@ public final class SoftracedConfig {
         o.addProperty("logSsboUploads", logSsboUploads);
         o.addProperty("debugTelemetry", debugTelemetry);
         o.addProperty("allowSourceProviderInjection", allowSourceProviderInjection);
+        o.addProperty("qualityPreset", preset().name());
+        o.addProperty("lightingScale", lightingScale);
+        o.addProperty("restirPreset", restirPreset);
+        o.addProperty("memoryBudgetMb", memoryBudgetMb);
     }
 
     /** Parses a whole softraced.json document; corrupt or non-object JSON falls back to defaults. */

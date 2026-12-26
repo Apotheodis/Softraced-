@@ -25,6 +25,74 @@ public final class SoftracedConfig {
     public static final int CPU_WORKERS_AUTO = 0;
     public static final int CPU_WORKERS_MAX = 8;
 
+    public static final int MEMORY_BUDGET_MIN_MB = 16;
+    public static final int MEMORY_BUDGET_MAX_MB = 256;
+
+    /** One-click performance quality presets. */
+    public enum QualityPreset {
+        LOW(50, 0, 1, 32), MEDIUM(75, 1, 0, 64), HIGH(100, 2, 4, 128), CUSTOM(-1, -1, -1, -1);
+        public final int lightingScale, restirPreset, workerThreads, memoryBudgetMb;
+        QualityPreset(int lightingScale, int restirPreset, int workerThreads, int memoryBudgetMb) {
+            this.lightingScale = lightingScale; this.restirPreset = restirPreset;
+            this.workerThreads = workerThreads; this.memoryBudgetMb = memoryBudgetMb;
+        }
+        public static QualityPreset parse(String name, QualityPreset fallback) {
+            if (name == null) return fallback;
+            try { return valueOf(name.trim().toUpperCase(java.util.Locale.ROOT)); }
+            catch (IllegalArgumentException e) { return fallback; }
+        }
+    }
+
+    public static QualityPreset presetOf(SrConfig c) { return QualityPreset.parse(c.qualityPreset, QualityPreset.CUSTOM); }
+
+    /** Applies LOW/MEDIUM/HIGH deterministically. CUSTOM only marks the preset and keeps every value. */
+    public static void applyQualityPreset(SrConfig c, QualityPreset preset) {
+        if (c == null || preset == null) return;
+        if (preset != QualityPreset.CUSTOM) {
+            c.lightingScale = preset.lightingScale;
+            c.restirPreset = preset.restirPreset;
+            c.cpuWorkers = preset.workerThreads;
+            c.memoryBudgetMb = preset.memoryBudgetMb;
+        }
+        c.qualityPreset = preset.name();
+    }
+
+    public static boolean matchesPreset(SrConfig c, QualityPreset preset) {
+        return preset != null && preset != QualityPreset.CUSTOM && c.lightingScale == preset.lightingScale
+                && c.restirPreset == preset.restirPreset && c.cpuWorkers == preset.workerThreads
+                && c.memoryBudgetMb == preset.memoryBudgetMb;
+    }
+
+    /** After a manual edit of a coupled field, a named preset that no longer matches becomes CUSTOM. */
+    public static void noteCoupledEdit(SrConfig c) {
+        QualityPreset p = presetOf(c);
+        if (p != QualityPreset.CUSTOM && !matchesPreset(c, p)) c.qualityPreset = QualityPreset.CUSTOM.name();
+    }
+
+    /**
+     * Load-time reconciliation. Files without {@code qualityPreset} are classified from their coupled values
+     * (defaults classify as MEDIUM); a stored named preset whose coupled values were edited by hand becomes CUSTOM.
+     */
+    public static void reconcileQualityPreset(SrConfig c, String stored) {
+        if (stored == null) {
+            c.qualityPreset = QualityPreset.CUSTOM.name();
+            for (QualityPreset p : new QualityPreset[]{QualityPreset.MEDIUM, QualityPreset.LOW, QualityPreset.HIGH})
+                if (matchesPreset(c, p)) { c.qualityPreset = p.name(); break; }
+        } else {
+            c.qualityPreset = QualityPreset.parse(stored, QualityPreset.CUSTOM).name();
+            noteCoupledEdit(c);
+        }
+    }
+
+    public static QualityPreset nextQualityPreset(SrConfig c, int direction) {
+        QualityPreset[] all = QualityPreset.values();
+        return all[Math.floorMod(presetOf(c).ordinal() + (direction < 0 ? -1 : 1), all.length)];
+    }
+
+    private static volatile int runtimeMemoryBudgetMb = 64;
+    /** Memory budget in bytes used by the Forge engine queue and upload staging (live value). */
+    public static long memoryBudgetBytes() { return (long) Math.max(MEMORY_BUDGET_MIN_MB, Math.min(MEMORY_BUDGET_MAX_MB, runtimeMemoryBudgetMb)) * 1024L * 1024L; }
+
     /** Engine settings plus the expanded runtime options. */
     public SrConfig engine;
     /** Top-level keys written by other tools/versions; written back unchanged. */
@@ -91,7 +159,7 @@ public final class SoftracedConfig {
             JsonElement v = clean.get(key);
             boolean ok;
             if (BOOLEAN_KEYS.contains(key)) ok = v.isJsonPrimitive() && v.getAsJsonPrimitive().isBoolean();
-            else if (key.equals("userLightsFile")) ok = v.isJsonPrimitive() && v.getAsJsonPrimitive().isString();
+            else if (key.equals("userLightsFile") || key.equals("qualityPreset")) ok = v.isJsonPrimitive() && v.getAsJsonPrimitive().isString();
             else if (key.equals("blockModels")) ok = v.isJsonObject();
             else ok = v.isJsonPrimitive() && v.getAsJsonPrimitive().isNumber();
             if (!ok) clean.remove(key);
@@ -106,7 +174,8 @@ public final class SoftracedConfig {
             "configVersion", "maxLightsPerChunk", "maxLights", "handheldLights", "wideWindow", "scanColumnsPerTick",
             "traceRadius", "perfMode", "settingsKey", "tintFoliage", "textureColors", "multiThread", "exportRadius",
             "userLightsFile", "blockModels", "enabled", "gpuProfiling", "verboseDiagnostics", "uploadIntervalTicks",
-            "lightReselectIntervalTicks", "cpuWorkers", "uploadLatencyDiagnostics", "cpuPoolDiagnostics");
+            "lightReselectIntervalTicks", "cpuWorkers", "uploadLatencyDiagnostics", "cpuPoolDiagnostics",
+            "qualityPreset", "lightingScale", "restirPreset", "memoryBudgetMb");
 
     private static final java.util.Set<String> BOOLEAN_KEYS = java.util.Set.of(
             "handheldLights", "wideWindow", "tintFoliage", "textureColors", "multiThread", "enabled", "gpuProfiling",
@@ -140,6 +209,7 @@ public final class SoftracedConfig {
         uploadDiagnosticsEnabled = engine.uploadLatencyDiagnostics;
         poolDiagnosticsEnabled = engine.cpuPoolDiagnostics;
         SrTaskPool.shared().setWorkerCount(engine.cpuWorkers == CPU_WORKERS_AUTO ? SrTaskPool.automaticWorkerCount() : engine.cpuWorkers);
+        runtimeMemoryBudgetMb = engine.memoryBudgetMb;
     }
 
     /** Reader helper for callers that feed SrEngine.setConfig. */

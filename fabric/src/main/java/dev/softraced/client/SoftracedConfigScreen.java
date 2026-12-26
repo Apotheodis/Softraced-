@@ -48,13 +48,39 @@ public final class SoftracedConfigScreen extends Screen {
 
     private static MutableComponent tr(String key, Object... args) { return Component.translatable(key, args); }
 
+    /** Literal labels for the Wave 8B quality-preset rows (no language-file dependency). */
+    private static final java.util.Map<String, String> LITERAL_NAMES = java.util.Map.of(
+            "qualityPreset", "Quality Preset",
+            "lightingScale", "Lighting Resolution Scale",
+            "restirPreset", "ReSTIR Quality",
+            "memoryBudgetMb", "Memory Budget (MB)");
+    private static final java.util.Map<String, String> LITERAL_TIPS = java.util.Map.of(
+            "qualityPreset", "Low: 50% lighting, BASIC ReSTIR, 1 worker, 32 MB. Medium: 75%, Balanced ReSTIR, auto workers, 64 MB. High: 100%, Photonics ReSTIR parity, 4 workers, 128 MB. Editing a coupled option switches to Custom.",
+            "lightingScale", "Lighting resolution targeted by the quality preset: 50%, 75% or 100%. Changing it switches the preset to Custom.",
+            "restirPreset", "ReSTIR quality targeted by the preset: BASIC / Lightweight, Balanced ReSTIR, or Photonics ReSTIR parity. Changing it switches the preset to Custom.",
+            "memoryBudgetMb", "Caps queued section snapshots and staged SSBO upload bytes (16-256 MB). Changing it switches the preset to Custom.");
+    private static final java.util.Map<String, String> LITERAL_VALUES = java.util.Map.of(
+            "quality.low", "Low", "quality.medium", "Medium", "quality.high", "High", "quality.custom", "Custom",
+            "scale.50", "50%", "scale.75", "75%", "scale.100", "100%",
+            "restir.basic", "BASIC / Lightweight", "restir.balanced", "Balanced ReSTIR", "restir.photonics", "Photonics Parity");
+
+    private static Component optionName(Option option) {
+        String literal = LITERAL_NAMES.get(option.id);
+        return literal != null ? Component.literal(literal) : tr("softraced.config.option." + option.id);
+    }
+
+    private static Component cycleLabel(String key) {
+        String literal = LITERAL_VALUES.get(key);
+        return literal != null ? Component.literal(literal) : tr("softraced.config." + key);
+    }
+
     private int listTop() { return 50; }
     private int listBottom() { return this.height - 46; }
     private int visibleRows() { return Math.max(1, (listBottom() - listTop()) / ROW_HEIGHT); }
 
     private List<Option> visible() {
-        return ConfigMenuModel.filter(category, query, o -> tr("softraced.config.option." + o.id).getString()
-                + " " + tr("softraced.config.tooltip." + o.id).getString());
+        return ConfigMenuModel.filter(category, query, o -> optionName(o).getString()
+                + " " + (LITERAL_TIPS.containsKey(o.id) ? LITERAL_TIPS.get(o.id) : tr("softraced.config.tooltip." + o.id).getString()));
     }
 
     @Override
@@ -102,7 +128,7 @@ public final class SoftracedConfigScreen extends Screen {
             int y = listTop() + i * ROW_HEIGHT;
             boolean locked = model.isPackControlled(option);
             StringWidget name = new StringWidget(contentLeft, y + 1, Math.max(20, controlX - contentLeft - 4), 18,
-                    tr("softraced.config.option." + option.id), this.font);
+                    optionName(option), this.font);
             name.setTooltip(Tooltip.create(tooltip(option, locked)));
             this.addRenderableWidget(name);
             addControl(option, controlX, y, controlW, locked);
@@ -180,7 +206,7 @@ public final class SoftracedConfigScreen extends Screen {
         int v = model.get(option);
         return switch (option.kind) {
             case TOGGLE -> tr(v != 0 ? "softraced.config.on" : "softraced.config.off");
-            case CYCLE -> tr("softraced.config." + option.cycleKeys()[Math.max(0, Math.min(option.cycleKeys().length - 1, v))]);
+            case CYCLE -> cycleLabel(option.cycleKeys()[Math.max(0, Math.min(option.cycleKeys().length - 1, v))]);
             case INT -> v == 0 && (option.id.equals("workerThreads") || option.id.equals("uploadIntervalTicks") || option.id.equals("lightReselectIntervalTicks"))
                     ? tr("softraced.config.auto")
                     : v == 0 && option.id.equals("ssboUploadBudgetKiB") ? tr("softraced.config.unlimited") : Component.literal(Integer.toString(v));
@@ -188,10 +214,10 @@ public final class SoftracedConfigScreen extends Screen {
     }
 
     private Component tooltip(Option option, boolean locked) {
-        MutableComponent tip = tr("softraced.config.tooltip." + option.id).copy();
+        MutableComponent tip = LITERAL_TIPS.containsKey(option.id) ? Component.literal(LITERAL_TIPS.get(option.id)) : tr("softraced.config.tooltip." + option.id).copy();
         String def = switch (option.kind) {
             case TOGGLE -> tr(option.defaultValue() != 0 ? "softraced.config.on" : "softraced.config.off").getString();
-            case CYCLE -> tr("softraced.config." + option.cycleKeys()[option.defaultValue()]).getString();
+            case CYCLE -> cycleLabel(option.cycleKeys()[option.defaultValue()]).getString();
             case INT -> Integer.toString(option.defaultValue());
         };
         tip.append("\n").append(tr("softraced.config.default", def));

@@ -93,6 +93,50 @@ public final class SoftracedConfigSelfTest {
                 walk.sorted((a, b) -> b.compareTo(a)).forEach(p -> { try { Files.deleteIfExists(p); } catch (Exception ignored) {} });
             }
         }
+
+        // ---- Wave 8B: quality presets, CUSTOM dirty tracking, JSON compatibility, memory budget
+        SrConfig nq = new SrConfig();
+        check(SoftracedConfig.presetOf(nq) == SoftracedConfig.QualityPreset.MEDIUM && nq.memoryBudgetMb == 64, "fresh config defaults to the MEDIUM preset");
+        SoftracedConfig.applyQualityPreset(nq, SoftracedConfig.QualityPreset.LOW);
+        check(nq.lightingScale == 50 && nq.restirPreset == 0 && nq.cpuWorkers == 1 && nq.memoryBudgetMb == 32, "LOW preset applies 0.50x scale, BASIC ReSTIR, 1 worker, 32 MB");
+        SoftracedConfig.applyQualityPreset(nq, SoftracedConfig.QualityPreset.HIGH);
+        check(nq.lightingScale == 100 && nq.restirPreset == 2 && nq.cpuWorkers == 4 && nq.memoryBudgetMb == 128, "HIGH preset applies 1.00x scale, Photonics ReSTIR, 4 workers, 128 MB");
+        SoftracedConfig.applyQualityPreset(nq, SoftracedConfig.QualityPreset.MEDIUM);
+        check(nq.lightingScale == 75 && nq.restirPreset == 1 && nq.cpuWorkers == 0 && nq.memoryBudgetMb == 64, "MEDIUM preset applies balanced values");
+        nq.memoryBudgetMb = 48;
+        SoftracedConfig.noteCoupledEdit(nq);
+        check(SoftracedConfig.presetOf(nq) == SoftracedConfig.QualityPreset.CUSTOM && nq.lightingScale == 75, "manual coupled edit switches to CUSTOM without clobbering values");
+        SoftracedConfig.applyQualityPreset(nq, SoftracedConfig.QualityPreset.CUSTOM);
+        check(nq.memoryBudgetMb == 48, "selecting CUSTOM keeps current values");
+        nq.clamp();
+        check(SoftracedConfig.presetOf(nq) == SoftracedConfig.QualityPreset.CUSTOM, "clamp preserves CUSTOM");
+        check(SoftracedConfig.presetOf(SoftracedConfig.parse(new java.io.StringReader("{\"configVersion\": 2, \"traceRadius\": 64}"))) == SoftracedConfig.QualityPreset.MEDIUM,
+                "config without qualityPreset and default values is MEDIUM");
+        SrConfig legacyWorkers = SoftracedConfig.parse(new java.io.StringReader("{\"configVersion\": 2, \"cpuWorkers\": 3}"));
+        check(SoftracedConfig.presetOf(legacyWorkers) == SoftracedConfig.QualityPreset.CUSTOM && legacyWorkers.cpuWorkers == 3, "config without qualityPreset and edited workers is CUSTOM");
+        SrConfig stalePreset = SoftracedConfig.parse(new java.io.StringReader("{\"qualityPreset\": \"LOW\", \"lightingScale\": 50, \"restirPreset\": 0, \"cpuWorkers\": 2, \"memoryBudgetMb\": 32}"));
+        check(SoftracedConfig.presetOf(stalePreset) == SoftracedConfig.QualityPreset.CUSTOM && stalePreset.cpuWorkers == 2, "stored preset with hand-edited coupled value loads as CUSTOM");
+        SrConfig lowSaved = new SrConfig();
+        SoftracedConfig.applyQualityPreset(lowSaved, SoftracedConfig.QualityPreset.LOW);
+        SrConfig lowLoaded = SoftracedConfig.parse(new java.io.StringReader(SoftracedConfig.toPrettyJson(lowSaved)));
+        check(SoftracedConfig.presetOf(lowLoaded) == SoftracedConfig.QualityPreset.LOW && lowLoaded.memoryBudgetMb == 32 && lowLoaded.lightingScale == 50 && lowLoaded.cpuWorkers == 1,
+                "LOW preset round-trips through softraced.json");
+        SrConfig copied = lowSaved.copy();
+        copied.copySettingsFrom(lowSaved);
+        check(copied.memoryBudgetMb == 32 && copied.qualityPreset.equals("LOW") && copied.cpuWorkers == 1, "copy and copySettingsFrom keep preset fields");
+        check(SoftracedConfig.parse(new java.io.StringReader("{\"memoryBudgetMb\": 4}")).memoryBudgetMb == 16, "memoryBudgetMb clamps to minimum 16");
+        check(SoftracedConfig.parse(new java.io.StringReader("{\"memoryBudgetMb\": 9999}")).memoryBudgetMb == 256, "memoryBudgetMb clamps to maximum 256");
+        check(SoftracedConfig.parse(new java.io.StringReader("{\"qualityPreset\": \"ULTRA\"}")).qualityPreset.equals("CUSTOM"), "unknown preset name falls back to CUSTOM");
+        SoftracedConfig.applyRuntime(lowSaved);
+        check(SoftracedConfig.memoryBudgetBytes() == 32L * 1024L * 1024L && SoftracedConfig.runtimeCpuWorkers() == 1, "runtime memory budget and worker cap follow the LOW preset");
+        check(lowSaved.memoryBudgetSectionCap() == 16, "LOW memory budget caps queued sections at 16");
+        SoftracedConfig.applyRuntime(new SrConfig());
+        check(SoftracedConfig.memoryBudgetBytes() == 64L * 1024L * 1024L, "runtime memory budget restored to MEDIUM");
+        check(dev.softraced.core.SrStagingHandoff.fittingPrefix(new long[]{6_000_000L, 6_000_000L, 6_000_000L, 20_000_000L}, 16L * 1024L * 1024L) == 2, "staging prefix keeps only payloads within the memory budget");
+        check(dev.softraced.core.SrStagingHandoff.fittingPrefix(new long[]{40_000_000L, 1_000L}, 16L * 1024L * 1024L) == 1, "staging always keeps one oversized payload for forward progress");
+        check(!new dev.softraced.core.SrEngine().pendingQueueAtCapacity(), "empty pending queue is never at capacity");
+        check(SoftracedConfig.nextQualityPreset(lowSaved, 1) == SoftracedConfig.QualityPreset.MEDIUM, "preset cycle LOW -> MEDIUM");
+
         if (fails != 0) {
             System.out.println(fails + " failure(s)");
             System.exit(1);
