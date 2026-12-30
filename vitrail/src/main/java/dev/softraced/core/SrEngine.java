@@ -740,8 +740,16 @@ public final class SrEngine {
     /** Heap bytes currently retained by queued section snapshots and pending captures. */
     public long pendingSnapshotBytes() {
         long bytes = (long) pendingCaptures.size() * ESTIMATED_PENDING_CAPTURE_BYTES;
-        for (ColumnSnapshot snapshot : pendingSnapshots) bytes += snapshot.estimatedRetainedBytes();
+        for (ColumnSnapshot snapshot : pendingSnapshots)
+            bytes = saturatingAddNonNegative(bytes, snapshot.estimatedRetainedBytes());
         return bytes;
+    }
+
+    /** Adds non-negative retained-byte estimates without allowing a signed-long wraparound. */
+    static long saturatingAddNonNegative(long left, long right) {
+        long a = Math.max(0L, left);
+        long b = Math.max(0L, right);
+        return b > Long.MAX_VALUE - a ? Long.MAX_VALUE : a + b;
     }
 
     /**

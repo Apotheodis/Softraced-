@@ -47,8 +47,9 @@ public final class SrStagingHandoff<T> {
         int kept = 0;
         for (long len : payloadBytes) {
             long size = Math.max(0L, len);
-            if (kept > 0 && used + size > budgetBytes) break;
-            used += size;
+            // Subtraction-based comparison avoids signed overflow when a payload is very large.
+            if (kept > 0 && (used >= budgetBytes || size > budgetBytes - used)) break;
+            used = size >= budgetBytes - used ? budgetBytes : used + size;
             kept++;
         }
         return kept;

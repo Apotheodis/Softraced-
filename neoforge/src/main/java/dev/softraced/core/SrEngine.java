@@ -478,6 +478,10 @@ public final class SrEngine {
     private boolean[] colHookDirty = new boolean[0];
     private int hookDirtyColumns;
     private long hookRescannedColumns;
+    private long hookOverflowFallbacks;
+
+    /** Number of hook notification bursts that overflowed the queue and fell back to the periodic sweep. */
+    public long hookOverflowFallbacks() { return hookOverflowFallbacks; }
 
     /** Number of column rescans triggered by Minecraft/Sodium dirty-section hooks. */
     public long hookRescannedColumns() { return hookRescannedColumns; }
@@ -491,10 +495,10 @@ public final class SrEngine {
         int cols = columns(), wcols = SrLayout.WINDOW_X / 8;
         if (colHookDirty.length != cols) { colHookDirty = new boolean[cols]; hookDirtyColumns = 0; }
         if (SrHookRouter.consumeOverflow()) {
-            for (int c = 0; c < cols; c++) colHookDirty[c] = true;
-            hookDirtyColumns = cols;
-            while (SrHookRouter.pollSection() != null) { /* overflow already covers every column */ }
-            return cols;
+            // Notification burst exceeded the bounded queue. Drop the queued remainder and rely on the
+            // periodic camera-priority sweep, so bursts can never starve distant columns.
+            while (SrHookRouter.pollSection() != null) { /* dropped: covered by the fallback sweep */ }
+            hookOverflowFallbacks++;
         }
         int ox = grid.originX(), oz = grid.originZ(), oy = grid.originY();
         int marked = 0;
@@ -724,8 +728,16 @@ public final class SrEngine {
     /** Heap bytes currently retained by queued section snapshots and pending captures. */
     public long pendingSnapshotBytes() {
         long bytes = (long) pendingCaptures.size() * ESTIMATED_PENDING_CAPTURE_BYTES;
-        for (ColumnSnapshot snapshot : pendingSnapshots) bytes += snapshot.estimatedRetainedBytes();
+        for (ColumnSnapshot snapshot : pendingSnapshots)
+            bytes = saturatingAddNonNegative(bytes, snapshot.estimatedRetainedBytes());
         return bytes;
+    }
+
+    /** Adds non-negative retained-byte estimates without allowing a signed-long wraparound. */
+    static long saturatingAddNonNegative(long left, long right) {
+        long a = Math.max(0L, left);
+        long b = Math.max(0L, right);
+        return b > Long.MAX_VALUE - a ? Long.MAX_VALUE : a + b;
     }
 
     /**
