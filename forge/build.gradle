@@ -1,8 +1,21 @@
+buildscript {
+    repositories {
+        maven { url = 'https://repo.spongepowered.org/repository/maven-public/' }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+    dependencies {
+        classpath 'org.spongepowered:mixingradle:0.7-SNAPSHOT'
+    }
+}
+
 plugins {
     id 'java'
     id 'eclipse'
     id 'net.minecraftforge.gradle' version '6.0.54'
 }
+
+apply plugin: 'org.spongepowered.mixin'
 
 version = mod_version
 group = 'dev.softraced'
@@ -44,51 +57,17 @@ tasks.named('processResources', ProcessResources).configure {
 
 tasks.named('jar', Jar).configure {
     manifest.attributes(['Specification-Title': mod_id, 'Implementation-Version': project.version, 'MixinConfigs': 'softraced.oculus.mixins.json'])
-    finalizedBy 'reobfJar'          // ForgeGradle 6: convert to the production (SRG) names
+    finalizedBy 'reobfJar'
 }
 
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 17 }
 
-// Generate the SRG refmap for Minecraft mixins (LevelRenderer / ClientChunkCache). Without it the production
-// (reobfuscated) Forge runtime cannot resolve official method names and the injections would silently miss.
-def softracedOfficialToSrg = layout.buildDirectory.file('refmap/official_to_srg.srg')
-tasks.register('softracedRefmapMappings') {
-    def out = softracedOfficialToSrg
-    def mappingProvider = { project.file("${project.gradle.gradleUserHomeDir}/caches/forge_gradle/minecraft_user_repo/de/oceanlabs/mcp/mcp_config/${minecraft_version}-20230612.114412/srg_to_official_${minecraft_version}.tsrg") }
-    outputs.file(out)
-    doLast {
-        def src = mappingProvider()
-        if (!src.exists()) {
-            src = fileTree(dir: "${project.gradle.gradleUserHomeDir}/caches/forge_gradle/minecraft_user_repo/de/oceanlabs/mcp/mcp_config", include: "**/srg_to_official_${minecraft_version}.tsrg").files.find { true }
-        }
-        if (src == null || !src.exists()) throw new GradleException('srg_to_official mappings not found for refmap generation')
-        def lines = []
-        def cls = null
-        src.eachLine { line ->
-            if (line.startsWith('tsrg2')) return
-            def parts = line.trim().split(' ')
-            if (!line.startsWith('\t')) { cls = parts[0] + ' ' + parts[1]; if (parts[0] != parts[1]) lines << 'CL: ' + parts[1] + ' ' + parts[0]; return }
-            if (parts[0].startsWith('(')) return
-            def c = cls.split(' ')
-            if (parts.length == 2) { lines << 'FD: ' + c[1] + '/' + parts[1] + ' ' + c[0] + '/' + parts[0]; return }
-            if (parts.length >= 3) { lines << 'MD: ' + c[1] + '/' + parts[2] + ' ' + parts[1] + ' ' + c[0] + '/' + parts[0] + ' ' + parts[1] }
-        }
-        def f = out.get().asFile
-        f.parentFile.mkdirs()
-        f.text = lines.join(System.lineSeparator())
-    }
-}
-tasks.named('compileJava', JavaCompile).configure {
-    dependsOn 'softracedRefmapMappings'
-    options.compilerArgs += [
-        '-AreobfSrgFile=' + softracedOfficialToSrg.get().asFile.absolutePath,
-        '-AoutRefMapFile=' + layout.buildDirectory.file('refmap/softraced.refmap.json').get().asFile.absolutePath,
-        '-AdefaultObfuscationEnv=searge'
-    ]
-}
-tasks.named('processResources', ProcessResources).configure {
-    dependsOn 'compileJava'
-    from(layout.buildDirectory.file('refmap/softraced.refmap.json'))
+// Let MixinGradle obtain the ForgeGradle mappings and configure the annotation
+// processor/refmap wiring. This avoids depending on an internal MCP cache path.
+mixin {
+    add sourceSets.main, "softraced.refmap.json"
+    config "softraced.oculus.mixins.json"
+    defaultObfuscationEnv "searge"
 }
 
 // Plain-main tests (no JUnit): ./gradlew selfTest (includes bundled light definitions)
@@ -104,7 +83,6 @@ tasks.register('selfTest') {
     dependsOn 'selfForgeHooksSelfTest', 'selfForgeMtModdedSelfTest', 'selfSoftracedConfigSelfTest', 'selfCoreSelfTest', 'selfFeatureSelfTest', 'selfPackSelfTest', 'selfRestirReference', 'selfRestirGiReference', 'selfTemporalFilterReference', 'selfTemporalMomentReference', 'selfProposalSamplingReference', 'selfReceiverProposalReference', 'selfGpuPassProfilerReference', 'selfOculusGpuProfilerReference', 'selfOculusShaderSourceRewriterReference'
 }
 tasks.named('selfPackSelfTest') { args '../pack/shaders/softraced_lights.json' }
-
 
 // Repeatable CPU-side benchmark comparing full SSBO repacks/copies with dirty-range updates.
 // Copy timings are a direct-buffer simulation, not graphics-driver or GPU timings.
