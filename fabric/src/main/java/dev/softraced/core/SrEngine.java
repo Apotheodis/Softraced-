@@ -740,8 +740,16 @@ public final class SrEngine {
     /** Heap bytes currently retained by queued section snapshots and pending captures. */
     public long pendingSnapshotBytes() {
         long bytes = (long) pendingCaptures.size() * ESTIMATED_PENDING_CAPTURE_BYTES;
-        for (ColumnSnapshot snapshot : pendingSnapshots) bytes += snapshot.estimatedRetainedBytes();
+        for (ColumnSnapshot snapshot : pendingSnapshots)
+            bytes = saturatingAddNonNegative(bytes, snapshot.estimatedRetainedBytes());
         return bytes;
+    }
+
+    /** Adds non-negative retained-byte estimates without allowing a signed-long wraparound. */
+    static long saturatingAddNonNegative(long left, long right) {
+        long a = Math.max(0L, left);
+        long b = Math.max(0L, right);
+        return b > Long.MAX_VALUE - a ? Long.MAX_VALUE : a + b;
     }
 
     /**
@@ -755,7 +763,17 @@ public final class SrEngine {
         if (count == 0) return false;
         long budget = ext.memoryBudgetBytes();
         long queued = pendingSnapshotBytes();
-        return queued >= budget || queued + ESTIMATED_PENDING_CAPTURE_BYTES > budget && count >= ext.memoryBudgetSectionCap();
+        return wouldExceedPendingSnapshotBudget(queued, ESTIMATED_PENDING_CAPTURE_BYTES, budget);
+    }
+
+    /**
+     * Returns true when admitting one more capture would exceed the retained-memory budget.
+     * The empty-queue exception is handled by pendingQueueAtCapacity so one section can always progress.
+     */
+    static boolean wouldExceedPendingSnapshotBudget(long queuedBytes, long nextBytes, long budgetBytes) {
+        if (budgetBytes <= 0L) return false;
+        long queued = Math.max(0L, queuedBytes);
+        return queued >= budgetBytes || Math.max(0L, nextBytes) > budgetBytes - queued;
     }
 
     /** True after a detached section-palette snapshot has been built by the CPU worker pool. */

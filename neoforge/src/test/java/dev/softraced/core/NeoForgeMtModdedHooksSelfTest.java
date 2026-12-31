@@ -238,7 +238,8 @@ public final class NeoForgeMtModdedHooksSelfTest {
         SrHookRouter.resetForTest();
         for (int i = 0; i < 9000; i++) SrHookRouter.sectionDirty(SrHookRouter.Source.SODIUM_REBUILD, i, 0, 0);
         check(SrHookRouter.queuedSections() <= 8192, "hook queue stays bounded under a rebuild burst (" + SrHookRouter.queuedSections() + ")");
-        check(engine.applyHookDirtySections() > 0, "queue overflow falls back to marking columns for a priority refresh");
+        check(engine.applyHookDirtySections() == 0 && engine.hookOverflowFallbacks() == 1,
+                "queue overflow drops the backlog and falls back to the periodic sweep");
         SrHookRouter.resetForTest();
     }
 

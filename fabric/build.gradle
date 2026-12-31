@@ -28,8 +28,8 @@ def mcVersion = target12111 ? '1.21.11' : (target262 ? '26.2' : (target2641 ? '2
 def loaderVersion = target12111 ? project.target12111_loader_version : (target262 ? project.target262_loader_version : (target2641 ? project.target2641_loader_version : project.loader_version))
 def fabricApiVersion = target12111 ? project.target12111_fabric_api_version : (target262 ? project.target262_fabric_api_version : (target2641 ? project.target2641_fabric_api_version : project.fabric_api_version))
 def javaVersion = target12111 ? project.target12111_java_version as int : 25
-def irisJar = target12111 ? 'libs/iris-fabric-1.10.8+mc1.21.11.jar' : (target262 ? 'libs/iris-fabric-1.11.4_mc26.2.jar' : (target2641 ? 'libs/iris-fabric-1.12.5_mc26.4.1.jar' : 'libs/iris-fabric-1.12.3_mc26.3.jar'))
-def modMenuJar = target12111 ? 'libs/modmenu-12111.jar' : (target262 ? 'libs/modmenu-20.0.5.jar' : (target2641 ? 'libs/modmenu-22.0.0-rc.3.jar' : 'libs/modmenu-21.0.3.jar'))
+def irisJar = target12111 ? 'libs/iris-fabric-1.10.8+mc1.21.11.jar' : (target262 ? 'libs/iris-fabric-1.11.4_mc26.2.jar' : (target2641 ? 'libs/iris-fabric-1.12.5+mc26.4.1.jar' : 'libs/iris-fabric-1.12.3_mc26.3.jar'))
+def modMenuJar = target12111 ? 'libs/modmenu-12111.jar' : (target262 ? 'libs/modmenu-20.0.5.jar' : (target2641 ? 'libs/modmenu-26.4.1.jar' : 'libs/modmenu-21.0.3.jar'))
 
 loom {
     if (mcVersion.startsWith('26.')) {
