@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 3772)
+Total output lines: 98
+
 # Changelog
 
 All notable changes to **Softraced** are documented in this file.
@@ -8,11 +11,9 @@ All notable changes to **Softraced** are documented in this file.
 - **Configurable voxel water optics:** voxel water-interface Fresnel and Snell refraction now follow the shaderpack's existing `WATER_REFRACT_IOR` setting. Integrations without that setting retain the 1.333 fallback; per-fluid IORs and hardware visual validation remain open.
 - **CPU worker availability:** the bounded CPU pool keeps its configured worker set warm after first use, avoiding repeated worker creation during sustained active shaderpack sessions. Existing lifecycle gates still prevent scanning or upload work when integration is inactive or lighting mode is off.
 - **World-space reflection coverage:** the bounded Softraced voxel-reflection path now runs in the bundled Overworld, Nether, and End shader passes. Existing screen-space/sky fallbacks remain active for misses and when Softraced lighting is off; Nether voxel hits receive Nether fog.
-- **Repository reconciliation:** merged the GitLab `main` CI/build fixes into GitHub `main` (loader-specific Sodium selectors, jq-compatible version matching, Fabric JAR naming, Forge MixinGradle refmap delegation, and retained-byte snapshot budgeting), while keeping GitHub PR #1's four-loader overflow fixes and NeoForge hook-burst fallback.
 - **Snapshot budget port:** Forge, NeoForge, and Vitrail now enforce the retained-byte snapshot budget helper (`wouldExceedPendingSnapshotBudget`) and cover it in their `CoreSelfTest` suites, matching Fabric. Admission uses subtraction-based comparisons to avoid signed-long overflow while retaining the empty-queue forward-progress exception.
 - **Transmittance lookup reuse:** canonical and loader shader copies reuse the current voxel's brick slot, kind, and palette when checking water absorption, avoiding duplicate metadata-buffer lookups in each allocated-voxel step. Device profiling is still needed to quantify any GPU-time change.
 - **GitHub Actions target parity:** the build workflow now builds, self-tests, and packages all eight loader targets (adds NeoForge 26.1.2, Fabric 26.4.1, and Fabric 26.2 Iris), verifies all eight JARs, and requires all eight artifacts in the release job.
-- **Derivative archive:** restored `Derivative-26.5-Softraced-Standalone-0.10.1 (2).zip` because the shaderpack-tool workflow and compatibility-engine tests read it; the duplicate `(1).zip` variant remains removed.
 - **Docs:** corrected the README shaderpack verification count to 21/24 and refreshed the ROADMAP validation-evidence section.
 
 ## [0.9.0] - 2026-12-26
@@ -35,32 +36,7 @@ All notable changes to **Softraced** are documented in this file.
 ## [0.10.4] - 2026-12-25
 
 ### Added (Wave 8C: Preset Shader-Option Sync)
-- **Preset -> Shaderpack Sync (Fabric, Forge, NeoForge, Vitrail):** saving settings now mirrors the quality preset into the active shader pack's Iris/Oculus/Vitrail option file (shaderpacks/<pack>.txt) through the loader-independent ShaderOptionSync helper: restirPreset=0 writes SR_LIGHTING_MODE=1 (BASIC), restirPreset=1 writes SR_LIGHTING_MODE=2 + SR_RESTIR_PRESET=1, restirPreset=2 writes SR_LIGHTING_MODE=2 + SR_RESTIR_PRESET=2, and lightingScale (50/75/100) writes SR_LIGHTING_SCALE. Only those keys change; every other option, comment, and line ending is preserved. The write is atomic and idempotent, creates the options file when the pack has none, and fails open when no pack is active or the file is read-only. Changes apply on the next shader reload or pack load. Covered by new deterministic checks in all 4 loader SoftracedConfigSelfTest suites.
-- **Docs:** ROADMAP.md checks off the Wave 8A temporal/binding items and the Wave 8B memory-budget and quality-preset items; docs/CONFIGURATION.md documents the preset sync.
-
-### Added (Wave 8B, !34: Quality Presets & Memory Budget)
-- LOW (0.50x, BASIC, 1 worker, 32 MiB), MEDIUM (0.75x, Balanced ReSTIR, automatic workers, 64 MiB), HIGH (1.00x, Photonics ReSTIR parity, 4 workers, 128 MiB), and CUSTOM presets in SoftracedConfig and the settings screen on all 4 loaders; manual edits of a coupled field switch to CUSTOM.
-- memoryBudgetMb ([16, 256] MiB) backpressure for queued section snapshots and staged SSBO uploads in SrEngine / SrStagingHandoff.
-
-### Added (Wave 8A, !33: Temporal Filtering, Disocclusion & Bindings)
-- Adaptive disocclusion recovery in Softraced_restir_b.comp and Softraced_restir_gi.comp (wider, normal-edge-clamped spatial search with stratified ring taps), srMotionHistoryConfidence motion-weighted history reuse with a camera-cut guard, NaN/Inf/sky-safe depth and normal validity checks, and packed world-normal reuse from sr_res_image.
-- image.sr_gres_image gated to ReSTIR mode: BASIC/Mobile uses 8 Softraced images, ReSTIR 15-16. All 4 packkit/ directories synced.
-
-### Added (Wave 7B, !32: Shaderpack Matrix)
-- 12 additional shaderpacks headless-verified (21/24 total). Compatibility engine rewrites gbuffers_line #version from compatibility to core, leaving already-integrated Derivative archives untouched.
-
-### Added (Wave 7A, !31: Lighting & GPU Performance)
-- Lighting A-E upgrades: saturation-preserving coloured bounce, power-weighted emissive RIS, secondary-origin leak guards, gradient-adaptive ReSTIR spatial radius, Beer-Lambert coloured glass and shadows, underwater caustics, and volumetric fog-light.
-
-### Added
-- **Six Verified Loader Targets:**
-  - **Fabric** `1.21.11`, `26.3`, and `26.4.1` (`-Ptarget12111=true`, default, `-Ptarget2641=true`)
-  - **NeoForge** `1.21.1` and `26.1.2` (default, `-Ptarget2612=true`)
-  - **Forge** `1.20.1` (Oculus + Embeddium)
-- **Adjustable Lower-Resolution Lighting + Bilateral Upscaler (Active by Default):**
-  - `SR_LOW_RES_LIGHTING` (enabled by default) and `SR_LIGHTING_SCALE` (`50%` Half-Res, `75%` Balanced default, `100%` Native Full-Res) scaling all 11 Softraced compute dispatches (`workGroupsRender`) and upscaling via `/softraced/sr_upscale.glsl` (2×2 depth/normal bilateral upsampler + 3×3 silhouette pinhole fallback across Overworld, Nether, and End).
-- **Photonics-Level Lighting Upgrades (A–E):**
-  - SVGF variance-guided temporal clamping (`Softraced_filter.comp`), early-out emissive distance culling (`sr_lighting.glsl`), opt-in `SR_GI_SKY_OCCLUSION` + clamped multi-bounce albedo energy conservation, soft contact-shadow GI AO refinement (`world0/deferred5.fsh`), and roughness-aware blocklight Fresnel specular/sheen (`BlockLighting.glsl`).
+- **Preset -> Shaderpack Sync (Fabric, Forge, NeoForge, Vitrail):** saving settings now mirrors the quality preset into the active shader pack's Iris/Oculus/Vitrail option file (shaderpacks/<pack>.txt) through the loader-independent ShaderOptionSync helper: restirPreset=0 writes SR_LIGHTING_MODE=1 (BASIC), restirPreset=1 writes SR_LIGHTING_MODE=2 + SR_…772 tokens truncated…ssive distance culling (`sr_lighting.glsl`), opt-in `SR_GI_SKY_OCCLUSION` + clamped multi-bounce albedo energy conservation, soft contact-shadow GI AO refinement (`world0/deferred5.fsh`), and roughness-aware blocklight Fresnel specular/sheen (`BlockLighting.glsl`).
   - Opt-in `SR_RESTIR_PRESET` (Mobile / Low-VRAM & Photonics Parity) with conditional `sr_spatial_res` allocation (`-31.64 MiB` at 1080p for 1-round / Mobile presets).
 - **Multi-Threading v2 + Modded Dimensions & Emissive Blocks (All 3 Loaders):**
   - Lock-free `SrStagingHandoff`, zero-allocation per-thread scratch in `SrTaskPool`, core/mobile-aware worker capping, camera-distance prioritized `SrSectionPriority`, dynamic `SrDimensionProfile` (`minY`/`maxY`/sky/ceiling), and dynamic `SrEmissiveColor` via `BlockState.getLightEmission` + baked sprite color × `BlockColors` tinting.
