@@ -52,7 +52,9 @@ public final class SrTaskPool implements AutoCloseable {
                     }
                     task.run();
                 });
-        executor.allowCoreThreadTimeOut(true);
+        // Keep the bounded worker set warm while Softraced is active. The pool itself
+        // is process-scoped, and loader lifecycle gates task submission when no
+        // compatible shaderpack is active, so idle workers do not perform work.
     }
 
     private static int defaultWorkerCount() {

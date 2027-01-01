@@ -26,8 +26,9 @@ Softraced is an independent project. It is **not affiliated with, endorsed by, o
 ## Highlights
 
 - **ReSTIR Direct Lighting + ReSTIR GI.** Temporal/spatial ReSTIR direct lighting and ReSTIR GI with world-space hit history, receiver depth/normal validation, and material/albedo-aware temporal, spatial, and disocclusion reuse. The GI integrand is currently one-bounce diffuse; opt-in `SR_GI_SKY_OCCLUSION` adds clamped multi-bounce albedo energy conservation.
+- **Voxel World-Space Reflections.** Reflective materials in the Overworld, Nether, and End can trace against Softraced's uploaded voxel grid, with bounded ray distance and each dimension's existing screen-space/sky fallback. Nether voxel hits receive Nether fog. No extra image binding is required; physical-GPU image quality and cost still need validation.
 - **Adjustable Lower-Resolution Lighting + Bilateral Upscaler (active by default).** `SR_LOW_RES_LIGHTING` with `SR_LIGHTING_SCALE` at `50%` / `75%` (Balanced, default) / `100%`, scaling all 11 Softraced compute dispatches and reconstructing full resolution with the depth- and normal-aware bilateral upscaler `sr_upscale.glsl` plus a 3×3 silhouette pinhole fallback.
-- **Multi-Threading v2.** Lock-free `SrStagingHandoff`, zero-allocation per-thread scratch in `SrTaskPool`, core/mobile-aware worker caps, and camera-distance prioritized dirty sections (`SrSectionPriority`).
+- **Multi-Threading v2.** Lock-free `SrStagingHandoff`, zero-allocation per-thread scratch in `SrTaskPool`, core/mobile-aware worker caps, parallel cache-local scans for disjoint aligned voxel columns, and camera-distance prioritized dirty sections (`SrSectionPriority`).
 - **Guarded Photonics-Style Hooks.** Bytecode-only Mixin plugins (never `Class.forName`) route Minecraft `LevelRenderer` / `ClientChunkCache`, Sodium / Embeddium `RenderSectionManager.scheduleRebuild`, and Iris / Oculus pipeline lifecycle events through the lock-free `SrHookRouter`.
 - **Modded Dimensions & Emissive Blocks.** Dynamic `SrDimensionProfile` (build height, sky, ceiling) and dynamic `SrEmissiveColor` sampling from `BlockState.getLightEmission`, baked sprite colour, and `BlockColors` tint.
 - **Jade-Style In-Game Settings Menu.** Live-searchable, categorized `SoftracedConfigScreen` (key `K`, `/softraced settings`) with atomic `config/softraced.json`; reachable from Fabric Mod Menu and from the Forge / NeoForge Mods screen, including Better ModList.
@@ -129,7 +130,7 @@ Light definitions use the native Softraced format in `shaders/softraced_lights.j
 - Wave 6 headless runs passed for Fabric 1.21.11, 26.3, 26.4.1, NeoForge 1.21.1, 26.1.2, and Forge 1.20.1 with the dirty-section hooks active and 7 SSBOs (8,220,720 bytes) uploaded.
 - Fabric 26.2 headless runs (!29) passed for both Vitrail 0.13.0-beta (Vulkan llvmpipe) and Iris 1.11.4 (OpenGL) with Sodium 0.9.2, shaderpack integration detected, dirty-section hooks active, and 7 SSBOs (8,220,720 bytes) uploaded.
 - The NeoForge immutable-SSBO fix reduced `GL_INVALID_OPERATION` log lines from 134 to 0 on 1.21.1 and from 101 to 0 on 26.1.2.
-- Shaderpack compatibility: 9 of 24 matrix targets are headless-runtime verified; 0 of 24 have physical-GPU visual verification ([docs/COMPATIBILITY_MATRIX.md](docs/COMPATIBILITY_MATRIX.md)).
+- Shaderpack compatibility: 21 of 24 matrix targets are headless verified; 0 of 24 have physical-GPU visual verification ([docs/COMPATIBILITY_MATRIX.md](docs/COMPATIBILITY_MATRIX.md)).
 - Not verified: rendered image quality, frame times on physical desktop GPUs, mobile launchers and MobileGL/MobileGlues renderers, and interactive clicking through the settings GUI.
 
 ## Documentation

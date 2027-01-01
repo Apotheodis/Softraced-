@@ -161,6 +161,7 @@ public final class SrConfig {
 
     public long memoryBudgetBytes() { return (long) Math.max(16, Math.min(256, memoryBudgetMb)) * 1024L * 1024L; }
 
+    /** Derived section-count estimate; the engine applies retained-byte backpressure directly. */
     public int memoryBudgetSectionCap() { return (int) Math.max(1L, memoryBudgetBytes() / (2L * 1024L * 1024L)); }
 
     // ---- values actually used by the engine/uploaders (performance mode applied)

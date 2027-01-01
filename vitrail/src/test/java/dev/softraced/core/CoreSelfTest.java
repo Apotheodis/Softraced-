@@ -1,970 +1,1 @@
-package dev.softraced.core;
-
-/** Plain-main harness (no JUnit needed): java -cp out dev.softraced.core.CoreSelfTest */
-public final class CoreSelfTest {
-    static int fails = 0;
-    static void check(boolean c, String what) { if (!c) { fails++; System.out.println("FAIL: " + what); } else System.out.println("ok:   " + what); }
-
-    public static void main(String[] a) {
-        VoxelGrid g = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-        g.set(10, 5, 10, 1, true);
-        check(g.isSolid(10, 5, 10), "set/isSolid");
-        check(!g.isSolid(11, 5, 10), "neighbour empty");
-        g.set(10, 5, 10, 0, false);
-        check(!g.isSolid(10, 5, 10), "clear voxel");
-
-        VoxelGrid shifted = new VoxelGrid(16, 8, 16, 8);
-        shifted.setOrigin(0, 0, 0);
-        shifted.set(2, 2, 2, 17, true);
-        shifted.set(10, 2, 2, 29, true);
-        shifted.shiftOrigin(8, 0, 0);
-        check(shifted.isSolid(10, 2, 2) && shifted.blockId(10, 2, 2) == 29, "window shift retains overlapping brick data");
-        check(!shifted.contains(2, 2, 2), "window shift drops cells outside the new bounds");
-        shifted.shiftOrigin(16, 0, 0);
-        check(!shifted.isSolid(10, 2, 2), "second window shift drops old non-overlapping data");
-        check(shifted.set(18, 2, 2, 31, true) && shifted.blockId(18, 2, 2) == 31, "shifted grid safely reuses released brick slots");
-
-        VoxelGrid dirtyGrid = new VoxelGrid(8, 8, 8, 4);
-        long brickVersion = dirtyGrid.brickIndexVersion();
-        long occupancyVersion = dirtyGrid.occupancyVersion();
-        long idVersion = dirtyGrid.blockIdVersion();
-        dirtyGrid.setKind(1, 1, 1, 7, VoxelGrid.OPAQUE);
-        check(dirtyGrid.brickIndexVersion() > brickVersion
-                && dirtyGrid.occupancyVersion() > occupancyVersion
-                && dirtyGrid.blockIdVersion() > idVersion,
-                "first voxel in a brick dirties index, occupancy and block-id SSBOs");
-        brickVersion = dirtyGrid.brickIndexVersion();
-        dirtyGrid.setKind(2, 1, 1, 8, VoxelGrid.OPAQUE);
-        check(dirtyGrid.brickIndexVersion() == brickVersion
-                && dirtyGrid.occupancyVersion() > occupancyVersion,
-                "additional voxel in an allocated brick does not dirty brick-index SSBO");
-        long stableOccupancy = dirtyGrid.occupancyVersion();
-        long priorIdVersion = dirtyGrid.blockIdVersion();
-        dirtyGrid.setKind(2, 1, 1, 9, VoxelGrid.OPAQUE);
-        check(dirtyGrid.occupancyVersion() == stableOccupancy
-                && dirtyGrid.blockIdVersion() > priorIdVersion,
-                "block-id-only edits do not dirty occupancy SSBO");
-        dirtyGrid.setKind(1, 1, 1, 0, VoxelGrid.AIR);
-        check(dirtyGrid.brickIndexVersion() == brickVersion,
-                "removing a voxel from a non-empty brick does not dirty brick-index SSBO");
-        dirtyGrid.setKind(2, 1, 1, 0, VoxelGrid.AIR);
-        check(dirtyGrid.brickIndexVersion() > brickVersion,
-                "removing the final voxel dirties brick-index SSBO");
-        long clearOccupancyVersion = dirtyGrid.occupancyVersion();
-        dirtyGrid.clear();
-        check(dirtyGrid.occupancyVersion() > clearOccupancyVersion
-                && dirtyGrid.blockIdVersion() > idVersion,
-                "grid clear invalidates voxel payload versions");
-
-        VoxelGrid recycledGrid = new VoxelGrid(16, 8, 8, 1);
-        recycledGrid.setKind(1, 1, 1, 23, VoxelGrid.OPAQUE);
-        recycledGrid.setKind(1, 1, 1, 0, VoxelGrid.AIR);
-        long recycledIdVersion = recycledGrid.blockIdVersion();
-        recycledGrid.setKind(9, 1, 1, 0, VoxelGrid.OPAQUE);
-        check(recycledGrid.blockIdVersion() > recycledIdVersion,
-                "recycled slot clears stale GPU block IDs even when the replacement ID is zero");
-
-        VoxelGrid rangeGrid = new VoxelGrid(16, 8, 8, 4);
-        rangeGrid.setKind(1, 1, 1, 31, VoxelGrid.OPAQUE);
-        rangeGrid.setKind(9, 1, 1, 32, VoxelGrid.OPAQUE);
-        int[] brickRange = rangeGrid.consumeBrickIndexDirtyRange();
-        int[] occupancyRange = rangeGrid.consumeOccupancyDirtyRange();
-        int[] idRange = rangeGrid.consumeBlockIdDirtyRange();
-        check(brickRange[0] == 0 && brickRange[1] == 2
-                && occupancyRange[0] == 0 && occupancyRange[1] == 2
-                && idRange[0] == 0 && idRange[1] == 2,
-                "dirty voxel data coalesces adjacent brick/slot edits into bounded ranges");
-        java.nio.ByteBuffer packedBrickRange = GpuPacker.brickIndexRange(rangeGrid, brickRange[0], 2);
-        java.nio.ByteBuffer packedOccupancyRange = GpuPacker.occupancyRange(rangeGrid, occupancyRange[0], 2);
-        java.nio.ByteBuffer packedIdRange = GpuPacker.blockIdsRange(rangeGrid, idRange[0], 2);
-        check(packedBrickRange.remaining() == 2 * Integer.BYTES
-                && packedBrickRange.asIntBuffer().get(0) == rangeGrid.brickIndexData()[0]
-                && packedBrickRange.asIntBuffer().get(1) == rangeGrid.brickIndexData()[1],
-                "brick-index range packer preserves cell order and exact byte length");
-        check(packedOccupancyRange.remaining() == 2 * SrLayout.OCC_UINTS_PER_SLOT * Integer.BYTES
-                && packedOccupancyRange.asIntBuffer().get(0) == rangeGrid.occupancyData()[0],
-                "occupancy range packer preserves complete slot records");
-        check(packedIdRange.remaining() == 2 * VoxelGrid.BRICK_VOXELS * Short.BYTES
-                && packedIdRange.asShortBuffer().get(0) == rangeGrid.blockIdData()[0],
-                "block-ID range packer preserves complete u16 slot records");
-        rangeGrid.clear();
-        int[] clearBrickRange = rangeGrid.consumeBrickIndexDirtyRange();
-        int[] clearOccupancyRange = rangeGrid.consumeOccupancyDirtyRange();
-        int[] clearIdRange = rangeGrid.consumeBlockIdDirtyRange();
-        check(clearBrickRange[0] == 0 && clearBrickRange[1] == 2
-                && clearOccupancyRange[0] == 0 && clearOccupancyRange[1] == 2
-                && clearIdRange[0] == 0 && clearIdRange[1] == 2,
-                "grid clear marks all previously allocated index and slot payloads dirty");
-
-        VoxelGrid shiftRangeGrid = new VoxelGrid(16, 8, 8, 4);
-        shiftRangeGrid.setKind(1, 1, 1, 41, VoxelGrid.OPAQUE);
-        shiftRangeGrid.consumeBrickIndexDirtyRange();
-        shiftRangeGrid.consumeOccupancyDirtyRange();
-        shiftRangeGrid.consumeBlockIdDirtyRange();
-        long shiftOccupancyVersion = shiftRangeGrid.occupancyVersion();
-        long shiftIdVersion = shiftRangeGrid.blockIdVersion();
-        shiftRangeGrid.shiftOrigin(8, 0, 0);
-        int[] shiftIndexRange = shiftRangeGrid.consumeBrickIndexDirtyRange();
-        int[] shiftOccupancyRange = shiftRangeGrid.consumeOccupancyDirtyRange();
-        int[] shiftIdRange = shiftRangeGrid.consumeBlockIdDirtyRange();
-        check(shiftIndexRange[0] == 0 && shiftIndexRange[1] == 2
-                && shiftOccupancyRange[1] <= shiftOccupancyRange[0]
-                && shiftIdRange[1] <= shiftIdRange[0]
-                && shiftRangeGrid.occupancyVersion() == shiftOccupancyVersion
-                && shiftRangeGrid.blockIdVersion() == shiftIdVersion,
-                "window shifts dirty the brick index without uploading unchanged pooled voxel slots");
-
-        BlockPalette dirtyPalette = new BlockPalette();
-        long faceVersion = dirtyPalette.faceVersion(), paletteVersion = dirtyPalette.paletteVersion();
-        dirtyPalette.setFace(3, 0, 1f, 0f, 0f);
-        check(dirtyPalette.faceVersion() > faceVersion && dirtyPalette.paletteVersion() == paletteVersion,
-                "face colour changes only dirty the face-colour SSBO");
-        faceVersion = dirtyPalette.faceVersion();
-        dirtyPalette.setMaterial(3, 0.4f, 0.2f);
-        check(dirtyPalette.faceVersion() == faceVersion && dirtyPalette.paletteVersion() > paletteVersion,
-                "material changes only dirty the material-palette SSBO");
-        faceVersion = dirtyPalette.faceVersion();
-        paletteVersion = dirtyPalette.paletteVersion();
-        dirtyPalette.applyTint(3, new float[]{0.4f, 0.7f, 0.9f}, false, false);
-        check(dirtyPalette.faceVersion() > faceVersion && dirtyPalette.paletteVersion() > paletteVersion,
-                "biome tint changes dirty both face-colour and palette SSBOs");
-
-        ShapeTable dirtyShapes = new ShapeTable();
-        long shapeVersion = dirtyShapes.version();
-        dirtyShapes.register(3, new int[ShapeTable.MASK_UINTS]);
-        check(dirtyShapes.version() > shapeVersion,
-                "new shape registration advances the shape SSBO version");
-        ShapeTable collisionShapes = new ShapeTable();
-        int[] collisionA = new int[ShapeTable.MASK_UINTS];
-        int[] collisionB = new int[ShapeTable.MASK_UINTS];
-        collisionA[1] = 31;
-        collisionB[0] = 1;
-        check(java.util.Arrays.hashCode(collisionA) == java.util.Arrays.hashCode(collisionB),
-                "shape-key regression fixtures have a deliberate hash collision");
-        int collisionAId = collisionShapes.register(7, collisionA);
-        int collisionBId = collisionShapes.register(7, collisionB);
-        check(collisionAId != collisionBId && collisionShapes.register(7, collisionA) == collisionAId,
-                "content-addressed shape keys distinguish hash collisions and still deduplicate identical masks");
-
-        SrConfig legacyConfig = SrConfig.parse(new java.io.StringReader(
-                "{\"scanColumnsPerTick\":24,\"traceRadius\":256,\"maxLightsPerChunk\":20,\"maxLights\":510,\"perfMode\":0,\"textureColors\":true,\"multiThread\":true}"));
-        check(legacyConfig.configVersion == 2 && legacyConfig.scanColumnsPerTick == 4 && legacyConfig.traceRadius == 64
-                && legacyConfig.maxLightsPerChunk == 8 && legacyConfig.maxLights == 128
-                && legacyConfig.perfMode == SrConfig.PERF_LOW_LATENCY && !legacyConfig.textureColors && !legacyConfig.multiThread,
-                "legacy high-cost configs migrate to safe defaults");
-
-        SrConfig safeDefaults = new SrConfig();
-        check(safeDefaults.perfMode == SrConfig.PERF_LOW_LATENCY && safeDefaults.scanColumnsPerTick <= 4
-                && safeDefaults.traceRadius <= 64 && !safeDefaults.textureColors && !safeDefaults.multiThread,
-                "safe defaults avoid costly texture I/O and unsafe worker access");
-
-        // Immutable world snapshots must contain no Minecraft state handles and must deep-copy mutable block metadata.
-        Object liveState = new Object();
-        double[] liveBox = {0, 0, 0, 1, 1, 1};
-        int[] liveFaces = {1, 2, 3, 4, 5, 6};
-        float[] liveMaterial = {0.4f, 0.2f};
-        BlockData liveData = new BlockData("test:shape", null, 0, false, false, false, 0,
-                java.util.List.of(liveBox), liveFaces, liveMaterial);
-        WorldView liveWorld = new WorldView() {
-            public int minY() { return 0; }
-            public int maxYExclusive() { return 8; }
-            public Object stateAt(int x, int y, int z) { return liveState; }
-            public BlockData describe(Object state) { return liveData; }
-        };
-        java.util.IdentityHashMap<Object, BlockData> descriptions = new java.util.IdentityHashMap<>();
-        ColumnSnapshot snapshot = ColumnSnapshot.capture(liveWorld, 0, 0, 0, 8, descriptions, 7L);
-        Object snapshotState = snapshot.stateAt(0, 0, 0);
-        liveBox[0] = 0.75;
-        liveFaces[0] = 99;
-        liveMaterial[0] = 0.9f;
-        BlockData frozen = snapshot.describe(snapshotState);
-        check(snapshotState != liveState && snapshot.generation() == 7L && snapshot.uniqueStateCount() == 1
-                && snapshot.capturedCellCount() == 9 * 9 * 8 && descriptions.size() == 1,
-                "column snapshot stores deduplicated opaque tokens and a bounded halo");
-        check(snapshot.describe(snapshot.stateAt(0, -1, 0)).air(), "snapshot reads outside world height as air");
-        check(frozen.boxes().get(0)[0] == 0.0 && frozen.faceColors()[0] == 1
-                && Math.abs(frozen.material()[0] - 0.4f) < 1e-6,
-                "column snapshot deep-copies mutable geometry and material metadata");
-
-        BlockData flowingWater = new BlockData("minecraft:water", "minecraft:water[level=4]", 0,
-                false, false, true, 0x3F76E4, null);
-        WorldView flowingWorld = new WorldView() {
-            public int minY() { return 0; }
-            public int maxYExclusive() { return 8; }
-            public Object stateAt(int x, int y, int z) { return y == 5 ? "flowing" : "air"; }
-            public BlockData describe(Object state) { return "flowing".equals(state) ? flowingWater : BlockData.airBlock(); }
-        };
-        ColumnSnapshot flowingSnapshot = ColumnSnapshot.capture(flowingWorld, 0, 0, 0, 8,
-                new java.util.IdentityHashMap<>(), 8L);
-        check(Math.abs(flowingWorld.fluidHeightAt(0, 5, 0) - 4f / 9f) < 1e-6
-                && Math.abs(flowingSnapshot.fluidHeightAt(0, 5, 0) - 4f / 9f) < 1e-6,
-                "flowing-fluid height is state-derived and preserved by immutable snapshots");
-
-        // The worker-backed adapter must copy the y==top neighbor because the topmost captured
-        // fluid cell can continue above the column window and must not be mistaken for a surface.
-        WorldView upperBoundaryFluidWorld = new WorldView() {
-            public int minY() { return 0; }
-            public int maxYExclusive() { return 10; }
-            public Object stateAt(int x, int y, int z) { return y == 7 || y == 8 ? "flowing" : "air"; }
-            public BlockData describe(Object state) { return "flowing".equals(state) ? flowingWater : BlockData.airBlock(); }
-        };
-        ColumnSnapshot upperBoundaryFluidSnapshot = ColumnSnapshot.capture(upperBoundaryFluidWorld, 0, 0, 0, 8,
-                new java.util.IdentityHashMap<>(), 81L);
-        check(Math.abs(upperBoundaryFluidSnapshot.fluidHeightAt(0, 7, 0) - 1f) < 1e-6,
-                "column capture reads the upper-neighbor halo when resolving fluid at its top boundary");
-
-        ColumnSnapshot compactFlowingSnapshot = ColumnSnapshot.capture(flowingWorld, 0, 0, 0, 8,
-                new java.util.IdentityHashMap<>(), 9L, false);
-        check(compactFlowingSnapshot.capturedCellCount() == 8 * 8 * 8
-                && compactFlowingSnapshot.describe(compactFlowingSnapshot.stateAt(7, 5, 7)).fluid()
-                && compactFlowingSnapshot.describe(compactFlowingSnapshot.stateAt(-1, 5, 0)).air()
-                && Math.abs(compactFlowingSnapshot.fluidHeightAt(7, 5, 7) - 4f / 9f) < 1e-6,
-                "compact snapshots cover the active 8x8 column, exclude the halo, and preserve fluid heights");
-
-        WorldView nativeHeightWorld = new WorldView() {
-            public int minY() { return 0; }
-            public int maxYExclusive() { return 8; }
-            public Object stateAt(int x, int y, int z) { return y == 5 ? "flowing" : "air"; }
-            public BlockData describe(Object state) { return "flowing".equals(state) ? flowingWater : BlockData.airBlock(); }
-            @Override public float fluidHeight(Object state, BlockData data, int x, int y, int z) {
-                return data != null && data.fluid() ? 0.25f : 0f;
-            }
-        };
-        ColumnSnapshot nativeHeightSnapshot = ColumnSnapshot.capture(nativeHeightWorld, 0, 0, 0, 8,
-                new java.util.IdentityHashMap<>(), 10L);
-        check(Math.abs(nativeHeightWorld.fluidHeightAt(0, 5, 0) - 0.25f) < 1e-6
-                && Math.abs(nativeHeightSnapshot.fluidHeightAt(0, 5, 0) - 0.25f) < 1e-6,
-                "native fluid-height override is used by snapshot capture");
-
-
-        LightDefinitions rgbDefs = LightDefinitions.parse(new java.io.StringReader(
-                "{\"format\":\"softraced\",\"lights\":{\"test:emitter\":{\"color\":\"#20a0ff\",\"intensity\":120,\"radius\":8,\"traced\":true}}}"));
-        LightDefinitions.Light rgb = rgbDefs.lookup("test:emitter", null);
-        check(rgb != null && Math.abs(rgb.r() - 32f / 255f) < 1e-5 && Math.abs(rgb.g() - 160f / 255f) < 1e-5
-                && Math.abs(rgb.b() - 1f) < 1e-5, "native light definitions preserve RGB emitter colour");
-
-        g.set(20, 5, 5, 7, true);
-        var h = VoxelTracer.trace(g, 5.5, 5.5, 5.5, 1, 0, 0, 64);
-        check(h.hit && h.x == 20 && h.nx == -1 && Math.abs(h.t - 14.5) < 1e-6, "ray +X hits voxel 20 with normal -X, t=14.5");
-        var m = VoxelTracer.trace(g, 5.5, 6.5, 5.5, 1, 0, 0, 64);
-        check(!m.hit, "ray one row above misses");
-        var s = VoxelTracer.trace(g, 30.5, 5.5, 5.5, -1, 0, 0, 64);
-        check(s.hit && s.x == 20 && s.nx == 1, "ray -X hits from other side, normal +X");
-        check(!VoxelTracer.trace(g, 5.5, 5.5, 5.5, 1, 0, 0, 10).hit, "maxT respected");
-        check(VoxelTracer.visible(g, 5.5, 5.5, 5.5, 15.5, 5.5, 5.5), "visible before wall");
-        check(!VoxelTracer.visible(g, 5.5, 5.5, 5.5, 25.5, 5.5, 5.5), "blocked by wall");
-
-        // diagonal, cross-brick
-        g.set(40, 40, 40, 3, true);
-        double inv = 1 / Math.sqrt(3);
-        var d = VoxelTracer.trace(g, 33.5, 33.5, 33.5, inv, inv, inv, 64);
-        check(d.hit && d.x == 40 && d.y == 40 && d.z == 40, "diagonal hit");
-
-        // Opaque block DDA must cross simultaneous edge/corner boundaries without visiting side-only voxels.
-        VoxelGrid edgeTraceGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-        edgeTraceGrid.setKind(6, 5, 5, 1, VoxelGrid.OPAQUE);
-        PackedTracerMirror edgeTraceMirror = new PackedTracerMirror(edgeTraceGrid);
-        float[] edgeTraceT = new float[1];
-        double invSqrt2 = 1.0 / Math.sqrt(2.0);
-        var edgeSideOnly = VoxelTracer.trace(edgeTraceGrid, 5.5, 5.5, 5.5, invSqrt2, invSqrt2, 0, 20);
-        int[] edgeSideOnlyMirror = edgeTraceMirror.trace(5.5f, 5.5f, 5.5f, (float) invSqrt2, (float) invSqrt2, 0f, 20f, edgeTraceT);
-        check(!edgeSideOnly.hit && edgeSideOnlyMirror == null,
-                "2D edge DDA ignores opaque side voxel touched only at the boundary");
-        edgeTraceGrid.setKind(6, 5, 5, 0, VoxelGrid.AIR);
-        edgeTraceGrid.setKind(6, 6, 5, 1, VoxelGrid.OPAQUE);
-        edgeTraceMirror = new PackedTracerMirror(edgeTraceGrid);
-        var edgeDiagonal = VoxelTracer.trace(edgeTraceGrid, 5.5, 5.5, 5.5, invSqrt2, invSqrt2, 0, 20);
-        int[] edgeDiagonalMirror = edgeTraceMirror.trace(5.5f, 5.5f, 5.5f, (float) invSqrt2, (float) invSqrt2, 0f, 20f, edgeTraceT);
-        check(edgeDiagonal.hit && edgeDiagonal.x == 6 && edgeDiagonal.y == 6
-                && edgeDiagonal.nx == -1 && edgeDiagonal.ny == -1
-                && edgeDiagonalMirror != null && edgeDiagonalMirror[0] == 6 && edgeDiagonalMirror[1] == 6
-                && edgeDiagonalMirror[3] == -1 && edgeDiagonalMirror[4] == -1,
-                "2D edge DDA enters diagonal voxel with two-axis normal");
-
-        VoxelGrid cornerTraceGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-        cornerTraceGrid.setKind(6, 5, 5, 1, VoxelGrid.OPAQUE);
-        cornerTraceGrid.setKind(6, 6, 5, 1, VoxelGrid.OPAQUE);
-        PackedTracerMirror cornerTraceMirror = new PackedTracerMirror(cornerTraceGrid);
-        double invSqrt3 = 1.0 / Math.sqrt(3.0);
-        var cornerSideOnly = VoxelTracer.trace(cornerTraceGrid, 5.5, 5.5, 5.5, invSqrt3, invSqrt3, invSqrt3, 20);
-        int[] cornerSideOnlyMirror = cornerTraceMirror.trace(5.5f, 5.5f, 5.5f, (float) invSqrt3, (float) invSqrt3, (float) invSqrt3, 20f, edgeTraceT);
-        check(!cornerSideOnly.hit && cornerSideOnlyMirror == null,
-                "3D corner DDA ignores opaque side voxels touched only at the boundary");
-        cornerTraceGrid.setKind(6, 5, 5, 0, VoxelGrid.AIR);
-        cornerTraceGrid.setKind(6, 6, 5, 0, VoxelGrid.AIR);
-        cornerTraceGrid.setKind(6, 6, 6, 1, VoxelGrid.OPAQUE);
-        cornerTraceMirror = new PackedTracerMirror(cornerTraceGrid);
-        var cornerDiagonal = VoxelTracer.trace(cornerTraceGrid, 5.5, 5.5, 5.5, invSqrt3, invSqrt3, invSqrt3, 20);
-        int[] cornerDiagonalMirror = cornerTraceMirror.trace(5.5f, 5.5f, 5.5f, (float) invSqrt3, (float) invSqrt3, (float) invSqrt3, 20f, edgeTraceT);
-        check(cornerDiagonal.hit && cornerDiagonal.x == 6 && cornerDiagonal.y == 6 && cornerDiagonal.z == 6
-                && cornerDiagonal.nx == -1 && cornerDiagonal.ny == -1 && cornerDiagonal.nz == -1
-                && cornerDiagonalMirror != null && cornerDiagonalMirror[0] == 6 && cornerDiagonalMirror[1] == 6
-                && cornerDiagonalMirror[2] == 6 && cornerDiagonalMirror[3] == -1
-                && cornerDiagonalMirror[4] == -1 && cornerDiagonalMirror[5] == -1,
-                "3D corner DDA enters diagonal voxel with three-axis normal");
-
-        // A distinct Y crossing at long range must not be merged into the later X crossing.
-        // The old distance-scaled epsilon skipped voxel (105,106,5).
-        VoxelGrid nearTieGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-        nearTieGrid.setKind(105, 106, 5, 1, VoxelGrid.OPAQUE);
-        PackedTracerMirror nearTieMirror = new PackedTracerMirror(nearTieGrid);
-        var nearTieHit = VoxelTracer.trace(nearTieGrid, 5.5, 5.5, 5.5, 1, 1.0000005, 0, 101);
-        int[] nearTieMirrorHit = nearTieMirror.trace(5.5f, 5.5f, 5.5f, 1f, 1.0000005f, 0f, 101f, edgeTraceT);
-        check(nearTieHit.hit && nearTieHit.x == 105 && nearTieHit.y == 106 && nearTieHit.z == 5
-                && nearTieHit.nx == 0 && nearTieHit.ny == -1,
-                "CPU long-distance near-tie preserves distinct Y crossing");
-        check(nearTieMirrorHit != null && nearTieMirrorHit[0] == 105 && nearTieMirrorHit[1] == 106
-                && nearTieMirrorHit[3] == 0 && nearTieMirrorHit[4] == -1,
-                "packed long-distance near-tie preserves distinct Y crossing");
-
-        // brute-force cross-check against dense sampling
-        java.util.Random r = new java.util.Random(1);
-        for (int i = 0; i < 300; i++) g.set(r.nextInt(64), r.nextInt(64), r.nextInt(64), 1, true);
-        int bad = 0;
-        for (int i = 0; i < 2000; i++) {
-            double ox = r.nextDouble() * 64, oy = r.nextDouble() * 64, oz = r.nextDouble() * 64;
-            double dx = r.nextGaussian(), dy = r.nextGaussian(), dz = r.nextGaussian(), l = Math.sqrt(dx*dx+dy*dy+dz*dz);
-            dx /= l; dy /= l; dz /= l;
-            if (g.isSolid((int)Math.floor(ox),(int)Math.floor(oy),(int)Math.floor(oz))) continue;
-            var hit = VoxelTracer.trace(g, ox, oy, oz, dx, dy, dz, 40);
-            // march finely
-            boolean ref = false; double tref = -1;
-            for (double t = 0; t < 40; t += 0.002) {
-                int x=(int)Math.floor(ox+dx*t), y=(int)Math.floor(oy+dy*t), z=(int)Math.floor(oz+dz*t);
-                if (x<0||y<0||z<0||x>=64||y>=64||z>=64) { ref=false; break; }
-                if (g.isSolid(x,y,z)) { ref = true; tref = t; break; }
-            }
-            if (ref != hit.hit || (ref && Math.abs(tref - hit.t) > 0.01)) bad++;
-        }
-        check(bad <= 5, "DDA matches fine marching (mismatches=" + bad + "/2000, tolerance 5 for grazing edges)");
-        // ---- translucency ----
-        VoxelGrid tg = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-        BlockPalette pal = new BlockPalette();
-        pal.set(5, 1f, 0f, 0f, 0.8f, 0, 0, 0);
-        tg.setKind(10, 5, 5, 5, VoxelGrid.TRANSLUCENT);
-        float[] tr = new float[3];
-        VoxelTracer.transmittance(tg, pal.colorOpacity, 5.5, 5.5, 5.5, 15.5, 5.5, 5.5, tr);
-        check(Math.abs(tr[0] - 1f) < 1e-5 && Math.abs(tr[1] - 0.2f) < 1e-5, "red glass tints light (r=1, g=0.2)");
-        check(!tg.isSolid(10, 5, 5) && tg.kindAt(10, 5, 5) == VoxelGrid.TRANSLUCENT, "translucent is not opaque");
-
-        // Glass tint comes from the block state's map colour, including unknown modded glass IDs.
-        float[] moddedGlass = SrEngine.glassTransmissionColor(
-                new BlockData("example:amber_glass", null, 0, false, false, false, 0xFF8000, null), "amber_glass");
-        check(moddedGlass != null && Math.abs(moddedGlass[0] - 1f) < 1e-5
-                && Math.abs(moddedGlass[1] - (float)Math.pow(128 / 255f, 2.2)) < 1e-5
-                && moddedGlass[2] == 0f, "modded glass tint uses its map colour in linear-light space");
-        float[] fallbackGlass = SrEngine.glassTransmissionColor(
-                new BlockData("minecraft:red_stained_glass", null, 0, false, false, false, -1, null), "red_stained_glass");
-        check(fallbackGlass != null && Math.abs(fallbackGlass[0] - .8f) < 1e-5
-                && Math.abs(fallbackGlass[1] - .15f) < 1e-5, "vanilla dye tint remains available when map colour is absent");
-        BlockPalette glassPalette = new BlockPalette();
-        glassPalette.set(6, moddedGlass[0], moddedGlass[1], moddedGlass[2], .7f, 0, 0, 0);
-        VoxelGrid glassGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-        glassGrid.setKind(10, 5, 5, 6, VoxelGrid.TRANSLUCENT);
-        VoxelTracer.transmittance(glassGrid, glassPalette.colorOpacity, 5.5, 5.5, 5.5, 15.5, 5.5, 5.5, tr);
-        check(Math.abs(tr[0] - 1f) < 1e-5
-                && Math.abs(tr[1] - (.3f + moddedGlass[1] * .7f)) < 1e-5
-                && Math.abs(tr[2] - .3f) < 1e-5, "modded glass map tint reaches the RGB transmission estimator");
-        check(!VoxelTracer.trace(tg, 5.5, 5.5, 5.5, 1, 0, 0, 30).hit, "opaque tracer passes through glass");
-        tg.setKind(12, 5, 5, 1, VoxelGrid.OPAQUE);
-        VoxelTracer.transmittance(tg, pal.colorOpacity, 5.5, 5.5, 5.5, 15.5, 5.5, 5.5, tr);
-        check(tr[0] == 0f, "opaque behind glass blocks light");
-
-        // ---- packed-buffer transmittance mirror vs CPU reference ----
-        var packedPalette = GpuPacker.palette(pal);
-        float[] packedTr = new float[3];
-        tg.setKind(12, 5, 5, 0, VoxelGrid.AIR);
-        PackedTracerMirror transMirror = new PackedTracerMirror(tg);
-        VoxelTracer.transmittance(tg, pal.colorOpacity, 5.5, 5.5, 5.5, 15.5, 5.5, 5.5, tr);
-        transMirror.transmittance(packedPalette, 5.5f, 5.5f, 5.5f, 15.5f, 5.5f, 5.5f, packedTr);
-        check(Math.abs(tr[0] - packedTr[0]) < 1e-5 && Math.abs(tr[1] - packedTr[1]) < 1e-5
-                && Math.abs(tr[2] - packedTr[2]) < 1e-5 && Math.abs(packedTr[1] - 0.2f) < 1e-5,
-                "packed transmittance preserves RGB glass tint");
-        tg.setKind(12, 5, 5, 1, VoxelGrid.OPAQUE);
-        VoxelTracer.transmittance(tg, pal.colorOpacity, 5.5, 5.5, 5.5, 15.5, 5.5, 5.5, tr);
-        transMirror = new PackedTracerMirror(tg);
-        transMirror.transmittance(packedPalette, 5.5f, 5.5f, 5.5f, 15.5f, 5.5f, 5.5f, packedTr);
-        check(tr[0] == 0f && packedTr[0] == 0f && packedTr[1] == 0f && packedTr[2] == 0f,
-                "packed transmittance blocks on opaque voxel");
-
-        // Long empty-brick corridors should preserve the CPU reference while reducing GPU DDA work.
-        VoxelGrid sparseGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-        sparseGrid.setKind(40, 5, 5, 5, VoxelGrid.TRANSLUCENT);
-        sparseGrid.setKind(180, 5, 5, 5, VoxelGrid.TRANSLUCENT);
-        PackedTracerMirror sparseMirror = new PackedTracerMirror(sparseGrid);
-        VoxelTracer.transmittance(sparseGrid, pal.colorOpacity, 1.5, 5.5, 5.5, 220.5, 5.5, 5.5, tr);
-        sparseMirror.transmittance(packedPalette, 1.5f, 5.5f, 5.5f, 220.5f, 5.5f, 5.5f, packedTr);
-        check(Math.abs(tr[1] - 0.04f) < 1e-5
-                && Math.abs(tr[1] - packedTr[1]) < 1e-5
-                && Math.abs(tr[2] - packedTr[2]) < 1e-5,
-                "empty-brick skipping preserves two translucent crossings across a sparse corridor");
-        VoxelGrid sparseDiagonal = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-        sparseDiagonal.setKind(40, 39, 5, 5, VoxelGrid.TRANSLUCENT);
-        sparseDiagonal.setKind(39, 40, 5, 5, VoxelGrid.TRANSLUCENT);
-        sparseDiagonal.setKind(80, 80, 5, 5, VoxelGrid.TRANSLUCENT);
-        PackedTracerMirror sparseDiagonalMirror = new PackedTracerMirror(sparseDiagonal);
-        VoxelTracer.transmittance(sparseDiagonal, pal.colorOpacity,
-                1.5, 1.5, 5.5, 100.5, 100.5, 5.5, tr);
-        sparseDiagonalMirror.transmittance(packedPalette,
-                1.5f, 1.5f, 5.5f, 100.5f, 100.5f, 5.5f, packedTr);
-        check(Math.abs(tr[1] - 0.2f) < 1e-5
-                && Math.abs(tr[1] - packedTr[1]) < 1e-5,
-                "empty-brick DDA skipping preserves simultaneous diagonal crossings");
-
-        // Water uses path-length absorption rather than a fixed tint per occupied block.
-        float[] waterSigma = SrEngine.waterAbsorptionCoefficients(
-                new BlockData("minecraft:water", null, 0, false, false, true, 0x3F76E4, null));
-        check(waterSigma[0] > waterSigma[1] && waterSigma[1] > waterSigma[2] && waterSigma[2] > 0f,
-                "water map colour produces wavelength-dependent absorption");
-        BlockPalette waterPalette = new BlockPalette();
-        waterPalette.set(7, waterSigma[0], waterSigma[1], waterSigma[2], -1f, 0, 0, 0);
-
-        // Fluid geometry is per voxel, independent of the shared material palette.
-        BlockPalette surfacePalette = new BlockPalette();
-        surfacePalette.set(9, waterSigma[0], waterSigma[1], waterSigma[2], -1f, 0, 0, 0);
-        VoxelGrid surfaceGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-        surfaceGrid.setFluid(10, 5, 5, 9, 0.5f);
-        float surfaceHeight = surfaceGrid.fluidHeightAt(10, 5, 5);
-        check((surfaceGrid.blockId(10, 5, 5) & 0xFFF) == 9
-                && Math.abs(surfaceHeight - 8f / 15f) < 1e-6,
-                "fluid height is packed per voxel without changing the palette ID");
-        VoxelGrid slopeGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-        slopeGrid.setOrigin(0, 0, 0);
-        for (int sx = 2; sx <= 4; sx++) for (int sz = 2; sz <= 4; sz++) {
-            float levelHeight = sx == 2 ? 0.25f : (sx == 3 ? 0.5f : 0.75f);
-            slopeGrid.setFluid(sx, 1, sz, 9, levelHeight);
-        }
-        long slopeCorners = FluidSurface.corners(slopeGrid, 3, 1, 3, 9);
-        double slopeHeight = FluidSurface.height(slopeCorners, 0.5, 0.5);
-        double slopeX = FluidSurface.slopeX(slopeCorners, 0.5);
-        double slopeCosine = FluidSurface.incidenceCosine(slopeCorners, 0.5, 0.5, 0.0, -1.0, 0.0);
-        double slopeHit = FluidSurface.intersectionT(slopeCorners, 3, 1, 3,
-                3.5, 3.0, 3.5, 0.0, -1.0, 0.0, 0.0, 3.0);
-        check(slopeX > 0.1 && slopeHeight > 0.4 && slopeHeight < 0.7,
-                "neighboring fluid levels produce a sloped bilinear top surface");
-        check(slopeCosine < 1.0 && slopeCosine > 0.9,
-                "sloped fluid surface changes Fresnel incidence from the flat-water normal");
-        check(Math.abs(slopeHit - (2.0 - slopeHeight)) < 2e-5,
-                "ray/surface intersection solves the bilinear fluid top exactly");
-        float[] slopeWaterTr = new float[3];
-        VoxelTracer.transmittance(slopeGrid, surfacePalette.colorOpacity,
-                3.5, 3.0, 3.5, 3.5, 0.0, 3.5, slopeWaterTr);
-        double slopeEntryT = 1.0 - VoxelTracer.waterInterfaceReflectance(slopeCosine, true);
-        double slopeExitT = 1.0 - VoxelTracer.waterInterfaceReflectance(1.0, false);
-        float expectedSlopeWater = (float)Math.exp(-waterSigma[0] * slopeHeight)
-                * (float)(slopeEntryT * slopeExitT);
-        check(Math.abs(slopeWaterTr[0] - expectedSlopeWater) < 3e-5,
-                "water attenuation and Fresnel use the sloped surface intersection and normal");
-        PackedTracerMirror slopeMirror = new PackedTracerMirror(slopeGrid);
-        float[] packedSlopeWater = new float[3];
-        slopeMirror.transmittance(GpuPacker.palette(surfacePalette),
-                3.5f, 3.0f, 3.5f, 3.5f, 0.0f, 3.5f, packedSlopeWater);
-        check(Math.abs(packedSlopeWater[0] - slopeWaterTr[0]) < 3e-5,
-                "packed-buffer water transport matches the CPU sloped-surface result");
-
-        float[] partialWaterTr = new float[3];
-        VoxelTracer.transmittance(surfaceGrid, surfacePalette.colorOpacity,
-                10.5, 6.5, 5.5, 10.5, 4.5, 5.5, partialWaterTr);
-        double waterF0BaseForSurface = (1.333 - 1.0) / (1.333 + 1.0);
-        double surfaceInterfaceT = 1.0 - waterF0BaseForSurface * waterF0BaseForSurface;
-        float expectedPartialWater = (float)Math.exp(-waterSigma[0] * surfaceHeight)
-                * (float)(surfaceInterfaceT * surfaceInterfaceT);
-        check(Math.abs(partialWaterTr[0] - expectedPartialWater) < 2e-5,
-                "vertical transmission integrates only actual fluid height and both interfaces");
-        double exactSurfaceY = 5.0 + surfaceHeight;
-        VoxelTracer.transmittance(surfaceGrid, surfacePalette.colorOpacity,
-                10.5, exactSurfaceY, 5.5, 10.5, 4.5, 5.5, partialWaterTr);
-        check(Math.abs(partialWaterTr[0] - expectedPartialWater) < 2e-5,
-                "ray starting exactly on the fluid surface still applies entry Fresnel loss");
-        VoxelTracer.transmittance(surfaceGrid, surfacePalette.colorOpacity,
-                10.5, exactSurfaceY, 5.5, 10.5, 7.0, 5.5, partialWaterTr);
-        float expectedExactSurfaceExit = 1f - VoxelTracer.waterInterfaceReflectance(1.0, false);
-        check(Math.abs(partialWaterTr[0] - expectedExactSurfaceExit) < 2e-5,
-                "ray starting exactly on the fluid surface and moving outward applies exit Fresnel loss");
-        double obliqueCos = 0.8;
-        double obliqueFEnter = VoxelTracer.waterInterfaceReflectance(obliqueCos, true);
-        double obliqueFExit = VoxelTracer.waterInterfaceReflectance(obliqueCos, false);
-        float expectedObliqueSurface = (float)Math.exp(-waterSigma[0] * surfaceHeight / obliqueCos)
-                * (float)((1.0 - obliqueFEnter) * (1.0 - obliqueFExit));
-        VoxelTracer.transmittance(surfaceGrid, surfacePalette.colorOpacity,
-                10.5, exactSurfaceY, 5.5, 11.25, exactSurfaceY - 1.0, 5.5, partialWaterTr);
-        check(Math.abs(partialWaterTr[0] - expectedObliqueSurface) < 3e-5,
-                "oblique ray starting on the fluid surface uses its actual Fresnel incidence angle");
-
-
-        VoxelTracer.transmittance(surfaceGrid, surfacePalette.colorOpacity,
-                5.5, 5.75, 5.5, 15.5, 5.75, 5.5, partialWaterTr);
-        check(Math.abs(partialWaterTr[0] - 1f) < 1e-5
-                && Math.abs(partialWaterTr[1] - 1f) < 1e-5
-                && Math.abs(partialWaterTr[2] - 1f) < 1e-5,
-                "rays above a flowing-fluid surface do not absorb or refract");
-        PackedTracerMirror surfaceMirror = new PackedTracerMirror(surfaceGrid);
-        float[] packedPartialWater = new float[3];
-        surfaceMirror.transmittance(GpuPacker.palette(surfacePalette),
-                10.5f, 6.5f, 5.5f, 10.5f, 4.5f, 5.5f, packedPartialWater);
-        check(Math.abs(packedPartialWater[0] - expectedPartialWater) < 2e-5
-                && Math.abs(packedPartialWater[1] - (float)Math.exp(-waterSigma[1] * surfaceHeight)
-                    * (float)(surfaceInterfaceT * surfaceInterfaceT)) < 2e-5,
-                "packed-buffer reference preserves partial-fluid absorption and interface losses");
-        surfaceMirror.transmittance(GpuPacker.palette(surfacePalette),
-                10.5f, (float) exactSurfaceY, 5.5f, 11.25f, (float) exactSurfaceY - 1.0f, 5.5f, packedPartialWater);
-        check(Math.abs(packedPartialWater[0] - expectedObliqueSurface) < 3e-5,
-                "packed-buffer mirror preserves oblique exact-surface Fresnel incidence");
-        surfaceMirror.transmittance(GpuPacker.palette(surfacePalette),
-                10.5f, (float) exactSurfaceY, 5.5f, 10.5f, 7.0f, 5.5f, packedPartialWater);
-        check(Math.abs(packedPartialWater[0] - expectedExactSurfaceExit) < 2e-5,
-                "packed-buffer mirror applies exit Fresnel for an exact-surface outward ray");
-
-
-        VoxelGrid waterGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-        for (int wy = 5; wy <= 10; wy++) {
-            waterGrid.setKind(10, wy, 5, 7, VoxelGrid.TRANSLUCENT);
-            waterGrid.setKind(11, wy, 5, 7, VoxelGrid.TRANSLUCENT);
-        }
-        float[] waterTr = new float[3];
-        VoxelTracer.transmittance(waterGrid, waterPalette.colorOpacity, 5.5, 5.5, 5.5, 15.5, 5.5, 5.5, waterTr);
-        double waterF0Base = (1.333 - 1.0) / (1.333 + 1.0);
-        double waterF0 = waterF0Base * waterF0Base;
-        float normalInterfaceT = (float)(1.0 - waterF0);
-        check(Math.abs(waterTr[0] - (float)Math.exp(-waterSigma[0] * 2f) * normalInterfaceT * normalInterfaceT) < 1e-5
-                && Math.abs(waterTr[1] - (float)Math.exp(-waterSigma[1] * 2f) * normalInterfaceT * normalInterfaceT) < 1e-5
-                && Math.abs(waterTr[2] - (float)Math.exp(-waterSigma[2] * 2f) * normalInterfaceT * normalInterfaceT) < 1e-5,
-                "normal-incidence water transmission includes entry and exit Fresnel losses plus Beer-Lambert absorption");
-        float[] angledWaterTr = new float[3];
-        VoxelTracer.transmittance(waterGrid, waterPalette.colorOpacity,
-                5.5, 5.5, 5.5, 15.5, 10.5, 5.5, angledWaterTr);
-        double angledCos = 2.0 / Math.sqrt(5.0);
-        double angledFEnter = VoxelTracer.waterInterfaceReflectance(angledCos, true);
-        double angledFExit = VoxelTracer.waterInterfaceReflectance(angledCos, false);
-        double angledWaterLength = 2.0 / angledCos;
-        double angledInterfaceT = (1.0 - angledFEnter) * (1.0 - angledFExit);
-        check(Math.abs(angledWaterTr[0] - (float)Math.exp(-waterSigma[0] * angledWaterLength)
-                        * (float)angledInterfaceT) < 2e-5,
-                "oblique water transmission increases Fresnel loss and preserves physical path length");
-        float normalReflectance = VoxelTracer.waterInterfaceReflectance(1.0, true);
-        float grazingAirReflectance = VoxelTracer.waterInterfaceReflectance(0.1, true);
-        float totalInternalReflectance = VoxelTracer.waterInterfaceReflectance(0.5, false);
-        float packedNormalReflectance = PackedTracerMirror.waterInterfaceReflectance(1f, true);
-        float packedTotalInternalReflectance = PackedTracerMirror.waterInterfaceReflectance(0.5f, false);
-        check(Math.abs(normalReflectance - (float)waterF0) < 1e-6
-                && Math.abs(normalReflectance + normalInterfaceT - 1f) < 1e-6
-                && grazingAirReflectance > normalReflectance
-                && totalInternalReflectance == 1f
-                && Math.abs(packedNormalReflectance - normalReflectance) < 1e-6
-                && Math.abs(packedTotalInternalReflectance - totalInternalReflectance) < 1e-6,
-                "exact water Fresnel conserves energy, distinguishes entry/exit, handles total internal reflection, and matches packed reference");
-        float[] normalRefracted = VoxelTracer.waterRefractDirection(0, -1, 0, 0, 1, 0, true);
-        float[] obliqueRefracted = VoxelTracer.waterRefractDirection(0.5, -Math.sqrt(0.75), 0, 0, 1, 0, true);
-        float[] packedObliqueRefracted = PackedTracerMirror.waterRefractDirection(0.5f, (float)-Math.sqrt(0.75), 0f, 0f, 1f, 0f, true);
-        float[] totalInternalRefracted = VoxelTracer.waterRefractDirection(0.8660254, 0.5, 0, 0, -1, 0, false);
-        check(normalRefracted != null && Math.abs(normalRefracted[1] + 1f) < 1e-6
-                && obliqueRefracted != null && obliqueRefracted[0] < 0.5f
-                && Math.abs(obliqueRefracted[0] - packedObliqueRefracted[0]) < 1e-6
-                && totalInternalRefracted == null,
-                "Snell refraction bends rays toward the normal, matches packed reference, and rejects total internal transmission");
-        float[] waterBlockMode = new float[3];
-        VoxelTracer.transmittance(waterGrid, waterPalette.colorOpacity, 5.5, 5.5, 5.5, 15.5, 5.5, 5.5,
-                VoxelTracer.TRANSPARENCY_PER_BLOCK, waterBlockMode);
-        check(Math.abs(waterBlockMode[2] - waterTr[2]) < 1e-5,
-                "per-block transparency mode still integrates continuous water depth");
-        BlockPalette mixedWaterGlassPalette = new BlockPalette();
-        mixedWaterGlassPalette.set(7, waterSigma[0], waterSigma[1], waterSigma[2], -1f, 0, 0, 0);
-        mixedWaterGlassPalette.set(8, 0.2f, 0.4f, 0.8f, 0.5f, 0, 0, 0);
-        VoxelGrid mixedWaterGlassGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-        mixedWaterGlassGrid.setKind(10, 5, 5, 7, VoxelGrid.TRANSLUCENT);
-        mixedWaterGlassGrid.setKind(11, 5, 5, 7, VoxelGrid.TRANSLUCENT);
-        mixedWaterGlassGrid.setKind(12, 5, 5, 8, VoxelGrid.TRANSLUCENT);
-        float[] waterThenGlass = new float[3];
-        VoxelTracer.transmittance(mixedWaterGlassGrid, mixedWaterGlassPalette.colorOpacity,
-                5.5, 5.5, 5.5, 15.5, 5.5, 5.5,
-                VoxelTracer.TRANSPARENCY_PER_BLOCK, waterThenGlass);
-        float glassR = 0.5f + 0.5f * 0.2f, glassG = 0.5f + 0.5f * 0.4f, glassB = 0.5f + 0.5f * 0.8f;
-        check(Math.abs(waterThenGlass[0] - waterTr[0] * glassR) < 1e-5
-                && Math.abs(waterThenGlass[1] - waterTr[1] * glassG) < 1e-5
-                && Math.abs(waterThenGlass[2] - waterTr[2] * glassB) < 1e-5,
-                "water absorption does not consume the first glass tint in per-block mode");
-        float[] waterOpaqueMode = new float[3];
-        VoxelTracer.transmittance(waterGrid, waterPalette.colorOpacity, 5.5, 5.5, 5.5, 15.5, 5.5, 5.5,
-                VoxelTracer.TRANSPARENCY_OPAQUE, waterOpaqueMode);
-        check(waterOpaqueMode[0] == 0f && waterOpaqueMode[1] == 0f && waterOpaqueMode[2] == 0f,
-                "opaque transparency mode treats water as blocking");
-        float[] waterPartialPath = new float[3];
-        VoxelTracer.transmittance(waterGrid, waterPalette.colorOpacity, 10.25, 5.5, 5.5, 11.75, 5.5, 5.5,
-                waterPartialPath);
-        check(Math.abs(waterPartialPath[0] - (float)Math.exp(-waterSigma[0] * 1.5f)) < 1e-5,
-                "water source and destination voxels contribute only their in-segment path length");
-        var packedWaterPalette = GpuPacker.palette(waterPalette);
-        PackedTracerMirror waterMirror = new PackedTracerMirror(waterGrid);
-        float[] packedWaterTr = new float[3];
-        waterMirror.transmittance(packedWaterPalette, 10.25f, 5.5f, 5.5f, 11.75f, 5.5f, 5.5f, packedWaterTr);
-        check(Math.abs(packedWaterTr[0] - waterPartialPath[0]) < 1e-5
-                && Math.abs(packedWaterTr[1] - waterPartialPath[1]) < 1e-5
-                && Math.abs(packedWaterTr[2] - waterPartialPath[2]) < 1e-5,
-                "packed water transmission mirror matches the CPU Beer-Lambert reference");
-        float[] packedInterfaceTr = new float[3];
-        waterMirror.transmittance(packedWaterPalette, 5.5f, 5.5f, 5.5f, 15.5f, 10.5f, 5.5f, packedInterfaceTr);
-        check(Math.abs(packedInterfaceTr[0] - angledWaterTr[0]) < 2e-5
-                && Math.abs(packedInterfaceTr[1] - angledWaterTr[1]) < 2e-5
-                && Math.abs(packedInterfaceTr[2] - angledWaterTr[2]) < 2e-5,
-                "packed water mirror matches oblique Fresnel interface transmission");
-
-        // Waterlogged solids retain their collision shape instead of becoming full fluid voxels.
-        BlockData waterloggedSlab = new BlockData("minecraft:oak_slab",
-                "minecraft:oak_slab[type=bottom,waterlogged=true]", 0, false, false, true, 0x8F7748,
-                java.util.List.of(new double[]{0, 0, 0, 1, 0.5, 1}));
-        WorldView waterloggedWorld = new WorldView() {
-            public int minY() { return 0; }
-            public int maxYExclusive() { return 8; }
-            public Object stateAt(int x, int y, int z) { return x == 1 && y == 1 && z == 1 ? "slab" : "air"; }
-            public BlockData describe(Object state) { return "slab".equals(state) ? waterloggedSlab : BlockData.airBlock(); }
-        };
-        SrEngine waterloggedEngine = new SrEngine();
-        waterloggedEngine.scanColumn(waterloggedWorld, 0, 0);
-        check(waterloggedEngine.grid.kindAt(1, 1, 1) == VoxelGrid.PARTIAL,
-                "waterlogged slab keeps its partial collision geometry");
-
-        // Axis-aligned Y/Z rays and a corner-crossing diagonal exercise all DDA axes.
-        VoxelGrid axisGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-        axisGrid.setKind(5, 10, 5, 5, VoxelGrid.TRANSLUCENT);
-        axisGrid.setKind(5, 5, 10, 5, VoxelGrid.TRANSLUCENT);
-        axisGrid.setKind(10, 10, 10, 5, VoxelGrid.TRANSLUCENT);
-        PackedTracerMirror axisMirror = new PackedTracerMirror(axisGrid);
-        VoxelTracer.transmittance(axisGrid, pal.colorOpacity, 5.5, 5.5, 5.5, 5.5, 15.5, 5.5, tr);
-        axisMirror.transmittance(packedPalette, 5.5f, 5.5f, 5.5f, 5.5f, 15.5f, 5.5f, packedTr);
-        check(Math.abs(tr[1] - packedTr[1]) < 1e-5 && Math.abs(packedTr[1] - 0.2f) < 1e-5,
-                "packed transmittance matches CPU on +Y ray");
-        VoxelTracer.transmittance(axisGrid, pal.colorOpacity, 5.5, 5.5, 15.5, 5.5, 5.5, 5.5, tr);
-        axisMirror.transmittance(packedPalette, 5.5f, 5.5f, 15.5f, 5.5f, 5.5f, 5.5f, packedTr);
-        check(Math.abs(tr[1] - packedTr[1]) < 1e-5 && Math.abs(packedTr[1] - 0.2f) < 1e-5,
-                "packed transmittance matches CPU on -Z ray");
-        VoxelTracer.transmittance(axisGrid, pal.colorOpacity, 5.5, 5.5, 5.5, 15.5, 15.5, 15.5, tr);
-        axisMirror.transmittance(packedPalette, 5.5f, 5.5f, 5.5f, 15.5f, 15.5f, 15.5f, packedTr);
-        check(Math.abs(tr[1] - packedTr[1]) < 1e-5 && Math.abs(packedTr[1] - 0.2f) < 1e-5,
-                "packed transmittance matches CPU on diagonal corner crossings");
-        
-        // A 2D edge crossing enters the diagonal cell directly; side-only voxels have zero ray length.
-        VoxelGrid edgeGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-        edgeGrid.setKind(6, 5, 5, 5, VoxelGrid.TRANSLUCENT);
-        PackedTracerMirror edgeMirror = new PackedTracerMirror(edgeGrid);
-        VoxelTracer.transmittance(edgeGrid, pal.colorOpacity, 5.5, 5.5, 5.5, 10.5, 10.5, 5.5, tr);
-        edgeMirror.transmittance(packedPalette, 5.5f, 5.5f, 5.5f, 10.5f, 10.5f, 5.5f, packedTr);
-        check(tr[0] == 1f && tr[1] == 1f && tr[2] == 1f
-                && packedTr[0] == 1f && packedTr[1] == 1f && packedTr[2] == 1f,
-                "2D edge crossing ignores a translucent side voxel touched only at the boundary");
-        edgeGrid.setKind(6, 5, 5, 1, VoxelGrid.OPAQUE);
-        edgeMirror = new PackedTracerMirror(edgeGrid);
-        VoxelTracer.transmittance(edgeGrid, pal.colorOpacity, 5.5, 5.5, 5.5, 10.5, 10.5, 5.5, tr);
-        edgeMirror.transmittance(packedPalette, 5.5f, 5.5f, 5.5f, 10.5f, 10.5f, 5.5f, packedTr);
-        check(tr[0] == 1f && packedTr[0] == 1f,
-                "2D edge crossing ignores an opaque side voxel touched only at the boundary");
-        edgeGrid.setKind(6, 5, 5, 0, VoxelGrid.AIR);
-        edgeGrid.setKind(6, 6, 5, 5, VoxelGrid.TRANSLUCENT);
-        edgeMirror = new PackedTracerMirror(edgeGrid);
-        VoxelTracer.transmittance(edgeGrid, pal.colorOpacity, 5.5, 5.5, 5.5, 10.5, 10.5, 5.5, tr);
-        edgeMirror.transmittance(packedPalette, 5.5f, 5.5f, 5.5f, 10.5f, 10.5f, 5.5f, packedTr);
-        check(Math.abs(tr[1] - .2f) < 1e-5 && Math.abs(packedTr[1] - .2f) < 1e-5,
-                "2D edge crossing still transmits through the diagonal glass voxel");
-        
-        // A 3D corner crossing must skip both intermediate side voxels and visit the 3-axis diagonal voxel.
-        VoxelGrid cornerGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-        cornerGrid.setKind(6, 5, 5, 5, VoxelGrid.TRANSLUCENT);
-        cornerGrid.setKind(6, 6, 5, 5, VoxelGrid.TRANSLUCENT);
-        PackedTracerMirror cornerMirror = new PackedTracerMirror(cornerGrid);
-        VoxelTracer.transmittance(cornerGrid, pal.colorOpacity, 5.5, 5.5, 5.5, 10.5, 10.5, 10.5, tr);
-        cornerMirror.transmittance(packedPalette, 5.5f, 5.5f, 5.5f, 10.5f, 10.5f, 10.5f, packedTr);
-        check(tr[0] == 1f && tr[1] == 1f && tr[2] == 1f
-                && packedTr[0] == 1f && packedTr[1] == 1f && packedTr[2] == 1f,
-                "3D corner crossing ignores two side voxels touched only at the boundary");
-        cornerGrid.setKind(6, 5, 5, 0, VoxelGrid.AIR);
-        cornerGrid.setKind(6, 6, 5, 0, VoxelGrid.AIR);
-        cornerGrid.setKind(6, 6, 6, 5, VoxelGrid.TRANSLUCENT);
-        cornerMirror = new PackedTracerMirror(cornerGrid);
-        VoxelTracer.transmittance(cornerGrid, pal.colorOpacity, 5.5, 5.5, 5.5, 10.5, 10.5, 10.5, tr);
-        cornerMirror.transmittance(packedPalette, 5.5f, 5.5f, 5.5f, 10.5f, 10.5f, 10.5f, packedTr);
-        check(Math.abs(tr[1] - .2f) < 1e-5 && Math.abs(packedTr[1] - .2f) < 1e-5,
-                "3D corner crossing still transmits through the diagonal glass voxel");
-
-        // Partial geometry: a lower-half slab blocks a ray through its occupied sub-voxels but not above it.
-        VoxelGrid partialGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-        int[] lowerHalf = new int[ShapeTable.MASK_UINTS];
-        for (int z = 0; z < 16; z++) for (int y = 0; y < 8; y++) for (int x = 0; x < 16; x++) {
-            int bit = (z * 16 + y) * 16 + x;
-            lowerHalf[bit >> 5] |= 1 << (bit & 31);
-        }
-        int slabId = partialGrid.shapes.register(5, lowerHalf);
-        partialGrid.setKind(10, 5, 5, slabId, VoxelGrid.PARTIAL);
-        PackedTracerMirror partialMirror = new PackedTracerMirror(partialGrid);
-        VoxelTracer.transmittance(partialGrid, pal.colorOpacity, 5.5, 5.25, 5.5, 15.5, 5.25, 5.5, tr);
-        partialMirror.transmittance(packedPalette, 5.5f, 5.25f, 5.5f, 15.5f, 5.25f, 5.5f, packedTr);
-        check(tr[0] == 0f && packedTr[0] == 0f, "packed transmittance blocks on intersected partial geometry");
-        VoxelTracer.transmittance(partialGrid, pal.colorOpacity, 5.5, 5.75, 5.5, 15.5, 5.75, 5.5, tr);
-        partialMirror.transmittance(packedPalette, 5.5f, 5.75f, 5.5f, 15.5f, 5.75f, 5.5f, packedTr);
-        check(tr[0] == 1f && packedTr[0] == 1f, "packed transmittance passes above partial geometry");
-        
-        // The 16^3 sub-voxel DDA must also cross tied X/Y boundaries atomically.
-        int[] sideOnlyMask = new int[ShapeTable.MASK_UINTS];
-        int sideOnlyBit = (8 * 16 + 0) * 16 + 1; // (1,0,8): touched only at the (1/16,1/16) corner
-        sideOnlyMask[sideOnlyBit >> 5] |= 1 << (sideOnlyBit & 31);
-        int sideOnlyShape = partialGrid.shapes.register(8, sideOnlyMask);
-        PackedTracerMirror subvoxelMirror = new PackedTracerMirror(partialGrid);
-        int[] sideNormal = {0, 0, 0}, sideMirrorNormal = {0, 0, 0};
-        double sideOnlyHit = VoxelTracer.partialHit(partialGrid.shapes, sideOnlyShape,
-                .03125, .03125, .53125, 1, 1, 0, 0, 0, 0, 0, .8, sideNormal);
-        float sideOnlyMirrorHit = subvoxelMirror.partialHit(sideOnlyShape,
-                new float[]{.03125f, .03125f, .53125f}, new float[]{1, 1, 0},
-                new int[]{0, 0, 0}, 0, .8f, sideMirrorNormal);
-        check(sideOnlyHit < 0 && sideOnlyMirrorHit < 0,
-                "sub-voxel edge crossing ignores a partial-shape cell touched only at the boundary");
-        int[] diagonalMask = new int[ShapeTable.MASK_UINTS];
-        int diagonalBit = (8 * 16 + 1) * 16 + 1; // (1,1,8): the actual diagonal path cell
-        diagonalMask[diagonalBit >> 5] |= 1 << (diagonalBit & 31);
-        int diagonalShape = partialGrid.shapes.register(9, diagonalMask);
-        subvoxelMirror = new PackedTracerMirror(partialGrid);
-        int[] diagonalNormal = {0, 0, 0}, diagonalMirrorNormal = {0, 0, 0};
-        double diagonalHit = VoxelTracer.partialHit(partialGrid.shapes, diagonalShape,
-                .03125, .03125, .53125, 1, 1, 0, 0, 0, 0, 0, .8, diagonalNormal);
-        float diagonalMirrorHit = subvoxelMirror.partialHit(diagonalShape,
-                new float[]{.03125f, .03125f, .53125f}, new float[]{1, 1, 0},
-                new int[]{0, 0, 0}, 0, .8f, diagonalMirrorNormal);
-        check(diagonalHit >= 0 && diagonalMirrorHit >= 0
-                && Math.abs(diagonalHit - diagonalMirrorHit) < 1e-5
-                && diagonalNormal[0] == -1 && diagonalNormal[1] == -1
-                && diagonalMirrorNormal[0] == -1 && diagonalMirrorNormal[1] == -1,
-                "sub-voxel diagonal hit preserves the simultaneous two-face entry normal");
-
-        // Endpoint voxels are excluded, and a ray entering the allocated window from outside still sees blockers.
-        VoxelGrid endpointGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-        endpointGrid.setKind(5, 5, 5, 1, VoxelGrid.OPAQUE);
-        endpointGrid.setKind(15, 5, 5, 1, VoxelGrid.OPAQUE);
-        PackedTracerMirror endpointMirror = new PackedTracerMirror(endpointGrid);
-        VoxelTracer.transmittance(endpointGrid, pal.colorOpacity, 5.5, 5.5, 5.5, 15.5, 5.5, 5.5, tr);
-        endpointMirror.transmittance(packedPalette, 5.5f, 5.5f, 5.5f, 15.5f, 5.5f, 5.5f, packedTr);
-        check(tr[0] == 1f && packedTr[0] == 1f, "packed transmittance ignores source and destination voxels");
-        endpointGrid.setKind(2, 5, 5, 1, VoxelGrid.OPAQUE);
-        PackedTracerMirror outsideMirror = new PackedTracerMirror(endpointGrid);
-        VoxelTracer.transmittance(endpointGrid, pal.colorOpacity, -2.5, 5.5, 5.5, 5.5, 5.5, 5.5, tr);
-        outsideMirror.transmittance(packedPalette, -2.5f, 5.5f, 5.5f, 5.5f, 5.5f, 5.5f, packedTr);
-        check(tr[0] == 0f && packedTr[0] == 0f, "packed transmittance detects blockers after entering the voxel window");
-        tg.setKind(12, 5, 5, 0, VoxelGrid.AIR); tg.setKind(10, 5, 5, 0, VoxelGrid.AIR);
-        check(tg.usedBricks() == 0, "bricks freed when emptied");
-
-        // ---- pool exhaustion ----
-        VoxelGrid small = new VoxelGrid(64, 64, 64, 2);
-        small.set(0, 0, 0, 1, true); small.set(16, 0, 0, 1, true); boolean ok3 = small.set(32, 0, 0, 1, true);
-        check(!ok3 && small.droppedBricks() == 1, "pool exhaustion is reported, not fatal");
-
-        // ---- packed layout + GLSL algorithm mirror vs reference ----
-        VoxelGrid pg = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
-        pg.setOrigin(0, 0, 0);
-        java.util.Random rr = new java.util.Random(7);
-        for (int i = 0; i < 4000; i++) pg.set(rr.nextInt(200), rr.nextInt(100), rr.nextInt(200), 1 + rr.nextInt(300), true);
-        for (int i = 0; i < 300; i++) pg.setKind(rr.nextInt(200), rr.nextInt(100), rr.nextInt(200), 7, VoxelGrid.TRANSLUCENT);
-        java.util.List<double[]> slab = java.util.List.of(new double[]{0, 0, 0, 1, 0.5, 1}), post = java.util.List.of(new double[]{0.375, 0, 0.375, 0.625, 1, 0.625}), stair = java.util.List.of(new double[]{0, 0, 0, 1, .5, 1}, new double[]{0, .5, 0, .5, 1, 1});
-        int[] sids = {pg.shapes.register(5, ShapeRaster.rasterize(slab)), pg.shapes.register(6, ShapeRaster.rasterize(post)), pg.shapes.register(7, ShapeRaster.rasterize(stair))};
-        for (int i = 0; i < 1500; i++) pg.setKind(rr.nextInt(200), rr.nextInt(100), rr.nextInt(200), sids[rr.nextInt(3)], VoxelGrid.PARTIAL);
-        PackedTracerMirror m2 = new PackedTracerMirror(pg);
-        int mism = 0, tested = 0; float[] ot = new float[1];
-        for (int i = 0; i < 20000; i++) {
-            double ox = 20 + rr.nextDouble() * 160, oy = 10 + rr.nextDouble() * 80, oz = 20 + rr.nextDouble() * 160;
-            double dx = rr.nextGaussian(), dy = rr.nextGaussian(), dz = rr.nextGaussian(), l = Math.sqrt(dx*dx+dy*dy+dz*dz);
-            dx /= l; dy /= l; dz /= l;
-            if (pg.isSolid((int)Math.floor(ox),(int)Math.floor(oy),(int)Math.floor(oz))) continue;
-            tested++;
-            var ref = VoxelTracer.trace(pg, ox, oy, oz, dx, dy, dz, 60);
-            int[] gl = m2.trace((float)ox,(float)oy,(float)oz,(float)dx,(float)dy,(float)dz,60f, ot);
-            boolean same = (gl != null) == ref.hit && (!ref.hit || (gl[0]==ref.x && gl[1]==ref.y && gl[2]==ref.z && Math.abs(ot[0]-ref.t) < 1e-2));
-            if (!same) mism++;
-        }
-        check(mism <= tested / 500, "GLSL mirror on packed buffers matches reference (mismatch " + mism + "/" + tested + ")");
-        // block ids survive packing (odd and even voxel)
-        pg.set(3, 3, 3, 1234, true); pg.set(4, 3, 3, 4001, true);
-        PackedTracerMirror m3 = new PackedTracerMirror(pg);
-        check(m3.blockId(3, 3, 3) == 1234 && m3.blockId(4, 3, 3) == 4001, "packed u16 block ids round-trip");
-        check(GpuPacker.scene(new SceneState()).capacity() == SrLayout.SIZE_SCENE, "scene buffer size");
-
-        // ---- GLSL/Java layout agreement ----
-        try {
-            String glsl = java.nio.file.Files.readString(java.nio.file.Path.of("packkit/shaders/softraced/sr_buffers.glsl"));
-            check(glsl.contains("ivec3(256, 128, 256)") && glsl.contains("ivec3(32, 16, 32)") && glsl.contains("SR_MAX_SLOTS " + SrLayout.MAX_SLOTS)
-                  && glsl.contains("SR_MAX_LIGHTS " + SrLayout.MAX_LIGHTS) && glsl.contains("binding = " + SrLayout.BUF_BRICK_INDEX)
-                  && glsl.contains("binding = " + SrLayout.BUF_PALETTE) && glsl.contains("0x53520001u"), "sr_buffers.glsl matches SrLayout");
-        } catch (java.io.IOException e) { check(false, "read sr_buffers.glsl: " + e); }
-        // ---- bounded CPU task pool ----
-        boolean sharedPoolCloseRejected = false;
-        try { SrTaskPool.shared().close(); }
-        catch (UnsupportedOperationException expected) { sharedPoolCloseRejected = true; }
-        check(sharedPoolCloseRejected, "shared CPU pool cannot be shut down by an individual caller");
-        try (SrTaskPool pool = new SrTaskPool(2)) {
-            var ordered = pool.invokeAll(java.util.List.of(
-                    () -> 17,
-                    () -> 23,
-                    () -> 42
-            ));
-            check(pool.workerCount() == 2 && ordered.equals(java.util.List.of(17, 23, 42)),
-                    "bounded CPU pool executes independent tasks and preserves result order");
-            check(pool.queuedTaskCount() >= 0, "CPU pool exposes bounded queue telemetry");
-            java.util.concurrent.CyclicBarrier barrier = new java.util.concurrent.CyclicBarrier(2);
-            var threadNames = pool.<String>invokeAll(java.util.List.of(
-                    () -> { barrier.await(2, java.util.concurrent.TimeUnit.SECONDS); return Thread.currentThread().getName(); },
-                    () -> { barrier.await(2, java.util.concurrent.TimeUnit.SECONDS); return Thread.currentThread().getName(); }
-            ));
-            check(!threadNames.get(0).equals(threadNames.get(1))
-                    && threadNames.get(0).startsWith("Softraced-CPU-")
-                    && threadNames.get(1).startsWith("Softraced-CPU-"),
-                    "CPU pool executes independent packing work on distinct background workers");
-        }
-
-        String saturatedCallerThread = Thread.currentThread().getName();
-        try (SrTaskPool saturatedPool = new SrTaskPool(1, 1)) {
-            java.util.concurrent.CountDownLatch releaseSaturatedWorker = new java.util.concurrent.CountDownLatch(1);
-            java.util.List<String> saturatedResults = saturatedPool.invokeAll(java.util.List.<java.util.concurrent.Callable<String>>of(
-                    () -> {
-                        if (!releaseSaturatedWorker.await(2, java.util.concurrent.TimeUnit.SECONDS))
-                            throw new IllegalStateException("saturated worker was not released");
-                        return Thread.currentThread().getName();
-                    },
-                    () -> Thread.currentThread().getName(),
-                    () -> {
-                        releaseSaturatedWorker.countDown();
-                        return Thread.currentThread().getName();
-                    }
-            ));
-            check(saturatedResults.get(0).startsWith("Softraced-CPU-")
-                    && saturatedResults.get(1).startsWith("Softraced-CPU-")
-                    && saturatedResults.get(2).equals(saturatedCallerThread),
-                    "bounded pool applies caller-runs backpressure under saturation without losing task results");
-        }
-
-        SrTaskPool closedPool = new SrTaskPool(1);
-        closedPool.close();
-        boolean shutdownSubmissionRejected = false;
-        try { closedPool.invokeAll(java.util.List.of(() -> 1)); }
-        catch (java.util.concurrent.RejectedExecutionException expected) { shutdownSubmissionRejected = true; }
-        check(shutdownSubmissionRejected,
-                "submissions after CPU pool shutdown fail fast instead of leaving invokeAll futures incomplete");
-
-        // ---- coordinator stop/restart lifecycle ----
-        SrWorker lifecycleWorker = new SrWorker(5L);
-        java.util.concurrent.CountDownLatch firstJobEntered = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.CountDownLatch releaseFirstJob = new java.util.concurrent.CountDownLatch(1);
-        lifecycleWorker.start(() -> {
-            firstJobEntered.countDown();
-            boolean released = false;
-            while (!released) {
-                try { released = releaseFirstJob.await(10, java.util.concurrent.TimeUnit.MILLISECONDS); }
-                catch (InterruptedException ignored) { /* simulate a non-interruptible engine task */ }
-            }
-        });
-        boolean firstJobStarted = false;
-        try { firstJobStarted = firstJobEntered.await(2, java.util.concurrent.TimeUnit.SECONDS); }
-        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
-        check(firstJobStarted, "coordinator starts its first background job");
-        lifecycleWorker.stop(10L);
-        check(lifecycleWorker.isStopping(), "timed-out stop retains the live worker reference");
-        java.util.concurrent.atomic.AtomicInteger prematureRuns = new java.util.concurrent.atomic.AtomicInteger();
-        lifecycleWorker.start(prematureRuns::incrementAndGet);
-        check(prematureRuns.get() == 0 && lifecycleWorker.isStopping(),
-                "restart does not create a second coordinator while the previous job is unwinding");
-        releaseFirstJob.countDown();
-        long workerExitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
-        while (lifecycleWorker.isStopping() && System.nanoTime() < workerExitDeadline) Thread.yield();
-        java.util.concurrent.CountDownLatch restartedJob = new java.util.concurrent.CountDownLatch(1);
-        lifecycleWorker.start(restartedJob::countDown);
-        boolean restarted = false;
-        try { restarted = restartedJob.await(2, java.util.concurrent.TimeUnit.SECONDS); }
-        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
-        check(restarted, "coordinator restarts after the prior worker has fully exited");
-        lifecycleWorker.stop();
-        lifecycleWorker.start(() -> { throw new IllegalStateException("worker regression probe"); });
-        long failureDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
-        while (lifecycleWorker.lastFailure() == null && System.nanoTime() < failureDeadline) Thread.yield();
-        check(lifecycleWorker.lastFailure() instanceof IllegalStateException,
-                "coordinator exposes job failures instead of silently swallowing them");
-        lifecycleWorker.stop();
-
-        java.nio.ByteBuffer[] packedBuffers = GpuPacker.packVoxelBuffers(g, new BlockPalette());
-        check(packedBuffers.length == 6
-                && packedBuffers[0].remaining() == SrLayout.SIZE_FACES
-                && packedBuffers[1].remaining() == SrLayout.SIZE_SHAPES
-                && packedBuffers[2].remaining() == SrLayout.SIZE_BRICK_INDEX
-                && packedBuffers[3].remaining() == SrLayout.SIZE_OCCUPANCY
-                && packedBuffers[4].remaining() == SrLayout.SIZE_BLOCK_IDS
-                && packedBuffers[5].remaining() == SrLayout.SIZE_PALETTE,
-                "parallel voxel packing produces all six correctly sized SSBO payloads");
-
-
-        long[] uploadedVersions = {-1L, -1L, -1L, -1L, -1L, -1L};
-        BlockPalette dirtyPackPalette = new BlockPalette();
-        VoxelGrid dirtyPackGrid = new VoxelGrid(8, 8, 8, 4);
-        java.util.List<GpuPacker.PreparedBuffer> initialDirtyPack =
-                GpuPacker.packDirtyBuffers(dirtyPackGrid, dirtyPackPalette, uploadedVersions);
-        for (GpuPacker.PreparedBuffer prepared : initialDirtyPack)
-            uploadedVersions[prepared.versionIndex()] = prepared.version();
-        check(initialDirtyPack.size() == 6
-                && initialDirtyPack.stream().allMatch(prepared -> prepared.fullData() != null && prepared.update() == null),
-                "first dirty pack emits complete independent SSBO payloads");
-        dirtyPackGrid.setKind(1, 1, 1, 7, VoxelGrid.OPAQUE);
-        java.util.List<GpuPacker.PreparedBuffer> incrementalDirtyPack =
-                GpuPacker.packDirtyBuffers(dirtyPackGrid, dirtyPackPalette, uploadedVersions);
-        for (GpuPacker.PreparedBuffer prepared : incrementalDirtyPack)
-            uploadedVersions[prepared.versionIndex()] = prepared.version();
-        check(incrementalDirtyPack.size() == 3
-                && incrementalDirtyPack.stream().allMatch(prepared -> prepared.fullData() == null && prepared.update() != null),
-                "incremental dirty brick-index, occupancy and block-ID ranges are packed as independent worker tasks");
-        check(GpuPacker.packDirtyBuffers(dirtyPackGrid, dirtyPackPalette, uploadedVersions).isEmpty(),
-                "clean SSBO versions schedule no packing work");
-
-        // Worker-side capture must only touch a detached WorldView returned on the client thread.
-        java.util.concurrent.atomic.AtomicBoolean copiedOnOwnerThread = new java.util.concurrent.atomic.AtomicBoolean();
-        java.util.concurrent.atomic.AtomicBoolean readOnWorkerThread = new java.util.concurrent.atomic.AtomicBoolean();
-        java.util.concurrent.atomic.AtomicReference<Throwable> captureFailure = new java.util.concurrent.atomic.AtomicReference<>();
-        Thread ownerThread = Thread.currentThread();
-        Object airState = new Object();
-        WorldView workerLiveWorld = new WorldView() {
-            public int minY() { return 0; }
-            public int maxYExclusive() { return 128; }
-            public Object stateAt(int x, int y, int z) { throw new AssertionError("worker touched live world state"); }
-            public BlockData describe(Object state) { throw new AssertionError("worker described live Minecraft state"); }
-            @Override public WorldView copyForWorker(int blockX, int blockZ, int originY, int top, boolean includeHalo,
-                                                  java.util.function.Function<Object, BlockData> describer) {
-                copiedOnOwnerThread.set(Thread.currentThread() == ownerThread);
-                return new WorldView() {
-                    public int minY() { return 0; }
-                    public int maxYExclusive() { return 128; }
-                    public Object stateAt(int x, int y, int z) {
-                        if (!Thread.currentThread().getName().startsWith("Softraced-CPU-")) throw new AssertionError("palette reads did not run on a Softraced CPU-pool worker");
-                        readOnWorkerThread.set(true);
-                        return airState;
-                    }
-                    public BlockData describe(Object state) {
-                        if (!Thread.currentThread().getName().startsWith("Softraced-CPU-")) throw new AssertionError("state description did not run on a Softraced CPU-pool worker");
-                        readOnWorkerThread.set(true);
-                        return BlockData.airBlock();
-                    }
-                    @Override public boolean isAirSection(int x, int y, int z) { return true; }
-                };
-            }
-        };
-        SrEngine workerCaptureEngine = new SrEngine();
-        workerCaptureEngine.setAsyncSnapshotProcessing(true);
-        workerCaptureEngine.tick(workerLiveWorld, new PlayerView(0, 64, 0, 0, 0, 1, null, null));
-        int queuedWorkerCaptures = workerCaptureEngine.pendingSnapshotCount();
-        Thread captureCoordinator = new Thread(() -> {
-            try { workerCaptureEngine.processPendingSnapshots(); }
-            catch (Throwable failure) { captureFailure.set(failure); }
-        }, "Softraced-test-coordinator");
-        captureCoordinator.start();
-        try { captureCoordinator.join(10000L); }
-        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); captureFailure.set(interrupted); }
-        if (captureCoordinator.isAlive()) {
-            captureCoordinator.interrupt();
-            captureFailure.compareAndSet(null, new AssertionError("worker snapshot capture timed out"));
-        }
-        check(copiedOnOwnerThread.get() && queuedWorkerCaptures > 0 && readOnWorkerThread.get()
-                        && workerCaptureEngine.pendingSnapshotCount() == 0 && captureFailure.get() == null,
-                "column snapshot reads run on CPU workers from detached copies, never from the live world");
-
-        System.out.println(fails == 0 ? "ALL PASSED" : fails + " FAILED");
-        System.exit(fails == 0 ? 0 : 1);
-    }
-}
+YªçŠx-®éÜj×¢ëiºÚ+Š§j[h‘éÜ¢éíÛ~ôÕ:-jZ.¶›­–)Þ³W6¶vRFWbç6ögG&6VBæ6÷&S° ¢ò¢¢Æ–âÖÖ–â†&æW72†æò¥Væ—BæVVFVB“¢¦fÖ7÷WBFWbç6ögG&6VBæ6÷&Rä6÷&U6VÆeFW7B¢ð§V&Æ–2f–æÂ6Æ726÷&U6VÆeFW7B°¢7FF–2–çBf–Ç2Ò°¢7FF–2fö–B6†V6²†&ööÆVâ2Â7G&–ærv†B’²–b‚2’²f–Ç2²³²7—7FVÒæ÷WBç&–çFÆâ‚$d”Ã¢"²v†B“²ÒVÇ6R7—7FVÒæ÷WBç&–çFÆâ‚&ö³¢"²v†B“²Ð ¢V&Æ–27FF–2fö–BÖ–â…7G&–æuµÒ’°¢f÷†VÄw&–BrÒæWrf÷†VÄw&–B…7$Æ–÷WBåt”äDõuõ‚Â7$Æ–÷WBåt”äDõuõ’Â7$Æ–÷WBåt”äDõuõ¢“°¢rç6WBƒÂRÂÂÂG'VR“°¢6†V6²†ræ—56öÆ–BƒÂRÂ’Â'6WBö—56öÆ–B"“°¢6†V6²‚ræ—56öÆ–BƒÂRÂ’Â&æV–v†&÷W"V×G’"“°¢rç6WBƒÂRÂÂÂfÇ6R“°¢6†V6²‚ræ—56öÆ–BƒÂRÂ’Â&6ÆV"f÷†VÂ"“° ¢f÷†VÄw&–B6†–gFVBÒæWrf÷†VÄw&–BƒbÂ‚ÂbÂ‚“°¢6†–gFVBç6WD÷&–v–âƒÂÂ“°¢6†–gFVBç6WBƒ"Â"Â"ÂrÂG'VR“°¢6†–gFVBç6WBƒÂ"Â"Â#’ÂG'VR“°¢6†–gFVBç6†–gD÷&–v–âƒ‚ÂÂ“°¢6†V6²‡6†–gFVBæ—56öÆ–BƒÂ"Â"’bb6†–gFVBæ&Æö6´–BƒÂ"Â"’ÓÒ#’Â'v–æF÷r6†–gB&WF–ç2÷fW&Æ–ær'&–6²FF"“°¢6†V6²‚6†–gFVBæ6öçF–ç2ƒ"Â"Â"’Â'v–æF÷r6†–gBG&÷26VÆÇ2÷WG6–FRF†RæWr&÷VæG2"“°¢6†–gFVBç6†–gD÷&–v–âƒbÂÂ“°¢6†V6²‚6†–gFVBæ—56öÆ–BƒÂ"Â"’Â'6V6öæBv–æF÷r6†–gBG&÷2öÆBæöâÖ÷fW&Æ–ærFF"“°¢6†V6²‡6†–gFVBç6WBƒ‚Â"Â"Â3ÂG'VR’bb6†–gFVBæ&Æö6´–Bƒ‚Â"Â"’ÓÒ3Â'6†–gFVBw&–B6fVÇ’&WW6W2&VÆV6VB'&–6²6Æ÷G2"“° ¢f÷†VÄw&–BF—'G”w&–BÒæWrf÷†VÄw&–Bƒ‚Â‚Â‚ÂB“°¢Æöær'&–6µfW'6–öâÒF—'G”w&–Bæ'&–6´–æFW…fW'6–öâ‚“°¢Æöærö67Wæ7•fW'6–öâÒF—'G”w&–Bæö67Wæ7•fW'6–öâ‚“°¢Æöær–EfW'6–öâÒF—'G”w&–Bæ&Æö6´–EfW'6–öâ‚“°¢F—'G”w&–Bç6WD¶–æBƒÂÂÂrÂf÷†VÄw&–BäõTR“°¢6†V6²†F—'G”w&–Bæ'&–6´–æFW…fW'6–öâ‚’â'&–6µfW'6–öà¢bbF—'G”w&–Bæö67Wæ7•fW'6–öâ‚’âö67Wæ7•fW'6–öà¢bbF—'G”w&–Bæ&Æö6´–EfW'6–öâ‚’â–EfW'6–öâÀ¢&f—'7Bf÷†VÂ–â'&–6²F—'F–W2–æFW‚Âö67Wæ7’æB&Æö6²Ö–B54$÷2"“°¢'&–6µfW'6–öâÒF—'G”w&–Bæ'&–6´–æFW…fW'6–öâ‚“°¢F—'G”w&–Bç6WD¶–æBƒ"ÂÂÂ‚Âf÷†VÄw&–BäõTR“°¢6†V6²†F—'G”w&–Bæ'&–6´–æFW…fW'6–öâ‚’ÓÒ'&–6µfW'6–öà¢bbF—'G”w&–Bæö67Wæ7•fW'6–öâ‚’âö67Wæ7•fW'6–öâÀ¢&FF—F–öæÂf÷†VÂ–ââÆÆö6FVB'&–6²FöW2æ÷BF—'G’'&–6²Ö–æFW‚54$ò"“°¢Æöær7F&ÆTö67Wæ7’ÒF—'G”w&–Bæö67Wæ7•fW'6–öâ‚“°¢Æöær&–÷$–EfW'6–öâÒF—'G”w&–Bæ&Æö6´–EfW'6–öâ‚“°¢F—'G”w&–Bç6WD¶–æBƒ"ÂÂÂ’Âf÷†VÄw&–BäõTR“°¢6†V6²†F—'G”w&–Bæö67Wæ7•fW'6–öâ‚’ÓÒ7F&ÆTö67Wæ7¢bbF—'G”w&–Bæ&Æö6´–EfW'6–öâ‚’â&–÷$–EfW'6–öâÀ¢&&Æö6²Ö–BÖöæÇ’VF—G2Fòæ÷BF—'G’ö67Wæ7’54$ò"“°¢F—'G”w&–Bç6WD¶–æBƒÂÂÂÂf÷†VÄw&–Bä•"“°¢6†V6²†F—'G”w&–Bæ'&–6´–æFW…fW'6–öâ‚’ÓÒ'&–6µfW'6–öâÀ¢'&VÖ÷f–ærf÷†VÂg&öÒæöâÖV×G’'&–6²FöW2æ÷BF—'G’'&–6²Ö–æFW‚54$ò"“°¢F—'G”w&–Bç6WD¶–æBƒ"ÂÂÂÂf÷†VÄw&–Bä•"“°¢6†V6²†F—'G”w&–Bæ'&–6´–æFW…fW'6–öâ‚’â'&–6µfW'6–öâÀ¢'&VÖ÷f–ærF†Rf–æÂf÷†VÂF—'F–W2'&–6²Ö–æFW‚54$ò"“°¢Æöær6ÆV$ö67Wæ7•fW'6–öâÒF—'G”w&–Bæö67Wæ7•fW'6–öâ‚“°¢F—'G”w&–Bæ6ÆV"‚“°¢6†V6²†F—'G”w&–Bæö67Wæ7•fW'6–öâ‚’â6ÆV$ö67Wæ7•fW'6–öà¢bbF—'G”w&–Bæ&Æö6´–EfW'6–öâ‚’â–EfW'6–öâÀ¢&w&–B6ÆV"–çfÆ–FFW2f÷†VÂ–ÆöBfW'6–öç2"“° ¢f÷†VÄw&–B&V7–6ÆVDw&–BÒæWrf÷†VÄw&–BƒbÂ‚Â‚Â“°¢&V7–6ÆVDw&–Bç6WD¶–æBƒÂÂÂ#2Âf÷†VÄw&–BäõTR“°¢&V7–6ÆVDw&–Bç6WD¶–æBƒÂÂÂÂf÷†VÄw&–Bä•"“°¢Æöær&V7–6ÆVD–EfW'6–öâÒ&V7–6ÆVDw&–Bæ&Æö6´–EfW'6–öâ‚“°¢&V7–6ÆVDw&–Bç6WD¶–æBƒ’ÂÂÂÂf÷†VÄw&–BäõTR“°¢6†V6²‡&V7–6ÆVDw&–Bæ&Æö6´–EfW'6–öâ‚’â&V7–6ÆVD–EfW'6–öâÀ¢'&V7–6ÆVB6Æ÷B6ÆV'27FÆRuR&Æö6²”G2WfVâv†VâF†R&WÆ6VÖVçB”B—2¦W&ò"“° ¢f÷†VÄw&–B&ævTw&–BÒæWrf÷†VÄw&–BƒbÂ‚Â‚ÂB“°¢&ævTw&–Bç6WD¶–æBƒÂÂÂ3Âf÷†VÄw&–BäõTR“°¢&ævTw&–Bç6WD¶–æBƒ’ÂÂÂ3"Âf÷†VÄw&–BäõTR“°¢–çEµÒ'&–6µ&ævRÒ&ævTw&–Bæ6öç7VÖT'&–6´–æFW„F—'G•&ævR‚“°¢–çEµÒö67Wæ7•&ævRÒ&ævTw&–Bæ6öç7VÖTö67Wæ7”F—'G•&ævR‚“°¢–çEµÒ–E&ævRÒ&ævTw&–Bæ6öç7VÖT&Æö6´–DF—'G•&ævR‚“°¢6†V6²†'&–6µ&ævU³ÒÓÒbb'&–6µ&ævU³ÒÓÒ ¢bbö67Wæ7•&ævU³ÒÓÒbbö67Wæ7•&ævU³ÒÓÒ ¢bb–E&ævU³ÒÓÒbb–E&ævU³ÒÓÒ"À¢&F—'G’f÷†VÂFF6öÆW66W2F¦6VçB'&–6²÷6Æ÷BVF—G2–çFò&÷VæFVB&ævW2"“°¢¦fææ–òä'—FT'VffW"6¶VD'&–6µ&ævRÒwU6¶W"æ'&–6´–æFW…&ævR‡&ævTw&–BÂ'&–6µ&ævU³ÒÂ"“°¢¦fææ–òä'—FT'VffW"6¶VDö67Wæ7•&ævRÒwU6¶W"æö67Wæ7•&ævR‡&ævTw&–BÂö67Wæ7•&ævU³ÒÂ"“°¢¦fææ–òä'—FT'VffW"6¶VD–E&ævRÒwU6¶W"æ&Æö6´–G5&ævR‡&ævTw&–BÂ–E&ævU³ÒÂ"“°¢6†V6²‡6¶VD'&–6µ&ævRç&VÖ–æ–ær‚’ÓÒ"¢–çFVvW"ä%•DU0¢bb6¶VD'&–6µ&ævRæ4–çD'VffW"‚’ævWBƒ’ÓÒ&ævTw&–Bæ'&–6´–æFW„FF‚•³Ð¢bb6¶VD'&–6µ&ævRæ4–çD'VffW"‚’ævWBƒ’ÓÒ&ævTw&–Bæ'&–6´–æFW„FF‚•³ÒÀ¢&'&–6²Ö–æFW‚&ævR6¶W"&W6W'fW26VÆÂ÷&FW"æBW†7B'—FRÆVæwF‚"“°¢6†V6²‡6¶VDö67Wæ7•&ævRç&VÖ–æ–ær‚’ÓÒ"¢7$Æ–÷WBäô45õT”åE5õU%õ4ÄõB¢–çFVvW"ä%•DU0¢bb6¶VDö67Wæ7•&ævRæ4–çD'VffW"‚’ævWBƒ’ÓÒ&ævTw&–Bæö67Wæ7”FF‚•³ÒÀ¢&ö67Wæ7’&ævR6¶W"&W6W'fW26ö×ÆWFR6Æ÷B&V6÷&G2"“°¢6†V6²‡6¶VD–E&ævRç&VÖ–æ–ær‚’ÓÒ"¢f÷†VÄw&–Bä%$”4µõdõ„TÅ2¢6†÷'Bä%•DU0¢bb6¶VD–E&ævRæ56†÷'D'VffW"‚’ævWBƒ’ÓÒ&ævTw&–Bæ&Æö6´–DFF‚•³ÒÀ¢&&Æö6²Ô”B&ævR6¶W"&W6W'fW26ö×ÆWFRSb6Æ÷B&V6÷&G2"“°¢&ævTw&–Bæ6ÆV"‚“°¢–çEµÒ6ÆV$'&–6µ&ævRÒ&ævTw&–Bæ6öç7VÖT'&–6´–æFW„F—'G•&ævR‚“°¢–çEµÒ6ÆV$ö67Wæ7•&ævRÒ&ævTw&–Bæ6öç7VÖTö67Wæ7”F—'G•&ævR‚“°¢–çEµÒ6ÆV$–E&ævRÒ&ævTw&–Bæ6öç7VÖT&Æö6´–DF—'G•&ævR‚“°¢6†V6²†6ÆV$'&–6µ&ævU³ÒÓÒbb6ÆV$'&–6µ&ævU³ÒÓÒ ¢bb6ÆV$ö67Wæ7•&ævU³ÒÓÒbb6ÆV$ö67Wæ7•&ævU³ÒÓÒ ¢bb6ÆV$–E&ævU³ÒÓÒbb6ÆV$–E&ævU³ÒÓÒ"À¢&w&–B6ÆV"Ö&·2ÆÂ&Wf–÷W6Ç’ÆÆö6FVB–æFW‚æB6Æ÷B–ÆöG2F—'G’"“° ¢f÷†VÄw&–B6†–gE&ævTw&–BÒæWrf÷†VÄw&–BƒbÂ‚Â‚ÂB“°¢6†–gE&ævTw&–Bç6WD¶–æBƒÂÂÂCÂf÷†VÄw&–BäõTR“°¢6†–gE&ævTw&–Bæ6öç7VÖT'&–6´–æFW„F—'G•&ævR‚“°¢6†–gE&ævTw&–Bæ6öç7VÖTö67Wæ7”F—'G•&ævR‚“°¢6†–gE&ævTw&–Bæ6öç7VÖT&Æö6´–DF—'G•&ævR‚“°¢Æöær6†–gDö67Wæ7•fW'6–öâÒ6†–gE&ævTw&–Bæö67Wæ7•fW'6–öâ‚“°¢Æöær6†–gD–EfW'6–öâÒ6†–gE&ævTw&–Bæ&Æö6´–EfW'6–öâ‚“°¢6†–gE&ævTw&–Bç6†–gD÷&–v–âƒ‚ÂÂ“°¢–çEµÒ6†–gD–æFW…&ævRÒ6†–gE&ævTw&–Bæ6öç7VÖT'&–6´–æFW„F—'G•&ævR‚“°¢–çEµÒ6†–gDö67Wæ7•&ævRÒ6†–gE&ævTw&–Bæ6öç7VÖTö67Wæ7”F—'G•&ævR‚“°¢–çEµÒ6†–gD–E&ævRÒ6†–gE&ævTw&–Bæ6öç7VÖT&Æö6´–DF—'G•&ævR‚“°¢6†V6²‡6†–gD–æFW…&ævU³ÒÓÒbb6†–gD–æFW…&ævU³ÒÓÒ ¢bb6†–gDö67Wæ7•&ævU³ÒÃÒ6†–gDö67Wæ7•&ævU³Ð¢bb6†–gD–E&ævU³ÒÃÒ6†–gD–E&ævU³Ð¢bb6†–gE&ævTw&–Bæö67Wæ7•fW'6–öâ‚’ÓÒ6†–gDö67Wæ7•fW'6–öà¢bb6†–gE&ævTw&–Bæ&Æö6´–EfW'6–öâ‚’ÓÒ6†–gD–EfW'6–öâÀ¢'v–æF÷r6†–gG2F—'G’F†R'&–6²–æFW‚v—F†÷WBWÆöF–ærVæ6†ævVBööÆVBf÷†VÂ6Æ÷G2"“° ¢&Æö6µÆWGFRF—'G•ÆWGFRÒæWr&Æö6µÆWGFR‚“°¢Æöærf6UfW'6–öâÒF—'G•ÆWGFRæf6UfW'6–öâ‚’ÂÆWGFUfW'6–öâÒF—'G•ÆWGFRçÆWGFUfW'6–öâ‚“°¢F—'G•ÆWGFRç6WDf6Rƒ2ÂÂbÂbÂb“°¢6†V6²†F—'G•ÆWGFRæf6UfW'6–öâ‚’âf6UfW'6–öâbbF—'G•ÆWGFRçÆWGFUfW'6–öâ‚’ÓÒÆWGFUfW'6–öâÀ¢&f6R6öÆ÷W"6†ævW2öæÇ’F—'G’F†Rf6RÖ6öÆ÷W"54$ò"“°¢f6UfW'6–öâÒF—'G•ÆWGFRæf6UfW'6–öâ‚“°¢F—'G•ÆWGFRç6WDÖFW&–Âƒ2ÂãFbÂã&b“°¢6†V6²†F—'G•ÆWGFRæf6UfW'6–öâ‚’ÓÒf6UfW'6–öâbbF—'G•ÆWGFRçÆWGFUfW'6–öâ‚’âÆWGFUfW'6–öâÀ¢&ÖFW&–Â6†ævW2öæÇ’F—'G’F†RÖFW&–Â×ÆWGFR54$ò"“°¢f6UfW'6–öâÒF—'G•ÆWGFRæf6UfW'6–öâ‚“°¢ÆWGFUfW'6–öâÒF—'G•ÆWGFRçÆWGFUfW'6–öâ‚“°¢F—'G•ÆWGFRæÇ•F–çBƒ2ÂæWrfÆöEµ×³ãFbÂãvbÂã–gÒÂfÇ6RÂfÇ6R“°¢6†V6²†F—'G•ÆWGFRæf6UfW'6–öâ‚’âf6UfW'6–öâbbF—'G•ÆWGFRçÆWGFUfW'6–öâ‚’âÆWGFUfW'6–öâÀ¢&&–öÖRF–çB6†ævW2F—'G’&÷F‚f6RÖ6öÆ÷W"æBÆWGFR54$÷2"“° ¢6†UF&ÆRF—'G•6†W2ÒæWr6†UF&ÆR‚“°¢Æöær6†UfW'6–öâÒF—'G•6†W2çfW'6–öâ‚“°¢F—'G•6†W2ç&Vv—7FW"ƒ2ÂæWr–çEµ6†UF&ÆRäÔ4µõT”åE5Ò“°¢6†V6²†F—'G•6†W2çfW'6–öâ‚’â6†UfW'6–öâÀ¢&æWr6†R&Vv—7G&F–öâGfæ6W2F†R6†R54$òfW'6–öâ"“°¢6†UF&ÆR6öÆÆ—6–öå6†W2ÒæWr6†UF&ÆR‚“°¢–çEµÒ6öÆÆ—6–öäÒæWr–çEµ6†UF&ÆRäÔ4µõT”åE5Ó°¢–çEµÒ6öÆÆ—6–öä"ÒæWr–çEµ6†UF&ÆRäÔ4µõT”åE5Ó°¢6öÆÆ—6–öä³ÒÒ3°¢6öÆÆ—6–öä%³ÒÒ°¢6†V6²†¦fçWF–Âä'&—2æ†6„6öFR†6öÆÆ—6–öä’ÓÒ¦fçWF–Âä'&—2æ†6„6öFR†6öÆÆ—6–öä"’À¢'6†RÖ¶W’&Vw&W76–öâf—‡GW&W2†fRFVÆ–&W&FR†6‚6öÆÆ—6–öâ"“°¢–çB6öÆÆ—6–öä–BÒ6öÆÆ—6–öå6†W2ç&Vv—7FW"ƒrÂ6öÆÆ—6–öä“°¢–çB6öÆÆ—6–öä$–BÒ6öÆÆ—6–öå6†W2ç&Vv—7FW"ƒrÂ6öÆÆ—6–öä"“°¢6†V6²†6öÆÆ—6–öä–BÒ6öÆÆ—6–öä$–Bbb6öÆÆ—6–öå6†W2ç&Vv—7FW"ƒrÂ6öÆÆ—6–öä’ÓÒ6öÆÆ—6–öä–BÀ¢&6öçFVçBÖFG&W76VB6†R¶W—2F—7F–æwV—6‚†6‚6öÆÆ—6–öç2æB7F–ÆÂFVGWÆ–6FR–FVçF–6ÂÖ6·2"“° ¢7$6öæf–rÆVv7”6öæf–rÒ7$6öæf–rç'6R†æWr¦fæ–òå7G&–æu&VFW"€¢'µÂ'66ä6öÇVÖç5W%F–6µÂ#£#BÅÂ'G&6U&F—W5Â#£#SbÅÂ&Ö„Æ–v‡G5W$6‡VæµÂ#£#ÅÂ&Ö„Æ–v‡G5Â#£SÅÂ'W&dÖöFUÂ#£ÅÂ'FW‡GW&T6öÆ÷'5Â#§G'VRÅÂ&×VÇF•F‡&VEÂ#§G'VWÒ"’“°¢6†V6²†ÆVv7”6öæf–ræ6öæf–ufW'6–öâÓÒ"bbÆVv7”6öæf–rç66ä6öÇVÖç5W%F–6²ÓÒBbbÆVv7”6öæf–rçG&6U&F—W2ÓÒc@¢bbÆVv7”6öæf–ræÖ„Æ–v‡G5W$6‡Væ²ÓÒ‚bbÆVv7”6öæf–ræÖ„Æ–v‡G2ÓÒ#€¢bbÆVv7”6öæf–rçW&dÖöFRÓÒ7$6öæf–råU$eôÄõuôÄDTä5’bbÆVv7”6öæf–rçFW‡GW&T6öÆ÷'2bbÆVv7”6öæf–ræ×VÇF•F‡&VBÀ¢&ÆVv7’†–v‚Ö6÷7B6öæf–w2Ö–w&FRFò6fRFVfVÇG2"“° ¢7$6öæf–r6fTFVfVÇG2ÒæWr7$6öæf–r‚“°¢6†V6²‡6fTFVfVÇG2çW&dÖöFRÓÒ7$6öæf–råU$eôÄõuôÄDTä5’bb6fTFVfVÇG2ç66ä6öÇVÖç5W%F–6²ÃÒ@¢bb6fTFVfVÇG2çG&6U&F—W2ÃÒcBbb6fTFVfVÇG2çFW‡GW&T6öÆ÷'2bb6fTFVfVÇG2æ×VÇF•F‡&VBÀ¢'6fRFVfVÇG2fö–B6÷7FÇ’FW‡GW&R’ôòæBVç6fRv÷&¶W"66W72"“° ¢òò–Ö×WF&ÆRv÷&ÆB6æ6†÷G2×W7B6öçF–âæòÖ–æV7&gB7FFR†æFÆW2æB×W7BFVWÖ6÷’×WF&ÆR&Æö6²ÖWFFFà¢ö&¦V7BÆ—fU7FFRÒæWrö&¦V7B‚“°¢F÷V&ÆUµÒÆ—fT&÷‚Ò³ÂÂÂÂÂÓ°¢–çEµÒÆ—fTf6W2Ò³Â"Â2ÂBÂRÂgÓ°¢fÆöEµÒÆ—fTÖFW&–ÂÒ³ãFbÂã&gÓ°¢&Æö6´FFÆ—fTFFÒæWr&Æö6´FF‚'FW7C§6†R"ÂçVÆÂÂÂfÇ6RÂfÇ6RÂfÇ6RÂÀ¢¦fçWF–ÂäÆ—7Bæöb†Æ—fT&÷‚’ÂÆ—fTf6W2ÂÆ—fTÖFW&–Â“°¢v÷&ÆEf–WrÆ—fUv÷&ÆBÒæWrv÷&ÆEf–Wr‚’°¢V&Æ–2–çBÖ–å’‚’²&WGW&â²Ð¢V&Æ–2–çBÖ…”W†6ÇW6—fR‚’²&WGW&âƒ²Ð¢V&Æ–2ö&¦V7B7FFTB†–çB‚Â–çB’Â–çB¢’²&WGW&âÆ—fU7FFS²Ð¢V&Æ–2&Æö6´FFFW67&–&R„ö&¦V7B7FFR’²&WGW&âÆ—fTFF²Ð¢Ó°¢¦fçWF–Âä–FVçF—G”†6„ÖÄö&¦V7BÂ&Æö6´FFâFW67&—F–öç2ÒæWr¦fçWF–Âä–FVçF—G”†6„ÖÃâ‚“°¢6öÇVÖå6æ6†÷B6æ6†÷BÒ6öÇVÖå6æ6†÷Bæ6GW&R†Æ—fUv÷&ÆBÂÂÂÂ‚ÂFW67&—F–öç2ÂtÂ“°¢ö&¦V7B6æ6†÷E7FFRÒ6æ6†÷Bç7FFTBƒÂÂ“°¢Æ—fT&÷…³ÒÒãsS°¢Æ—fTf6W5³ÒÒ““°¢Æ—fTÖFW&–Å³ÒÒã–c°¢&Æö6´FFg&÷¦VâÒ6æ6†÷BæFW67&–&R‡6æ6†÷E7FFR“°¢6†V6²‡6æ6†÷E7FFRÒÆ—fU7FFRbb6æ6†÷BævVæW&F–öâ‚’ÓÒtÂbb6æ6†÷BçVæ—VU7FFT6÷VçB‚’ÓÒ¢bb6æ6†÷Bæ6GW&VD6VÆÄ6÷VçB‚’ÓÒ’¢’¢‚bbFW67&—F–öç2ç6—¦R‚’ÓÒÀ¢&6öÇVÖâ6æ6†÷B7F÷&W2FVGWÆ–6FVB÷VRFö¶Vç2æB&÷VæFVB†Æò"“°¢6†V6²‡6æ6†÷BæFW67&–&R‡6æ6†÷Bç7FFTBƒÂÓÂ’’æ—"‚’Â'6æ6†÷B&VG2÷WG6–FRv÷&ÆB†V–v‡B2—""“°¢6†V6²†g&÷¦Vâæ&÷†W2‚’ævWBƒ•³ÒÓÒãbbg&÷¦Vâæf6T6öÆ÷'2‚•³ÒÓÒ¢bbÖF‚æ'2†g&÷¦VâæÖFW&–Â‚•³ÒÒãFb’ÂRÓbÀ¢&6öÇVÖâ6æ6†÷BFVWÖ6÷–W2×WF&ÆRvVöÖWG'’æBÖFW&–ÂÖWFFF"“° ¢&Æö6´FFfÆ÷v–æuvFW"ÒæWr&Æö6´FF‚&Ö–æV7&gC§vFW""Â&Ö–æV7&gC§vFW%¶ÆWfVÃÓEÒ"ÂÀ¢fÇ6RÂfÇ6RÂG'VRÂƒ4csdSBÂçVÆÂ“°¢v÷&ÆEf–WrfÆ÷v–æuv÷&ÆBÒæWrv÷&ÆEf–Wr‚’°¢V&Æ–2–çBÖ–å’‚’²&WGW&â²Ð¢V&Æ–2–çBÖ…”W†6ÇW6—fR‚’²&WGW&âƒ²Ð¢V&Æ–2ö&¦V7B7FFTB†–çB‚Â–çB’Â–çB¢’²&WGW&â’ÓÒRò&fÆ÷v–ær"¢&—"#²Ð¢V&Æ–2&Æö6´FFFW67&–&R„ö&¦V7B7FFR’²&WGW&â&fÆ÷v–ær"æWVÇ2‡7FFR’òfÆ÷v–æuvFW"¢&Æö6´FFæ—$&Æö6²‚“²Ð¢Ó°¢6öÇVÖå6æ6†÷BfÆ÷v–æu6æ6†÷BÒ6öÇVÖå6æ6†÷Bæ6GW&R†fÆ÷v–æuv÷&ÆBÂÂÂÂ‚À¢æWr¦fçWF–Âä–FVçF—G”†6„ÖÃâ‚’Â„Â“°¢6†V6²„ÖF‚æ'2†fÆ÷v–æuv÷&ÆBæfÇV–D†V–v‡DBƒÂRÂ’ÒFbò–b’ÂRÓ`¢bbÖF‚æ'2†fÆ÷v–æu6æ6†÷BæfÇV–D†V–v‡DBƒÂRÂ’ÒFbò–b’ÂRÓbÀ¢&fÆ÷v–ærÖfÇV–B†V–v‡B—27FFRÖFW&—fVBæB&W6W'fVB'’–Ö×WF&ÆR6æ6†÷G2"“° ¢òòF†Rv÷&¶W"Ö&6¶VBFFW"×W7B6÷’F†R“Ó×F÷æV–v†&÷"&V6W6RF†RF÷Ö÷7B6GW&V@¢òòfÇV–B6VÆÂ6â6öçF–çVR&÷fRF†R6öÇVÖâv–æF÷ræB×W7Bæ÷B&RÖ—7F¶Vâf÷"7W&f6Rà¢v÷&ÆEf–WrWW$&÷VæF'”fÇV–Ev÷&ÆBÒæWrv÷&ÆEf–Wr‚’°¢V&Æ–2–çBÖ–å’‚’²&WGW&â²Ð¢V&Æ–2–çBÖ…”W†6ÇW6—fR‚’²&WGW&â²Ð¢V&Æ–2ö&¦V7B7FFTB†–çB‚Â–çB’Â–çB¢’²&WGW&â’ÓÒrÇÂ’ÓÒ‚ò&fÆ÷v–ær"¢&—"#²Ð¢V&Æ–2&Æö6´FFFW67&–&R„ö&¦V7B7FFR’²&WGW&â&fÆ÷v–ær"æWVÇ2‡7FFR’òfÆ÷v–æuvFW"¢&Æö6´FFæ—$&Æö6²‚“²Ð¢Ó°¢6öÇVÖå6æ6†÷BWW$&÷VæF'”fÇV–E6æ6†÷BÒ6öÇVÖå6æ6†÷Bæ6GW&R‡WW$&÷VæF'”fÇV–Ev÷&ÆBÂÂÂÂ‚À¢æWr¦fçWF–Âä–FVçF—G”†6„ÖÃâ‚’ÂƒÂ“°¢6†V6²„ÖF‚æ'2‡WW$&÷VæF'”fÇV–E6æ6†÷BæfÇV–D†V–v‡DBƒÂrÂ’Òb’ÂRÓbÀ¢&6öÇVÖâ6GW&R&VG2F†RWW"ÖæV–v†&÷"†Æòv†Vâ&W6öÇf–ærfÇV–BB—G2F÷&÷VæF'’"“° ¢6öÇVÖå6æ6†÷B6ö×7DfÆ÷v–æu6æ6†÷BÒ6öÇVÖå6æ6†÷Bæ6GW&R†fÆ÷v–æuv÷&ÆBÂÂÂÂ‚À¢æWr¦fçWF–Âä–FVçF—G”†6„ÖÃâ‚’Â”ÂÂfÇ6R“°¢6†V6²†6ö×7DfÆ÷v–æu6æ6†÷Bæ6GW&VD6VÆÄ6÷VçB‚’ÓÒ‚¢‚¢€¢bb6ö×7DfÆ÷v–æu6æ6†÷BæFW67&–&R†6ö×7DfÆ÷v–æu6æ6†÷Bç7FFTBƒrÂRÂr’’æfÇV–B‚¢bb6ö×7DfÆ÷v–æu6æ6†÷BæFW67&–&R†6ö×7DfÆ÷v–æu6æ6†÷Bç7FFTB‚ÓÂRÂ’’æ—"‚¢bbÖF‚æ'2†6ö×7DfÆ÷v–æu6æ6†÷BæfÇV–D†V–v‡DBƒrÂRÂr’ÒFbò–b’ÂRÓbÀ¢&6ö×7B6æ6†÷G26÷fW"F†R7F—fR‡ƒ‚6öÇVÖâÂW†6ÇVFRF†R†ÆòÂæB&W6W'fRfÇV–B†V–v‡G2"“° ¢v÷&ÆEf–WræF—fT†V–v‡Ev÷&ÆBÒæWrv÷&ÆEf–Wr‚’°¢V&Æ–2–çBÖ–å’‚’²&WGW&â²Ð¢V&Æ–2–çBÖ…”W†6ÇW6—fR‚’²&WGW&âƒ²Ð¢V&Æ–2ö&¦V7B7FFTB†–çB‚Â–çB’Â–çB¢’²&WGW&â’ÓÒRò&fÆ÷v–ær"¢&—"#²Ð¢V&Æ–2&Æö6´FFFW67&–&R„ö&¦V7B7FFR’²&WGW&â&fÆ÷v–ær"æWVÇ2‡7FFR’òfÆ÷v–æuvFW"¢&Æö6´FFæ—$&Æö6²‚“²Ð¢÷fW'&–FRV&Æ–2fÆöBfÇV–D†V–v‡B„ö&¦V7B7FFRÂ&Æö6´FFFFÂ–çB‚Â–çB’Â–çB¢’°¢&WGW&âFFÒçVÆÂbbFFæfÇV–B‚’òã#Vb¢c°¢Ð¢Ó°¢6öÇVÖå6æ6†÷BæF—fT†V–v‡E6æ6†÷BÒ6öÇVÖå6æ6†÷Bæ6GW&R†æF—fT†V–v‡Ev÷&ÆBÂÂÂÂ‚À¢æWr¦fçWF–Âä–FVçF—G”†6„ÖÃâ‚’ÂÂ“°¢6†V6²„ÖF‚æ'2†æF—fT†V–v‡Ev÷&ÆBæfÇV–D†V–v‡DBƒÂRÂ’Òã#Vb’ÂRÓ`¢bbÖF‚æ'2†æF—fT†V–v‡E6æ6†÷BæfÇV–D†V–v‡DBƒÂRÂ’Òã#Vb’ÂRÓbÀ¢&æF—fRfÇV–BÖ†V–v‡B÷fW'&–FR—2W6VB'’6æ6†÷B6GW&R"“°  ¢ÆöærÖ–"Ò#DÂ¢#DÃ°¢6†V6²‚7$Væv–æRçv÷VÆDW†6VVEVæF–æu6æ6†÷D'VFvWBƒDÂ¢Ö–"Â$Â¢Ö–"ÂdÂ¢Ö–"’À¢'6æ6†÷BVWVRFÖ—G26GW&RF†Bf—G2F†R&VÖ–æ–ærÖVÖ÷'’'VFvWB"“°¢6†V6²…7$Væv–æRçv÷VÆDW†6VVEVæF–æu6æ6†÷D'VFvWBƒTÂ¢Ö–"Â$Â¢Ö–"ÂdÂ¢Ö–"’À¢'6æ6†÷BVWVRÆ–W2'—FRÖ67W&FR&6·&W77W&R&Vf÷&RF†RæW‡B6GW&RW†6VVG2'VFvWB"“°¢6†V6²…7$Væv–æRçv÷VÆDW†6VVEVæF–æu6æ6†÷D'VFvWBƒdÂ¢Ö–"ÂÂÂdÂ¢Ö–"’À¢'6æ6†÷BVWVRW6W2v†Vâ&WF–æVB6æ6†÷G2Ç&VG’6öç7VÖRF†RgVÆÂ'VFvWB"“°¢6†V6²…7$Væv–æRç6GW&F–ætFDæöäæVvF—fR„ÆöæräÔ…õdÅTRÒ$ÂÂÂ’ÓÒÆöæräÔ…õdÅTRÀ¢'6æ6†÷B'—FR66÷VçF–ær6GW&FW2–ç7FVBöbw&–æröâ÷fW&fÆ÷r"“°¢6†V6²…7$Væv–æRç6GW&F–ætFDæöäæVvF—fR‚ÓÂÂÂ’ÓÒÂÀ¢'6æ6†÷B'—FR66÷VçF–ær6Æ×2–çfÆ–BæVvF—fRW7F–ÖFW2"“°¢6†V6²…7%7Fv–æt†æFöfbæf—GF–æu&Vf—‚†æWrÆöæuµ×´ÆöæräÔ…õdÅTRÂÇÒÂÆöæräÔ…õdÅTR’ÓÒÀ¢'7Fv–ær'VFvWB&—F†ÖWF–2FöW2æ÷B÷fW&fÆ÷rBF†R6–væVBÖÆöærÆ–Ö—B"“°¢6†V6²…7%7Fv–æt†æFöfbæf—GF–æu&Vf—‚†æWrÆöæuµ×´ÆöæräÔ…õdÅTRÂÆöæräÔ…õdÅTWÒÂÆöæräÔ…õdÅTR’ÓÒÀ¢'7Fv–ær†æFöfbFVfW'2–ÆöG2gFW"Ö†–×VÒ×6—¦VBf—'7B–ÆöB"“°¢6†V6²…7%7Fv–æt†æFöfbæf—GF–æu&Vf—‚†æWrÆöæuµ×²ÓÂÂDÂÂDÇÒÂ„Â’ÓÒ2À¢'7Fv–ær'VFvWBG&VG2æVvF—fR–ÆöBW7F–ÖFW22¦W&ò"“° ¢Æ–v‡DFVf–æ—F–öç2&v$FVg2ÒÆ–v‡DFVf–æ—F–öç2ç'6R†æWr¦fæ–òå7G&–æu&VFW"€¢'µÂ&f÷&ÖEÂ#¥Â'6ögG&6VEÂ"ÅÂ&Æ–v‡G5Â#§µÂ'FW7C¦VÖ—GFW%Â#§µÂ&6öÆ÷%Â#¥Â"3#feÂ"ÅÂ&–çFVç6—G•Â#£#ÅÂ'&F—W5Â#£‚ÅÂ'G&6VEÂ#§G'VW××Ò"’“°¢Æ–v‡DFVf–æ—F–öç2äÆ–v‡B&v"Ò&v$FVg2æÆöö·W‚'FW7C¦VÖ—GFW""ÂçVÆÂ“°¢6†V6²‡&v"ÒçVÆÂbbÖF‚æ'2‡&v"ç"‚’Ò3&bò#SVb’ÂRÓRbbÖF‚æ'2‡&v"ær‚’Òcbò#SVb’ÂRÓP¢bbÖF‚æ'2‡&v"æ"‚’Òb’ÂRÓRÂ&æF—fRÆ–v‡BFVf–æ—F–öç2&W6W'fR$t"VÖ—GFW"6öÆ÷W""“° ¢rç6WBƒ#ÂRÂRÂrÂG'VR“°¢f"‚Òf÷†VÅG&6W"çG&6R†rÂRãRÂRãRÂRãRÂÂÂÂcB“°¢6†V6²†‚æ†—Bbb‚ç‚ÓÒ#bb‚æç‚ÓÒÓbbÖF‚æ'2†‚çBÒBãR’ÂRÓbÂ'&’µ‚†—G2f÷†VÂ#v—F‚æ÷&ÖÂÕ‚ÂCÓBãR"“°¢f"ÒÒf÷†VÅG&6W"çG&6R†rÂRãRÂbãRÂRãRÂÂÂÂcB“°¢6†V6²‚Òæ†—BÂ'&’öæR&÷r&÷fRÖ—76W2"“°¢f"2Òf÷†VÅG&6W"çG&6R†rÂ3ãRÂRãRÂRãRÂÓÂÂÂcB“°¢6†V6²‡2æ†—Bbb2ç‚ÓÒ#bb2æç‚ÓÒÂ'&’Õ‚†—G2g&öÒ÷F†W"6–FRÂæ÷&ÖÂµ‚"“°¢6†V6²‚f÷†VÅG&6W"çG&6R†rÂRãRÂRãRÂRãRÂÂÂÂ’æ†—BÂ&Ö…B&W7V7FVB"“°¢6†V6²…f÷†VÅG&6W"çf—6–&ÆR†rÂRãRÂRãRÂRãRÂRãRÂRãRÂRãR’Â'f—6–&ÆR&Vf÷&RvÆÂ"“°¢6†V6²‚f÷†VÅG&6W"çf—6–&ÆR†rÂRãRÂRãRÂRãRÂ#RãRÂRãRÂRãR’Â&&Æö6¶VB'’vÆÂ"“° ¢òòF–vöæÂÂ7&÷72Ö'&–6°¢rç6WBƒCÂCÂCÂ2ÂG'VR“°¢F÷V&ÆR–çbÒòÖF‚ç7'Bƒ2“°¢f"BÒf÷†VÅG&6W"çG&6R†rÂ32ãRÂ32ãRÂ32ãRÂ–çbÂ–çbÂ–çbÂcB“°¢6†V6²†Bæ†—BbbBç‚ÓÒCbbBç’ÓÒCbbBç¢ÓÒCÂ&F–vöæÂ†—B"“° ¢òò÷VR&Æö6²DD×W7B7&÷726–×VÇFæV÷W2VFvRö6÷&æW"&÷VæF&–W2v—F†÷WBf—6—F–ær6–FRÖöæÇ’f÷†VÇ2à¢f÷†VÄw&–BVFvUG&6Tw&–BÒæWrf÷†VÄw&–B…7$Æ–÷WBåt”äDõuõ‚Â7$Æ–÷WBåt”äDõuõ’Â7$Æ–÷WBåt”äDõuõ¢“°¢VFvUG&6Tw&–Bç6WD¶–æBƒbÂRÂRÂÂf÷†VÄw&–BäõTR“°¢6¶VEG&6W$Ö—'&÷"VFvUG&6TÖ—'&÷"ÒæWr6¶VEG&6W$Ö—'&÷"†VFvUG&6Tw&–B“°¢fÆöEµÒVFvUG&6UBÒæWrfÆöE³Ó°¢F÷V&ÆR–çe7'C"ÒãòÖF‚ç7'Bƒ"ã“°¢f"VFvU6–FTöæÇ’Òf÷†VÅG&6W"çG&6R†VFvUG&6Tw&–BÂRãRÂRãRÂRãRÂ–çe7'C"Â–çe7'C"ÂÂ#“°¢–çEµÒVFvU6–FTöæÇ”Ö—'&÷"ÒVFvUG&6TÖ—'&÷"çG&6RƒRãVbÂRãVbÂRãVbÂ†fÆöB’–çe7'C"Â†fÆöB’–çe7'C"ÂbÂ#bÂVFvUG&6UB“°¢6†V6²‚VFvU6–FTöæÇ’æ†—BbbVFvU6–FTöæÇ”Ö—'&÷"ÓÒçVÆÂÀ¢#$BVFvRDD–væ÷&W2÷VR6–FRf÷†VÂF÷V6†VBöæÇ’BF†R&÷VæF'’"“°¢VFvUG&6Tw&–Bç6WD¶–æBƒbÂRÂRÂÂf÷†VÄw&–Bä•"“°¢VFvUG&6Tw&–Bç6WD¶–æBƒbÂbÂRÂÂf÷†VÄw&–BäõTR“°¢VFvUG&6TÖ—'&÷"ÒæWr6¶VEG&6W$Ö—'&÷"†VFvUG&6Tw&–B“°¢f"VFvTF–vöæÂÒf÷†VÅG&6W"çG&6R†VFvUG&6Tw&–BÂRãRÂRãRÂRãRÂ–çe7'C"Â–çe7'C"ÂÂ#“°¢–çEµÒVFvTF–vöæÄÖ—'&÷"ÒVFvUG&6TÖ—'&÷"çG&6RƒRãVbÂRãVbÂRãVbÂ†fÆöB’–çe7'C"Â†fÆöB’–çe7'C"ÂbÂ#bÂVFvUG&6UB“°¢6†V6²†VFvTF–vöæÂæ†—BbbVFvTF–vöæÂç‚ÓÒbbbVFvTF–vöæÂç’ÓÒ`¢bbVFvTF–vöæÂæç‚ÓÒÓbbVFvTF–vöæÂæç’ÓÒÓ¢bbVFvTF–vöæÄÖ—'&÷"ÒçVÆÂbbVFvTF–vöæÄÖ—'&÷%³ÒÓÒbbbVFvTF–vöæÄÖ—'&÷%³ÒÓÒ`¢bbVFvTF–vöæÄÖ—'&÷%³5ÒÓÒÓbbVFvTF–vöæÄÖ—'&÷%³EÒÓÒÓÀ¢#$BVFvRDDVçFW'2F–vöæÂf÷†VÂv—F‚GvòÖ†—2æ÷&ÖÂ"“° ¢f÷†VÄw&–B6÷&æW%G&6Tw&–BÒæWrf÷†VÄw&–B…7$Æ–÷WBåt”äDõuõ‚Â7$Æ–÷WBåt”äDõuõ’Â7$Æ–÷WBåt”äDõuõ¢“°¢6÷&æW%G&6Tw&–Bç6WD¶–æBƒbÂRÂRÂÂf÷†VÄw&–BäõTR“°¢6÷&æW%G&6Tw&–Bç6WD¶–æBƒbÂbÂRÂÂf÷†VÄw&–BäõTR“°¢6¶VEG&6W$Ö—'&÷"6÷&æW%G&6TÖ—'&÷"ÒæWr6¶VEG&6W$Ö—'&÷"†6÷&æW%G&6Tw&–B“°¢F÷V&ÆR–çe7'C2ÒãòÖF‚ç7'Bƒ2ã“°¢f"6÷&æW%6–FTöæÇ’Òf÷†VÅG&6W"çG&6R†6÷&æW%G&6Tw&–BÂRãRÂRãRÂRãRÂ–çe7'C2Â–çe7'C2Â–çe7'C2Â#“°¢–çEµÒ6÷&æW%6–FTöæÇ”Ö—'&÷"Ò6÷&æW%G&6TÖ—'&÷"çG&6RƒRãVbÂRãVbÂRãVbÂ†fÆöB’–çe7'C2Â†fÆöB’–çe7'C2Â†fÆöB’–çe7'C2Â#bÂVFvUG&6UB“°¢6†V6²‚6÷&æW%6–FTöæÇ’æ†—Bbb6÷&æW%6–FTöæÇ”Ö—'&÷"ÓÒçVÆÂÀ¢#4B6÷&æW"DD–væ÷&W2÷VR6–FRf÷†VÇ2F÷V6†VBöæÇ’BF†R&÷VæF'’"“°¢6÷&æW%G&6Tw&–Bç6WD¶–æBƒbÂRÂRÂÂf÷†VÄw&–Bä•"“°¢6÷&æW%G&6Tw&–Bç6WD¶–æBƒbÂbÂRÂÂf÷†VÄw&–Bä•"“°¢6÷&æW%G&6Tw&–Bç6WD¶–æBƒbÂbÂbÂÂf÷†VÄw&–BäõTR“°¢6÷&æW%G&6TÖ—'&÷"ÒæWr6¶VEG&6W$Ö—'&÷"†6÷&æW%G&6Tw&–B“°¢f"6÷&æW$F–vöæÂÒf÷†VÅG&6W"çG&6R†6÷&æW%G&6Tw&–BÂRãRÂRãRÂRãRÂ–çe7'C2Â–çe7'C2Â–çe7'C2Â#“°¢–çEµÒ6÷&æW$F–vöæÄÖ—'&÷"Ò6÷&æW%G&6TÖ—'&÷"çG&6RƒRãVbÂRãVbÂRãVbÂ†fÆöB’–çe7'C2Â†fÆöB’–çe7'C2Â†fÆöB’–çe7'C2Â#bÂVFvUG&6UB“°¢6†V6²†6÷&æW$F–vöæÂæ†—Bbb6÷&æW$F–vöæÂç‚ÓÒbbb6÷&æW$F–vöæÂç’ÓÒbbb6÷&æW$F–vöæÂç¢ÓÒ`¢bb6÷&æW$F–vöæÂæç‚ÓÒÓbb6÷&æW$F–vöæÂæç’ÓÒÓbb6÷&æW$F–vöæÂæç¢ÓÒÓ¢bb6÷&æW$F–vöæÄÖ—'&÷"ÒçVÆÂbb6÷&æW$F–vöæÄÖ—'&÷%³ÒÓÒbbb6÷&æW$F–vöæÄÖ—'&÷%³ÒÓÒ`¢bb6÷&æW$F–vöæÄÖ—'&÷%³%ÒÓÒbbb6÷&æW$F–vöæÄÖ—'&÷%³5ÒÓÒÓ¢bb6÷&æW$F–vöæÄÖ—'&÷%³EÒÓÒÓbb6÷&æW$F–vöæÄÖ—'&÷%³UÒÓÒÓÀ¢#4B6÷&æW"DDVçFW'2F–vöæÂf÷†VÂv—F‚F‡&VRÖ†—2æ÷&ÖÂ"“° ¢òòF—7F–æ7B’7&÷76–ærBÆöær&ævR×W7Bæ÷B&RÖW&vVB–çFòF†RÆFW"‚7&÷76–ærà¢òòF†RöÆBF—7Fæ6R×66ÆVBW6–Æöâ6¶—VBf÷†VÂƒRÃbÃR’à¢f÷†VÄw&–BæV%F–Tw&–BÒæWrf÷†VÄw&–B…7$Æ–÷WBåt”äDõuõ‚Â7$Æ–÷WBåt”äDõuõ’Â7$Æ–÷WBåt”äDõuõ¢“°¢æV%F–Tw&–Bç6WD¶–æBƒRÂbÂRÂÂf÷†VÄw&–BäõTR“°¢6¶VEG&6W$Ö—'&÷"æV%F–TÖ—'&÷"ÒæWr6¶VEG&6W$Ö—'&÷"†æV%F–Tw&–B“°¢f"æV%F–T†—BÒf÷†VÅG&6W"çG&6R†æV%F–Tw&–BÂRãRÂRãRÂRãRÂÂãRÂÂ“°¢–çEµÒæV%F–TÖ—'&÷$†—BÒæV%F–TÖ—'&÷"çG&6RƒRãVbÂRãVbÂRãVbÂbÂãVbÂbÂbÂVFvUG&6UB“°¢6†V6²†æV%F–T†—Bæ†—BbbæV%F–T†—Bç‚ÓÒRbbæV%F–T†—Bç’ÓÒbbbæV%F–T†—Bç¢ÓÒP¢bbæV%F–T†—Bæç‚ÓÒbbæV%F–T†—Bæç’ÓÒÓÀ¢$5RÆöærÖF—7Fæ6RæV"×F–R&W6W'fW2F—7F–æ7B’7&÷76–ær"“°¢6†V6²†æV%F–TÖ—'&÷$†—BÒçVÆÂbbæV%F–TÖ—'&÷$†—E³ÒÓÒRbbæV%F–TÖ—'&÷$†—E³ÒÓÒ`¢bbæV%F–TÖ—'&÷$†—E³5ÒÓÒbbæV%F–TÖ—'&÷$†—E³EÒÓÒÓÀ¢'6¶VBÆöærÖF—7Fæ6RæV"×F–R&W6W'fW2F—7F–æ7B’7&÷76–ær"“° ¢òò''WFRÖf÷&6R7&÷72Ö6†V6²v–ç7BFVç6R6×Æ–æp¢¦fçWF–Âå&æFöÒ"ÒæWr¦fçWF–Âå&æFöÒƒ“°¢f÷"†–çB’Ò²’Â3²’²²’rç6WB‡"ææW‡D–çBƒcB’Â"ææW‡D–çBƒcB’Â"ææW‡D–çBƒcB’ÂÂG'VR“°¢–çB&BÒ°¢f÷"†–çB’Ò²’Â#²’²²’°¢F÷V&ÆR÷‚Ò"ææW‡DF÷V&ÆR‚’¢cBÂ÷’Ò"ææW‡DF÷V&ÆR‚’¢cBÂ÷¢Ò"ææW‡DF÷V&ÆR‚’¢cC°¢F÷V&ÆRG‚Ò"ææW‡DvW76–â‚’ÂG’Ò"ææW‡DvW76–â‚’ÂG¢Ò"ææW‡DvW76–â‚’ÂÂÒÖF‚ç7'B†G‚¦G‚¶G’¦G’¶G¢¦G¢“°¢G‚óÒÃ²G’óÒÃ²G¢óÒÃ°¢–b†ræ—56öÆ–B‚†–çB”ÖF‚æfÆö÷"†÷‚’Â†–çB”ÖF‚æfÆö÷"†÷’’Â†–çB”ÖF‚æfÆö÷"†÷¢’’’6öçF–çVS°¢f"†—BÒf÷†VÅG&6W"çG&6R†rÂ÷‚Â÷’Â÷¢ÂG‚ÂG’ÂG¢ÂC“°¢òòÖ&6‚f–æVÇ¢&ööÆVâ&VbÒfÇ6S²F÷V&ÆRG&VbÒÓ°¢f÷"†F÷V&ÆRBÒ²BÂC²B³Òã"’°¢–çBƒÒ†–çB”ÖF‚æfÆö÷"†÷‚¶G‚§B’Â“Ò†–çB”ÖF‚æfÆö÷"†÷’¶G’§B’Â£Ò†–çB”ÖF‚æfÆö÷"†÷¢¶G¢§B“°¢–b‡ƒÃÇÇ“ÃÇÇ£ÃÇÇƒãÓcGÇÇ“ãÓcGÇÇ£ãÓcB’²&VcÖfÇ6S²'&V³²Ð¢–b†ræ—56öÆ–B‡‚Ç’Ç¢’’²&VbÒG'VS²G&VbÒC²'&V³²Ð¢Ð¢–b‡&VbÒ†—Bæ†—BÇÂ‡&VbbbÖF‚æ'2‡G&VbÒ†—BçB’âã’’&B²³°¢Ð¢6†V6²†&BÃÒRÂ$DDÖF6†W2f–æRÖ&6†–ær†Ö—6ÖF6†W3Ò"²&B²"ó#ÂFöÆW&æ6RRf÷"w&¦–ærVFvW2’"“°¢òòÒÒÒÒG&ç6ÇV6Væ7’ÒÒÒÐ¢f÷†VÄw&–BFrÒæWrf÷†VÄw&–B…7$Æ–÷WBåt”äDõuõ‚Â7$Æ–÷WBåt”äDõuõ’Â7$Æ–÷WBåt”äDõuõ¢“°¢&Æö6µÆWGFRÂÒæWr&Æö6µÆWGFR‚“°¢Âç6WBƒRÂbÂbÂbÂã†bÂÂÂ“°¢Frç6WD¶–æBƒÂRÂRÂRÂf÷†VÄw&–BåE$å4ÅT4TåB“°¢fÆöEµÒG"ÒæWrfÆöE³5Ó°¢f÷†VÅG&6W"çG&ç6Ö—GFæ6R‡FrÂÂæ6öÆ÷$÷6—G’ÂRãRÂRãRÂRãRÂRãRÂRãRÂRãRÂG"“°¢6†V6²„ÖF‚æ'2‡G%³ÒÒb’ÂRÓRbbÖF‚æ'2‡G%³ÒÒã&b’ÂRÓRÂ'&VBvÆ72F–çG2Æ–v‡B‡#ÓÂsÓã"’"“°¢6†V6²‚Fræ—56öÆ–BƒÂRÂR’bbFræ¶–æDBƒÂRÂR’ÓÒf÷†VÄw&–BåE$å4ÅT4TåBÂ'G&ç6ÇV6VçB—2æ÷B÷VR"“° ¢òòvÆ72F–çB6öÖW2g&öÒF†R&Æö6²7FFRw2Ö6öÆ÷W"Â–æ6ÇVF–ærVæ¶æ÷vâÖöFFVBvÆ72”G2à¢fÆöEµÒÖöFFVDvÆ72Ò7$Væv–æRævÆ75G&ç6Ö—76–öä6öÆ÷"€¢æWr&Æö6´FF‚&W†×ÆS¦Ö&W%övÆ72"ÂçVÆÂÂÂfÇ6RÂfÇ6RÂfÇ6RÂ„dcƒÂçVÆÂ’Â&Ö&W%övÆ72"“°¢6†V6²†ÖöFFVDvÆ72ÒçVÆÂbbÖF‚æ'2†ÖöFFVDvÆ75³ÒÒb’ÂRÓP¢bbÖF‚æ'2†ÖöFFVDvÆ75³ÒÒ†fÆöB”ÖF‚ç÷rƒ#‚ò#SVbÂ"ã"’’ÂRÓP¢bbÖöFFVDvÆ75³%ÒÓÒbÂ&ÖöFFVBvÆ72F–çBW6W2—G2Ö6öÆ÷W"–âÆ–æV"ÖÆ–v‡B76R"“°¢fÆöEµÒfÆÆ&6´vÆ72Ò7$Væv–æRævÆ75G&ç6Ö—76–öä6öÆ÷"€¢æWr&Æö6´FF‚&Ö–æV7&gC§&VE÷7F–æVEövÆ72"ÂçVÆÂÂÂfÇ6RÂfÇ6RÂfÇ6RÂÓÂçVÆÂ’Â'&VE÷7F–æVEövÆ72"“°¢6†V6²†fÆÆ&6´vÆ72ÒçVÆÂbbÖF‚æ'2†fÆÆ&6´vÆ75³ÒÒã†b’ÂRÓP¢bbÖF‚æ'2†fÆÆ&6´vÆ75³ÒÒãVb’ÂRÓRÂ'fæ–ÆÆG–RF–çB&VÖ–ç2f–Æ&ÆRv†VâÖ6öÆ÷W"—2'6VçB"“°¢&Æö6µÆWGFRvÆ75ÆWGFRÒæWr&Æö6µÆWGFR‚“°¢vÆ75ÆWGFRç6WBƒbÂÖöFFVDvÆ75³ÒÂÖöFFVDvÆ75³ÒÂÖöFFVDvÆ75³%ÒÂãvbÂÂÂ“°¢f÷†VÄw&–BvÆ74w&–BÒæWrf÷†VÄw&–B…7$Æ–÷WBåt”äDõuõ‚Â7$Æ–÷WBåt”äDõuõ’Â7$Æ–÷WBåt”äDõuõ¢“°¢vÆ74w&–Bç6WD¶–æBƒÂRÂRÂbÂf÷†VÄw&–BåE$å4ÅT4TåB“°¢f÷†VÅG&6W"çG&ç6Ö—GFæ6R†vÆ74w&–BÂvÆ75ÆWGFRæ6öÆ÷$÷6—G’ÂRãRÂRãRÂRãRÂRãRÂRãRÂRãRÂG"“°¢6†V6²„ÖF‚æ'2‡G%³ÒÒb’ÂRÓP¢bbÖF‚æ'2‡G%³ÒÒ‚ã6b²ÖöFFVDvÆ75³Ò¢ãvb’’ÂRÓP¢bbÖF‚æ'2‡G%³%ÒÒã6b’ÂRÓRÂ&ÖöFFVBvÆ72ÖF–çB&V6†W2F†R$t"G&ç6Ö—76–öâW7F–ÖF÷""“°¢6†V6²‚f÷†VÅG&6W"çG&6R‡FrÂRãRÂRãRÂRãRÂÂÂÂ3’æ†—BÂ&÷VRG&6W"76W2F‡&÷Vv‚vÆ72"“°¢Frç6WD¶–æBƒ"ÂRÂRÂÂf÷†VÄw&–BäõTR“°¢f÷†VÅG&6W"çG&ç6Ö—GFæ6R‡FrÂÂæ6öÆ÷$÷6—G’ÂRãRÂRãRÂRãRÂRãRÂRãRÂRãRÂG"“°¢6†V6²‡G%³ÒÓÒbÂ&÷VR&V†–æBvÆ72&Æö6·2Æ–v‡B"“° ¢òòÒÒÒÒ6¶VBÖ'VffW"G&ç6Ö—GFæ6RÖ—'&÷"g25R&VfW&Væ6RÒÒÒÐ¢f"6¶VEÆWGFRÒwU6¶W"çÆWGFR‡Â“°¢fÆöEµÒ6¶VEG"ÒæWrfÆöE³5Ó°¢Frç6WD¶–æBƒ"ÂRÂRÂÂf÷†VÄw&–Bä•"“°¢6¶VEG&6W$Ö—'&÷"G&ç4Ö—'&÷"ÒæWr6¶VEG&6W$Ö—'&÷"‡Fr“°¢f÷†VÅG&6W"çG&ç6Ö—GFæ6R‡FrÂÂæ6öÆ÷$÷6—G’ÂRãRÂRãRÂRãRÂRãRÂRãRÂRãRÂG"“°¢G&ç4Ö—'&÷"çG&ç6Ö—GFæ6R‡6¶VEÆWGFRÂRãVbÂRãVbÂRãVbÂRãVbÂRãVbÂRãVbÂ6¶VEG"“°¢6†V6²„ÖF‚æ'2‡G%³ÒÒ6¶VEG%³Ò’ÂRÓRbbÖF‚æ'2‡G%³ÒÒ6¶VEG%³Ò’ÂRÓP¢bbÖF‚æ'2‡G%³%ÒÒ6¶VEG%³%Ò’ÂRÓRbbÖF‚æ'2‡6¶VEG%³ÒÒã&b’ÂRÓRÀ¢'6¶VBG&ç6Ö—GFæ6R&W6W'fW2$t"vÆ72F–çB"“°¢Frç6WD¶–æBƒ"ÂRÂRÂÂf÷†VÄw&–BäõTR“°¢f÷†VÅG&6W"çG&ç6Ö—GFæ6R‡FrÂÂæ6öÆ÷$÷6—G’ÂRãRÂRãRÂRãRÂRãRÂRãRÂRãRÂG"“°¢G&ç4Ö—'&÷"ÒæWr6¶VEG&6W$Ö—'&÷"‡Fr“°¢G&ç4Ö—'&÷"çG&ç6Ö—GFæ6R‡6¶VEÆWGFRÂRãVbÂRãVbÂRãVbÂRãVbÂRãVbÂRãVbÂ6¶VEG"“°¢6†V6²‡G%³ÒÓÒbbb6¶VEG%³ÒÓÒbbb6¶VEG%³ÒÓÒbbb6¶VEG%³%ÒÓÒbÀ¢'6¶VBG&ç6Ö—GFæ6R&Æö6·2öâ÷VRf÷†VÂ"“° ¢òòÆöærV×G’Ö'&–6²6÷'&–F÷'26†÷VÆB&W6W'fRF†R5R&VfW&Væ6Rv†–ÆR&VGV6–æruRDDv÷&²à¢f÷†VÄw&–B7'6Tw&–BÒæWrf÷†VÄw&–B…7$Æ–÷WBåt”äDõuõ‚Â7$Æ–÷WBåt”äDõuõ’Â7$Æ–÷WBåt”äDõuõ¢“°¢7'6Tw&–Bç6WD¶–æBƒCÂRÂRÂRÂf÷†VÄw&–BåE$å4ÅT4TåB“°¢7'6Tw&–Bç6WD¶–æBƒƒÂRÂRÂRÂf÷†VÄw&–BåE$å4ÅT4TåB“°¢6¶VEG&6W$Ö—'&÷"7'6TÖ—'&÷"ÒæWr6¶VEG&6W$Ö—'&÷"‡7'6Tw&–B“°¢f÷†VÅG&6W"çG&ç6Ö—GFæ6R‡7'6Tw&–BÂÂæ6öÆ÷$÷6—G’ÂãRÂRãRÂRãRÂ##ãRÂRãRÂRãRÂG"“°¢7'6TÖ—'&÷"çG&ç6Ö—GFæ6R‡6¶VEÆWGFRÂãVbÂRãVbÂRãVbÂ##ãVbÂRãVbÂRãVbÂ6¶VEG"“°¢6†V6²„ÖF‚æ'2‡G%³ÒÒãFb’ÂRÓP¢bbÖF‚æ'2‡G%³ÒÒ6¶VEG%³Ò’ÂRÓP¢bbÖF‚æ'2‡G%³%ÒÒ6¶VEG%³%Ò’ÂRÓRÀ¢&V×G’Ö'&–6²6¶—–ær&W6W'fW2GvòG&ç6ÇV6VçB7&÷76–æw27&÷727'6R6÷'&–F÷""“°¢f÷†VÄw&–B7'6TF–vöæÂÒæWrf÷†VÄw&–B…7$Æ–÷WBåt”äDõuõ‚Â7$Æ–÷WBåt”äDõuõ’Â7$Æ–÷WBåt”äDõuõ¢“°¢7'6TF–vöæÂç6WD¶–æBƒCÂ3’ÂRÂRÂf÷†VÄw&–BåE$å4ÅT4TåB“°¢7'6TF–vöæÂç6WD¶–æBƒ3’ÂCÂRÂRÂf÷†VÄw&–BåE$å4ÅT4TåB“°¢7'6TF–vöæÂç6WD¶–æBƒƒÂƒÂRÂRÂf÷†VÄw&–BåE$å4ÅT4TåB“°¢6¶VEG&6W$Ö—'&÷"7'6TF–vöæÄÖ—'&÷"ÒæWr6¶VEG&6W$Ö—'&÷"‡7'6TF–vöæÂ“°¢f÷†VÅG&6W"çG&ç6Ö—GFæ6R‡7'6TF–vöæÂÂÂæ6öÆ÷$÷6—G’À¢ãRÂãRÂRãRÂãRÂãRÂRãRÂG"“°¢7'6TF–vöæÄÖ—'&÷"çG&ç6Ö—GFæ6R‡6¶VEÆWGFRÀ¢ãVbÂãVbÂRãVbÂãVbÂãVbÂRãVbÂ6¶VEG"“°¢6†V6²„ÖF‚æ'2‡G%³ÒÒã&b’ÂRÓP¢bbÖF‚æ'2‡G%³ÒÒ6¶VEG%³Ò’ÂRÓRÀ¢&VÝûÓ[h‘éì¶»§q«^t€À¸Õ˜(€€€€€€€€€€€€€€€€˜˜5…Ñ ¹…‰Ì¡½‰±¥ÅÕ•I•™É…Ñ•‘lÁt€´Á…­•‘=‰±¥ÅÕ•I•™É…Ñ•‘lÁt¤€ð€Å”´Ø(€€€€€€€€€€€€€€€€˜˜Ñ½Ñ…±%¹Ñ•É¹…±I•™É…Ñ•€ôô¹Õ±°°(€€€€€€€€€€€€€€€€‰M¹•±°É•™É…Ñ¥½¸‰•¹‘ÌÉ…åÌÑ½Ý…ÉÑ¡”¹½Éµ…°°µ…Ñ¡•ÌÁ…­•É•™•É•¹”°…¹É•©•ÑÌÑ½Ñ…°¥¹Ñ•É¹…°ÑÉ…¹Íµ¥ÍÍ¥½¸ˆ¤ì(€€€€€€€™±½…ÑmtÝ…Ñ•É	±½­5½‘”€ô¹•Ü™±½…ÑlÍtì(€€€€€€€Y½á•±QÉ…•È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Ý…Ñ•ÉÉ¥°Ý…Ñ•ÉA…±•ÑÑ”¹½±½É=Á…¥Ñä°€Ô¸Ô°€Ô¸Ô°€Ô¸Ô°€ÄÔ¸Ô°€Ô¸Ô°€Ô¸Ô°(€€€€€€€€€€€€€€€Y½á•±QÉ…•È¹QI9MAI9e}AI}	1=,°Ý…Ñ•É	±½­5½‘”¤ì(€€€€€€€¡•¬¡5…Ñ ¹…‰Ì¡Ý…Ñ•É	±½­5½‘•lÉt€´Ý…Ñ•ÉQÉlÉt¤€ð€Å”´Ô°(€€€€€€€€€€€€€€€€‰Á•Èµ‰±½¬ÑÉ…¹ÍÁ…É•¹äµ½‘”ÍÑ¥±°¥¹Ñ•É…Ñ•Ì½¹Ñ¥¹Õ½ÕÌÝ…Ñ•È‘•ÁÑ ˆ¤ì(€€€€€€€	±½­A…±•ÑÑ”µ¥á•‘]…Ñ•É±…ÍÍA…±•ÑÑ”€ô¹•Ü	±½­A…±•ÑÑ” ¤ì(€€€€€€€µ¥á•‘]…Ñ•É±…ÍÍA…±•ÑÑ”¹Í•Ð Ü°Ý…Ñ•ÉM¥µ…lÁt°Ý…Ñ•ÉM¥µ…lÅt°Ý…Ñ•ÉM¥µ…lÉt°€´Å˜°€À°€À°€À¤ì(€€€€€€€µ¥á•‘]…Ñ•É±…ÍÍA…±•ÑÑ”¹Í•Ð à°€À¸É˜°€À¸Ñ˜°€À¸á˜°€À¸Õ˜°€À°€À°€À¤ì(€€€€€€€Y½á•±É¥µ¥á•‘]…Ñ•É±…ÍÍÉ¥€ô¹•ÜY½á•±É¥¡MÉ1…å½ÕÐ¹]%9=]}`°MÉ1…å½ÕÐ¹]%9=]}d°MÉ1…å½ÕÐ¹]%9=]}h¤ì(€€€€€€€µ¥á•‘]…Ñ•É±…ÍÍÉ¥¹Í•Ñ-¥¹ ÄÀ°€Ô°€Ô°€Ü°Y½á•±É¥¹QI9M1U9P¤ì(€€€€€€€µ¥á•‘]…Ñ•É±…ÍÍÉ¥¹Í•Ñ-¥¹ ÄÄ°€Ô°€Ô°€Ü°Y½á•±É¥¹QI9M1U9P¤ì(€€€€€€€µ¥á•‘]…Ñ•É±…ÍÍÉ¥¹Í•Ñ-¥¹ ÄÈ°€Ô°€Ô°€à°Y½á•±É¥¹QI9M1U9P¤ì(€€€€€€€™±½…ÑmtÝ…Ñ•ÉQ¡•¹±…ÍÌ€ô¹•Ü™±½…ÑlÍtì(€€€€€€€Y½á•±QÉ…•È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡µ¥á•‘]…Ñ•É±…ÍÍÉ¥°µ¥á•‘]…Ñ•É±…ÍÍA…±•ÑÑ”¹½±½É=Á…¥Ñä°(€€€€€€€€€€€€€€€€Ô¸Ô°€Ô¸Ô°€Ô¸Ô°€ÄÔ¸Ô°€Ô¸Ô°€Ô¸Ô°(€€€€€€€€€€€€€€€Y½á•±QÉ…•È¹QI9MAI9e}AI}	1=,°Ý…Ñ•ÉQ¡•¹±…ÍÌ¤ì(€€€€€€€™±½…Ð±…ÍÍH€ô€À¸Õ˜€¬€À¸Õ˜€¨€À¸É˜°±…ÍÍ€ô€À¸Õ˜€¬€À¸Õ˜€¨€À¸Ñ˜°±…ÍÍ€ô€À¸Õ˜€¬€À¸Õ˜€¨€À¸á˜ì(€€€€€€€¡•¬¡5…Ñ ¹…‰Ì¡Ý…Ñ•ÉQ¡•¹±…ÍÍlÁt€´Ý…Ñ•ÉQÉlÁt€¨±…ÍÍH¤€ð€Å”´Ô(€€€€€€€€€€€€€€€€˜˜5…Ñ ¹…‰Ì¡Ý…Ñ•ÉQ¡•¹±…ÍÍlÅt€´Ý…Ñ•ÉQÉlÅt€¨±…ÍÍ¤€ð€Å”´Ô(€€€€€€€€€€€€€€€€˜˜5…Ñ ¹…‰Ì¡Ý…Ñ•ÉQ¡•¹±…ÍÍlÉt€´Ý…Ñ•ÉQÉlÉt€¨±…ÍÍ¤€ð€Å”´Ô°(€€€€€€€€€€€€€€€€‰Ý…Ñ•È…‰Í½ÉÁÑ¥½¸‘½•Ì¹½Ð½¹ÍÕµ”Ñ¡”™¥ÉÍÐ±…ÍÌÑ¥¹Ð¥¸Á•Èµ‰±½¬µ½‘”ˆ¤ì(€€€€€€€™±½…ÑmtÝ…Ñ•É=Á…ÅÕ•5½‘”€ô¹•Ü™±½…ÑlÍtì(€€€€€€€Y½á•±QÉ…•È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Ý…Ñ•ÉÉ¥°Ý…Ñ•ÉA…±•ÑÑ”¹½±½É=Á…¥Ñä°€Ô¸Ô°€Ô¸Ô°€Ô¸Ô°€ÄÔ¸Ô°€Ô¸Ô°€Ô¸Ô°(€€€€€€€€€€€€€€€Y½á•±QÉ…•È¹QI9MAI9e}=AEU°Ý…Ñ•É=Á…ÅÕ•5½‘”¤ì(€€€€€€€¡•¬¡Ý…Ñ•É=Á…ÅÕ•5½‘•lÁt€ôô€Á˜€˜˜Ý…Ñ•É=Á…ÅÕ•5½‘•lÅt€ôô€Á˜€˜˜Ý…Ñ•É=Á…ÅÕ•5½‘•lÉt€ôô€Á˜°(€€€€€€€€€€€€€€€€‰½Á…ÅÕ”ÑÉ…¹ÍÁ…É•¹äµ½‘”ÑÉ•…ÑÌÝ…Ñ•È…Ì‰±½­¥¹œˆ¤ì(€€€€€€€™±½…ÑmtÝ…Ñ•ÉA…ÉÑ¥…±A…Ñ €ô¹•Ü™±½…ÑlÍtì(€€€€€€€Y½á•±QÉ…•È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Ý…Ñ•ÉÉ¥°Ý…Ñ•ÉA…±•ÑÑ”¹½±½É=Á…¥Ñä°€ÄÀ¸ÈÔ°€Ô¸Ô°€Ô¸Ô°€ÄÄ¸ÜÔ°€Ô¸Ô°€Ô¸Ô°(€€€€€€€€€€€€€€€Ý…Ñ•ÉA…ÉÑ¥…±A…Ñ ¤ì(€€€€€€€¡•¬¡5…Ñ ¹…‰Ì¡Ý…Ñ•ÉA…ÉÑ¥…±A…Ñ¡lÁt€´€¡™±½…Ð¥5…Ñ ¹•áÀ µÝ…Ñ•ÉM¥µ…lÁt€¨€Ä¸Õ˜¤¤€ð€Å”´Ô°(€€€€€€€€€€€€€€€€‰Ý…Ñ•ÈÍ½ÕÉ”…¹‘•ÍÑ¥¹…Ñ¥½¸Ù½á•±Ì½¹ÑÉ¥‰ÕÑ”½¹±äÑ¡•¥È¥¸µÍ•µ•¹ÐÁ…Ñ ±•¹Ñ ˆ¤ì(€€€€€€€Ù…ÈÁ…­•‘]…Ñ•ÉA…±•ÑÑ”€ôÁÕA…­•È¹Á…±•ÑÑ”¡Ý…Ñ•ÉA…±•ÑÑ”¤ì(€€€€€€€A…­•‘QÉ…•É5¥ÉÉ½ÈÝ…Ñ•É5¥ÉÉ½È€ô¹•ÜA…­•‘QÉ…•É5¥ÉÉ½È¡Ý…Ñ•ÉÉ¥¤ì(€€€€€€€™±½…ÑmtÁ…­•‘]…Ñ•ÉQÈ€ô¹•Ü™±½…ÑlÍtì(€€€€€€€Ý…Ñ•É5¥ÉÉ½È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Á…­•‘]…Ñ•ÉA…±•ÑÑ”°€ÄÀ¸ÈÕ˜°€Ô¸Õ˜°€Ô¸Õ˜°€ÄÄ¸ÜÕ˜°€Ô¸Õ˜°€Ô¸Õ˜°Á…­•‘]…Ñ•ÉQÈ¤ì(€€€€€€€¡•¬¡5…Ñ ¹…‰Ì¡Á…­•‘]…Ñ•ÉQÉlÁt€´Ý…Ñ•ÉA…ÉÑ¥…±A…Ñ¡lÁt¤€ð€Å”´Ô(€€€€€€€€€€€€€€€€˜˜5…Ñ ¹…‰Ì¡Á…­•‘]…Ñ•ÉQÉlÅt€´Ý…Ñ•ÉA…ÉÑ¥…±A…Ñ¡lÅt¤€ð€Å”´Ô(€€€€€€€€€€€€€€€€˜˜5…Ñ ¹…‰Ì¡Á…­•‘]…Ñ•ÉQÉlÉt€´Ý…Ñ•ÉA…ÉÑ¥…±A…Ñ¡lÉt¤€ð€Å”´Ô°(€€€€€€€€€€€€€€€€‰Á…­•Ý…Ñ•ÈÑÉ…¹Íµ¥ÍÍ¥½¸µ¥ÉÉ½Èµ…Ñ¡•ÌÑ¡”AT	••Èµ1…µ‰•ÉÐÉ•™•É•¹”ˆ¤ì(€€€€€€€™±½…ÑmtÁ…­•‘%¹Ñ•É™…•QÈ€ô¹•Ü™±½…ÑlÍtì(€€€€€€€Ý…Ñ•É5¥ÉÉ½È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Á…­•‘]…Ñ•ÉA…±•ÑÑ”°€Ô¸Õ˜°€Ô¸Õ˜°€Ô¸Õ˜°€ÄÔ¸Õ˜°€ÄÀ¸Õ˜°€Ô¸Õ˜°Á…­•‘%¹Ñ•É™…•QÈ¤ì(€€€€€€€¡•¬¡5…Ñ ¹…‰Ì¡Á…­•‘%¹Ñ•É™…•QÉlÁt€´…¹±•‘]…Ñ•ÉQÉlÁt¤€ð€É”´Ô(€€€€€€€€€€€€€€€€˜˜5…Ñ ¹…‰Ì¡Á…­•‘%¹Ñ•É™…•QÉlÅt€´…¹±•‘]…Ñ•ÉQÉlÅt¤€ð€É”´Ô(€€€€€€€€€€€€€€€€˜˜5…Ñ ¹…‰Ì¡Á…­•‘%¹Ñ•É™…•QÉlÉt€´…¹±•‘]…Ñ•ÉQÉlÉt¤€ð€É”´Ô°(€€€€€€€€€€€€€€€€‰Á…­•Ý…Ñ•Èµ¥ÉÉ½Èµ…Ñ¡•Ì½‰±¥ÅÕ”É•Í¹•°¥¹Ñ•É™…”ÑÉ…¹Íµ¥ÍÍ¥½¸ˆ¤ì((€€€€€€€€¼¼]…Ñ•É±½•Í½±¥‘ÌÉ•Ñ…¥¸Ñ¡•¥È½±±¥Í¥½¸Í¡…Á”¥¹ÍÑ•…½˜‰•½µ¥¹œ™Õ±°™±Õ¥Ù½á•±Ì¸(€€€€€€€	±½­…Ñ„Ý…Ñ•É±½•‘M±…ˆ€ô¹•Ü	±½­…Ñ„ ‰µ¥¹•É…™Ðé½…­}Í±…ˆˆ°(€€€€€€€€€€€€€€€€‰µ¥¹•É…™Ðé½…­}Í±…‰mÑåÁ”õ‰½ÑÑ½´±Ý…Ñ•É±½•õÑÉÕ•tˆ°€À°™…±Í”°™…±Í”°ÑÉÕ”°€ÁàáÜÜÐà°(€€€€€€€€€€€€€€€©…Ù„¹ÕÑ¥°¹1¥ÍÐ¹½˜¡¹•Ü‘½Õ‰±•muìÀ°€À°€À°€Ä°€À¸Ô°€Åô¤¤ì(€€€€€€€]½É±‘Y¥•ÜÝ…Ñ•É±½•‘]½É±€ô¹•Ü]½É±‘Y¥•Ü ¤ì(€€€€€€€€€€€ÁÕ‰±¥Œ¥¹Ðµ¥¹d ¤ìÉ•ÑÕÉ¸€Àìô(€€€€€€€€€€€ÁÕ‰±¥Œ¥¹Ðµ…áeá±ÕÍ¥Ù” ¤ìÉ•ÑÕÉ¸€àìô(€€€€€€€€€€€ÁÕ‰±¥Œ=‰©•ÐÍÑ…Ñ•Ð¡¥¹Ðà°¥¹Ðä°¥¹Ðè¤ìÉ•ÑÕÉ¸à€ôô€Ä€˜˜ä€ôô€Ä€˜˜è€ôô€Ä€ü€‰Í±…ˆˆ€è€‰…¥Èˆìô(€€€€€€€€€€€ÁÕ‰±¥Œ	±½­…Ñ„‘•ÍÉ¥‰”¡=‰©•ÐÍÑ…Ñ”¤ìÉ•ÑÕÉ¸€‰Í±…ˆˆ¹•ÅÕ…±Ì¡ÍÑ…Ñ”¤€üÝ…Ñ•É±½•‘M±…ˆ€è	±½­…Ñ„¹…¥É	±½¬ ¤ìô(€€€€€€€ôì(€€€€€€€MÉ¹¥¹”Ý…Ñ•É±½•‘¹¥¹”€ô¹•ÜMÉ¹¥¹” ¤ì(€€€€€€€Ý…Ñ•É±½•‘¹¥¹”¹Í…¹½±Õµ¸¡Ý…Ñ•É±½•‘]½É±°€À°€À¤ì(€€€€€€€¡•¬¡Ý…Ñ•É±½•‘¹¥¹”¹É¥¹­¥¹‘Ð Ä°€Ä°€Ä¤€ôôY½á•±É¥¹AIQ%0°(€€€€€€€€€€€€€€€€‰Ý…Ñ•É±½•Í±…ˆ­••ÁÌ¥ÑÌÁ…ÉÑ¥…°½±±¥Í¥½¸•½µ•ÑÉäˆ¤ì((€€€€€€€€¼¼á¥Ìµ…±¥¹•d½hÉ…åÌ…¹„½É¹•ÈµÉ½ÍÍ¥¹œ‘¥…½¹…°•á•É¥Í”…±°…á•Ì¸(€€€€€€€Y½á•±É¥…á¥ÍÉ¥€ô¹•ÜY½á•±É¥¡MÉ1…å½ÕÐ¹]%9=]}`°MÉ1…å½ÕÐ¹]%9=]}d°MÉ1…å½ÕÐ¹]%9=]}h¤ì(€€€€€€€…á¥ÍÉ¥¹Í•Ñ-¥¹ Ô°€ÄÀ°€Ô°€Ô°Y½á•±É¥¹QI9M1U9P¤ì(€€€€€€€…á¥ÍÉ¥¹Í•Ñ-¥¹ Ô°€Ô°€ÄÀ°€Ô°Y½á•±É¥¹QI9M1U9P¤ì(€€€€€€€…á¥ÍÉ¥¹Í•Ñ-¥¹ ÄÀ°€ÄÀ°€ÄÀ°€Ô°Y½á•±É¥¹QI9M1U9P¤ì(€€€€€€€A…­•‘QÉ…•É5¥ÉÉ½È…á¥Í5¥ÉÉ½È€ô¹•ÜA…­•‘QÉ…•É5¥ÉÉ½È¡…á¥ÍÉ¥¤ì(€€€€€€€Y½á•±QÉ…•È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡…á¥ÍÉ¥°Á…°¹½±½É=Á…¥Ñä°€Ô¸Ô°€Ô¸Ô°€Ô¸Ô°€Ô¸Ô°€ÄÔ¸Ô°€Ô¸Ô°ÑÈ¤ì(€€€€€€€…á¥Í5¥ÉÉ½È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Á…­•‘A…±•ÑÑ”°€Ô¸Õ˜°€Ô¸Õ˜°€Ô¸Õ˜°€Ô¸Õ˜°€ÄÔ¸Õ˜°€Ô¸Õ˜°Á…­•‘QÈ¤ì(€€€€€€€¡•¬¡5…Ñ ¹…‰Ì¡ÑÉlÅt€´Á…­•‘QÉlÅt¤€ð€Å”´Ô€˜˜5…Ñ ¹…‰Ì¡Á…­•‘QÉlÅt€´€À¸É˜¤€ð€Å”´Ô°(€€€€€€€€€€€€€€€€‰Á…­•ÑÉ…¹Íµ¥ÑÑ…¹”µ…Ñ¡•ÌAT½¸€­dÉ…äˆ¤ì(€€€€€€€Y½á•±QÉ…•È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡…á¥ÍÉ¥°Á…°¹½±½É=Á…¥Ñä°€Ô¸Ô°€Ô¸Ô°€ÄÔ¸Ô°€Ô¸Ô°€Ô¸Ô°€Ô¸Ô°ÑÈ¤ì(€€€€€€€…á¥Í5¥ÉÉ½È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Á…­•‘A…±•ÑÑ”°€Ô¸Õ˜°€Ô¸Õ˜°€ÄÔ¸Õ˜°€Ô¸Õ˜°€Ô¸Õ˜°€Ô¸Õ˜°Á…­•‘QÈ¤ì(€€€€€€€¡•¬¡5…Ñ ¹…‰Ì¡ÑÉlÅt€´Á…­•‘QÉlÅt¤€ð€Å”´Ô€˜˜5…Ñ ¹…‰Ì¡Á…­•‘QÉlÅt€´€À¸É˜¤€ð€Å”´Ô°(€€€€€€€€€€€€€€€€‰Á…­•ÑÉ…¹Íµ¥ÑÑ…¹”µ…Ñ¡•ÌAT½¸€µhÉ…äˆ¤ì(€€€€€€€Y½á•±QÉ…•È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡…á¥ÍÉ¥°Á…°¹½±½É=Á…¥Ñä°€Ô¸Ô°€Ô¸Ô°€Ô¸Ô°€ÄÔ¸Ô°€ÄÔ¸Ô°€ÄÔ¸Ô°ÑÈ¤ì(€€€€€€€…á¥Í5¥ÉÉ½È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Á…­•‘A…±•ÑÑ”°€Ô¸Õ˜°€Ô¸Õ˜°€Ô¸Õ˜°€ÄÔ¸Õ˜°€ÄÔ¸Õ˜°€ÄÔ¸Õ˜°Á…­•‘QÈ¤ì(€€€€€€€¡•¬¡5…Ñ ¹…‰Ì¡ÑÉlÅt€´Á…­•‘QÉlÅt¤€ð€Å”´Ô€˜˜5…Ñ ¹…‰Ì¡Á…­•‘QÉlÅt€´€À¸É˜¤€ð€Å”´Ô°(€€€€€€€€€€€€€€€€‰Á…­•ÑÉ…¹Íµ¥ÑÑ…¹”µ…Ñ¡•ÌAT½¸‘¥…½¹…°½É¹•ÈÉ½ÍÍ¥¹Ìˆ¤ì(€€€€€€€€(€€€€€€€€¼¼€É•‘”É½ÍÍ¥¹œ•¹Ñ•ÉÌÑ¡”‘¥…½¹…°•±°‘¥É•Ñ±äìÍ¥‘”µ½¹±äÙ½á•±Ì¡…Ù”é•É¼É…ä±•¹Ñ ¸(€€€€€€€Y½á•±É¥•‘•É¥€ô¹•ÜY½á•±É¥¡MÉ1…å½ÕÐ¹]%9=]}`°MÉ1…å½ÕÐ¹]%9=]}d°MÉ1…å½ÕÐ¹]%9=]}h¤ì(€€€€€€€•‘•É¥¹Í•Ñ-¥¹ Ø°€Ô°€Ô°€Ô°Y½á•±É¥¹QI9M1U9P¤ì(€€€€€€€A…­•‘QÉ…•É5¥ÉÉ½È•‘•5¥ÉÉ½È€ô¹•ÜA…­•‘QÉ…•É5¥ÉÉ½È¡•‘•É¥¤ì(€€€€€€€Y½á•±QÉ…•È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡•‘•É¥°Á…°¹½±½É=Á…¥Ñä°€Ô¸Ô°€Ô¸Ô°€Ô¸Ô°€ÄÀ¸Ô°€ÄÀ¸Ô°€Ô¸Ô°ÑÈ¤ì(€€€€€€€•‘•5¥ÉÉ½È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Á…­•‘A…±•ÑÑ”°€Ô¸Õ˜°€Ô¸Õ˜°€Ô¸Õ˜°€ÄÀ¸Õ˜°€ÄÀ¸Õ˜°€Ô¸Õ˜°Á…­•‘QÈ¤ì(€€€€€€€¡•¬¡ÑÉlÁt€ôô€Å˜€˜˜ÑÉlÅt€ôô€Å˜€˜˜ÑÉlÉt€ôô€Å˜(€€€€€€€€€€€€€€€€˜˜Á…­•‘QÉlÁt€ôô€Å˜€˜˜Á…­•‘QÉlÅt€ôô€Å˜€˜˜Á…­•‘QÉlÉt€ôô€Å˜°(€€€€€€€€€€€€€€€€ˆÉ•‘”É½ÍÍ¥¹œ¥¹½É•Ì„ÑÉ…¹Í±Õ•¹ÐÍ¥‘”Ù½á•°Ñ½Õ¡•½¹±ä…ÐÑ¡”‰½Õ¹‘…Éäˆ¤ì(€€€€€€€•‘•É¥¹Í•Ñ-¥¹ Ø°€Ô°€Ô°€Ä°Y½á•±É¥¹=AEU¤ì(€€€€€€€•‘•5¥ÉÉ½È€ô¹•ÜA…­•‘QÉ…•É5¥ÉÉ½È¡•‘•É¥¤ì(€€€€€€€Y½á•±QÉ…•È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡•‘•É¥°Á…°¹½±½É=Á…¥Ñä°€Ô¸Ô°€Ô¸Ô°€Ô¸Ô°€ÄÀ¸Ô°€ÄÀ¸Ô°€Ô¸Ô°ÑÈ¤ì(€€€€€€€•‘•5¥ÉÉ½È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Á…­•‘A…±•ÑÑ”°€Ô¸Õ˜°€Ô¸Õ˜°€Ô¸Õ˜°€ÄÀ¸Õ˜°€ÄÀ¸Õ˜°€Ô¸Õ˜°Á…­•‘QÈ¤ì(€€€€€€€¡•¬¡ÑÉlÁt€ôô€Å˜€˜˜Á…­•‘QÉlÁt€ôô€Å˜°(€€€€€€€€€€€€€€€€ˆÉ•‘”É½ÍÍ¥¹œ¥¹½É•Ì…¸½Á…ÅÕ”Í¥‘”Ù½á•°Ñ½Õ¡•½¹±ä…ÐÑ¡”‰½Õ¹‘…Éäˆ¤ì(€€€€€€€•‘•É¥¹Í•Ñ-¥¹ Ø°€Ô°€Ô°€À°Y½á•±É¥¹%H¤ì(€€€€€€€•‘•É¥¹Í•Ñ-¥¹ Ø°€Ø°€Ô°€Ô°Y½á•±É¥¹QI9M1U9P¤ì(€€€€€€€•‘•5¥ÉÉ½È€ô¹•ÜA…­•‘QÉ…•É5¥ÉÉ½È¡•‘•É¥¤ì(€€€€€€€Y½á•±QÉ…•È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡•‘•É¥°Á…°¹½±½É=Á…¥Ñä°€Ô¸Ô°€Ô¸Ô°€Ô¸Ô°€ÄÀ¸Ô°€ÄÀ¸Ô°€Ô¸Ô°ÑÈ¤ì(€€€€€€€•‘•5¥ÉÉ½È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Á…­•‘A…±•ÑÑ”°€Ô¸Õ˜°€Ô¸Õ˜°€Ô¸Õ˜°€ÄÀ¸Õ˜°€ÄÀ¸Õ˜°€Ô¸Õ˜°Á…­•‘QÈ¤ì(€€€€€€€¡•¬¡5…Ñ ¹…‰Ì¡ÑÉlÅt€´€¸É˜¤€ð€Å”´Ô€˜˜5…Ñ ¹…‰Ì¡Á…­•‘QÉlÅt€´€¸É˜¤€ð€Å”´Ô°(€€€€€€€€€€€€€€€€ˆÉ•‘”É½ÍÍ¥¹œÍÑ¥±°ÑÉ…¹Íµ¥ÑÌÑ¡É½Õ Ñ¡”‘¥…½¹…°±…ÍÌÙ½á•°ˆ¤ì(€€€€€€€€(€€€€€€€€¼¼€Í½É¹•ÈÉ½ÍÍ¥¹œµÕÍÐÍ­¥À‰½Ñ ¥¹Ñ•Éµ•‘¥…Ñ”Í¥‘”Ù½á•±Ì…¹Ù¥Í¥ÐÑ¡”€Ìµ…á¥Ì‘¥…½¹…°Ù½á•°¸(€€€€€€€Y½á•±É¥½É¹•ÉÉ¥€ô¹•ÜY½á•±É¥¡MÉ1…å½ÕÐ¹]%9=]}`°MÉ1…å½ÕÐ¹]%9=]}d°MÉ1…å½ÕÐ¹]%9=]}h¤ì(€€€€€€€½É¹•ÉÉ¥¹Í•Ñ-¥¹ Ø°€Ô°€Ô°€Ô°Y½á•±É¥¹QI9M1U9P¤ì(€€€€€€€½É¹•ÉÉ¥¹Í•Ñ-¥¹ Ø°€Ø°€Ô°€Ô°Y½á•±É¥¹QI9M1U9P¤ì(€€€€€€€A…­•‘QÉ…•É5¥ÉÉ½È½É¹•É5¥ÉÉ½È€ô¹•ÜA…­•‘QÉ…•É5¥ÉÉ½È¡½É¹•ÉÉ¥¤ì(€€€€€€€Y½á•±QÉ…•È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡½É¹•ÉÉ¥°Á…°¹½±½É=Á…¥Ñä°€Ô¸Ô°€Ô¸Ô°€Ô¸Ô°€ÄÀ¸Ô°€ÄÀ¸Ô°€ÄÀ¸Ô°ÑÈ¤ì(€€€€€€€½É¹•É5¥ÉÉ½È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Á…­•‘A…±•ÑÑ”°€Ô¸Õ˜°€Ô¸Õ˜°€Ô¸Õ˜°€ÄÀ¸Õ˜°€ÄÀ¸Õ˜°€ÄÀ¸Õ˜°Á…­•‘QÈ¤ì(€€€€€€€¡•¬¡ÑÉlÁt€ôô€Å˜€˜˜ÑÉlÅt€ôô€Å˜€˜˜ÑÉlÉt€ôô€Å˜(€€€€€€€€€€€€€€€€˜˜Á…­•‘QÉlÁt€ôô€Å˜€˜˜Á…­•‘QÉlÅt€ôô€Å˜€˜˜Á…­•‘QÉlÉt€ôô€Å˜°(€€€€€€€€€€€€€€€€ˆÍ½É¹•ÈÉ½ÍÍ¥¹œ¥¹½É•ÌÑÝ¼Í¥‘”Ù½á•±ÌÑ½Õ¡•½¹±ä…ÐÑ¡”‰½Õ¹‘…Éäˆ¤ì(€€€€€€€½É¹•ÉÉ¥¹Í•Ñ-¥¹ Ø°€Ô°€Ô°€À°Y½á•±É¥¹%H¤ì(€€€€€€€½É¹•ÉÉ¥¹Í•Ñ-¥¹ Ø°€Ø°€Ô°€À°Y½á•±É¥¹%H¤ì(€€€€€€€½É¹•ÉÉ¥¹Í•Ñ-¥¹ Ø°€Ø°€Ø°€Ô°Y½á•±É¥¹QI9M1U9P¤ì(€€€€€€€½É¹•É5¥ÉÉ½È€ô¹•ÜA…­•‘QÉ…•É5¥ÉÉ½È¡½É¹•ÉÉ¥¤ì(€€€€€€€Y½á•±QÉ…•È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡½É¹•ÉÉ¥°Á…°¹½±½É=Á…¥Ñä°€Ô¸Ô°€Ô¸Ô°€Ô¸Ô°€ÄÀ¸Ô°€ÄÀ¸Ô°€ÄÀ¸Ô°ÑÈ¤ì(€€€€€€€½É¹•É5¥ÉÉ½È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Á…­•‘A…±•ÑÑ”°€Ô¸Õ˜°€Ô¸Õ˜°€Ô¸Õ˜°€ÄÀ¸Õ˜°€ÄÀ¸Õ˜°€ÄÀ¸Õ˜°Á…­•‘QÈ¤ì(€€€€€€€¡•¬¡5…Ñ ¹…‰Ì¡ÑÉlÅt€´€¸É˜¤€ð€Å”´Ô€˜˜5…Ñ ¹…‰Ì¡Á…­•‘QÉlÅt€´€¸É˜¤€ð€Å”´Ô°(€€€€€€€€€€€€€€€€ˆÍ½É¹•ÈÉ½ÍÍ¥¹œÍÑ¥±°ÑÉ…¹Íµ¥ÑÌÑ¡É½Õ Ñ¡”‘¥…½¹…°±…ÍÌÙ½á•°ˆ¤ì((€€€€€€€€¼¼A…ÉÑ¥…°•½µ•ÑÉäè„±½Ý•Èµ¡…±˜Í±…ˆ‰±½­Ì„É…äÑ¡É½Õ ¥ÑÌ½ÕÁ¥•ÍÕˆµÙ½á•±Ì‰ÕÐ¹½Ð…‰½Ù”¥Ð¸(€€€€€€€Y½á•±É¥Á…ÉÑ¥…±É¥€ô¹•ÜY½á•±É¥¡MÉ1…å½ÕÐ¹]%9=]}`°MÉ1…å½ÕÐ¹]%9=]}d°MÉ1…å½ÕÐ¹]%9=]}h¤ì(€€€€€€€¥¹Ñmt±½Ý•É!…±˜€ô¹•Ü¥¹ÑmM¡…Á•Q…‰±”¹5M-}U%9QMtì(€€€€€€€™½È€¡¥¹Ðè€ô€Àìè€ð€ÄØìè¬¬¤™½È€¡¥¹Ðä€ô€Àìä€ð€àìä¬¬¤™½È€¡¥¹Ðà€ô€Àìà€ð€ÄØìà¬¬¤ì(€€€€€€€€€€€¥¹Ð‰¥Ð€ô€¡è€¨€ÄØ€¬ä¤€¨€ÄØ€¬àì(€€€€€€€€€€€±½Ý•É!…±™m‰¥Ð€øø€Õtðô€Ä€ðð€¡‰¥Ð€˜€ÌÄ¤ì(€€€€€€€ô(€€€€€€€¥¹ÐÍ±…‰%€ôÁ…ÉÑ¥…±É¥¹Í¡…Á•Ì¹É•¥ÍÑ•È Ô°±½Ý•É!…±˜¤ì(€€€€€€€Á…ÉÑ¥…±É¥¹Í•Ñ-¥¹ ÄÀ°€Ô°€Ô°Í±…‰%°Y½á•±É¥¹AIQ%0¤ì(€€€€€€€A…­•‘QÉ…•É5¥ÉÉ½ÈÁ…ÉÑ¥…±5¥ÉÉ½È€ô¹•ÜA…­•‘QÉ…•É5¥ÉÉ½È¡Á…ÉÑ¥…±É¥¤ì(€€€€€€€Y½á•±QÉ…•È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Á…ÉÑ¥…±É¥°Á…°¹½±½É=Á…¥Ñä°€Ô¸Ô°€Ô¸ÈÔ°€Ô¸Ô°€ÄÔ¸Ô°€Ô¸ÈÔ°€Ô¸Ô°ÑÈ¤ì(€€€€€€€Á…ÉÑ¥…±5¥ÉÉ½È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Á…­•‘A…±•ÑÑ”°€Ô¸Õ˜°€Ô¸ÈÕ˜°€Ô¸Õ˜°€ÄÔ¸Õ˜°€Ô¸ÈÕ˜°€Ô¸Õ˜°Á…­•‘QÈ¤ì(€€€€€€€¡•¬¡ÑÉlÁt€ôô€Á˜€˜˜Á…­•‘QÉlÁt€ôô€Á˜°€‰Á…­•ÑÉ…¹Íµ¥ÑÑ…¹”‰±½­Ì½¸¥¹Ñ•ÉÍ•Ñ•Á…ÉÑ¥…°•½µ•ÑÉäˆ¤ì(€€€€€€€Y½á•±QÉ…•È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Á…ÉÑ¥…±É¥°Á…°¹½±½É=Á…¥Ñä°€Ô¸Ô°€Ô¸ÜÔ°€Ô¸Ô°€ÄÔ¸Ô°€Ô¸ÜÔ°€Ô¸Ô°ÑÈ¤ì(€€€€€€€Á…ÉÑ¥…±5¥ÉÉ½È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Á…­•‘A…±•ÑÑ”°€Ô¸Õ˜°€Ô¸ÜÕ˜°€Ô¸Õ˜°€ÄÔ¸Õ˜°€Ô¸ÜÕ˜°€Ô¸Õ˜°Á…­•‘QÈ¤ì(€€€€€€€¡•¬¡ÑÉlÁt€ôô€Å˜€˜˜Á…­•‘QÉlÁt€ôô€Å˜°€‰Á…­•ÑÉ…¹Íµ¥ÑÑ…¹”Á…ÍÍ•Ì…‰½Ù”Á…ÉÑ¥…°•½µ•ÑÉäˆ¤ì(€€€€€€€€(€€€€€€€€¼¼Q¡”€ÄÙxÌÍÕˆµÙ½á•°µÕÍÐ…±Í¼É½ÍÌÑ¥•`½d‰½Õ¹‘…É¥•Ì…Ñ½µ¥…±±ä¸(€€€€€€€¥¹ÑmtÍ¥‘•=¹±å5…Í¬€ô¹•Ü¥¹ÑmM¡…Á•Q…‰±”¹5M-}U%9QMtì(€€€€€€€¥¹ÐÍ¥‘•=¹±å	¥Ð€ô€ à€¨€ÄØ€¬€À¤€¨€ÄØ€¬€Äì€¼¼€ Ä°À°à¤èÑ½Õ¡•½¹±ä…ÐÑ¡”€ Ä¼ÄØ°Ä¼ÄØ¤½É¹•È(€€€€€€€Í¥‘•=¹±å5…Í­mÍ¥‘•=¹±å	¥Ð€øø€Õtðô€Ä€ðð€¡Í¥‘•=¹±å	¥Ð€˜€ÌÄ¤ì(€€€€€€€¥¹ÐÍ¥‘•=¹±åM¡…Á”€ôÁ…ÉÑ¥…±É¥¹Í¡…Á•Ì¹É•¥ÍÑ•È à°Í¥‘•=¹±å5…Í¬¤ì(€€€€€€€A…­•‘QÉ…•É5¥ÉÉ½ÈÍÕ‰Ù½á•±5¥ÉÉ½È€ô¹•ÜA…­•‘QÉ…•É5¥ÉÉ½È¡Á…ÉÑ¥…±É¥¤ì(€€€€€€€¥¹ÑmtÍ¥‘•9½Éµ…°€ôìÀ°€À°€Áô°Í¥‘•5¥ÉÉ½É9½Éµ…°€ôìÀ°€À°€Áôì(€€€€€€€‘½Õ‰±”Í¥‘•=¹±å!¥Ð€ôY½á•±QÉ…•È¹Á…ÉÑ¥…±!¥Ð¡Á…ÉÑ¥…±É¥¹Í¡…Á•Ì°Í¥‘•=¹±åM¡…Á”°(€€€€€€€€€€€€€€€€¸ÀÌÄÈÔ°€¸ÀÌÄÈÔ°€¸ÔÌÄÈÔ°€Ä°€Ä°€À°€À°€À°€À°€À°€¸à°Í¥‘•9½Éµ…°¤ì(€€€€€€€™±½…ÐÍ¥‘•=¹±å5¥ÉÉ½É!¥Ð€ôÍÕ‰Ù½á•±5¥ÉÉ½È¹Á…ÉÑ¥…±!¥Ð¡Í¥‘•=¹±åM¡…Á”°(€€€€€€€€€€€€€€€¹•Ü™±½…Ñmuì¸ÀÌÄÈÕ˜°€¸ÀÌÄÈÕ˜°€¸ÔÌÄÈÕ™ô°¹•Ü™±½…ÑmuìÄ°€Ä°€Áô°(€€€€€€€€€€€€€€€¹•Ü¥¹ÑmuìÀ°€À°€Áô°€À°€¸á˜°Í¥‘•5¥ÉÉ½É9½Éµ…°¤ì(€€€€€€€¡•¬¡Í¥‘•=¹±å!¥Ð€ð€À€˜˜Í¥‘•=¹±å5¥ÉÉ½É!¥Ð€ð€À°(€€€€€€€€€€€€€€€€‰ÍÕˆµÙ½á•°•‘”É½ÍÍ¥¹œ¥¹½É•Ì„Á…ÉÑ¥…°µÍ¡…Á”•±°Ñ½Õ¡•½¹±ä…ÐÑ¡”‰½Õ¹‘…Éäˆ¤ì(€€€€€€€¥¹Ñmt‘¥…½¹…±5…Í¬€ô¹•Ü¥¹ÑmM¡…Á•Q…‰±”¹5M-}U%9QMtì(€€€€€€€¥¹Ð‘¥…½¹…±	¥Ð€ô€ à€¨€ÄØ€¬€Ä¤€¨€ÄØ€¬€Äì€¼¼€ Ä°Ä°à¤èÑ¡”…ÑÕ…°‘¥…½¹…°Á…Ñ •±°(€€€€€€€‘¥…½¹…±5…Í­m‘¥…½¹…±	¥Ð€øø€Õtðô€Ä€ðð€¡‘¥…½¹…±	¥Ð€˜€ÌÄ¤ì(€€€€€€€¥¹Ð‘¥…½¹…±M¡…Á”€ôÁ…ÉÑ¥…±É¥¹Í¡…Á•Ì¹É•¥ÍÑ•È ä°‘¥…½¹…±5…Í¬¤ì(€€€€€€€ÍÕ‰Ù½á•±5¥ÉÉ½È€ô¹•ÜA…­•‘QÉ…•É5¥ÉÉ½È¡Á…ÉÑ¥…±É¥¤ì(€€€€€€€¥¹Ñmt‘¥…½¹…±9½Éµ…°€ôìÀ°€À°€Áô°‘¥…½¹…±5¥ÉÉ½É9½Éµ…°€ôìÀ°€À°€Áôì(€€€€€€€‘½Õ‰±”‘¥…½¹…±!¥Ð€ôY½á•±QÉ…•È¹Á…ÉÑ¥…±!¥Ð¡Á…ÉÑ¥…±É¥¹Í¡…Á•Ì°‘¥…½¹…±M¡…Á”°(€€€€€€€€€€€€€€€€¸ÀÌÄÈÔ°€¸ÀÌÄÈÔ°€¸ÔÌÄÈÔ°€Ä°€Ä°€À°€À°€À°€À°€À°€¸à°‘¥…½¹…±9½Éµ…°¤ì(€€€€€€€™±½…Ð‘¥…½¹…±5¥ÉÉ½É!¥Ð€ôÍÕ‰Ù½á•±5¥ÉÉ½È¹Á…ÉÑ¥…±!¥Ð¡‘¥…½¹…±M¡…Á”°(€€€€€€€€€€€€€€€¹•Ü™±½…Ñmuì¸ÀÌÄÈÕ˜°€¸ÀÌÄÈÕ˜°€¸ÔÌÄÈÕ™ô°¹•Ü™±½…ÑmuìÄ°€Ä°€Áô°(€€€€€€€€€€€€€€€¹•Ü¥¹ÑmuìÀ°€À°€Áô°€À°€¸á˜°‘¥…½¹…±5¥ÉÉ½É9½Éµ…°¤ì(€€€€€€€¡•¬¡‘¥…½¹…±!¥Ð€øô€À€˜˜‘¥…½¹…±5¥ÉÉ½É!¥Ð€øô€À(€€€€€€€€€€€€€€€€˜˜5…Ñ ¹…‰Ì¡‘¥…½¹…±!¥Ð€´‘¥…½¹…±5¥ÉÉ½É!¥Ð¤€ð€Å”´Ô(€€€€€€€€€€€€€€€€˜˜‘¥…½¹…±9½Éµ…±lÁt€ôô€´Ä€˜˜‘¥…½¹…±9½Éµ…±lÅt€ôô€´Ä(€€€€€€€€€€€€€€€€˜˜‘¥…½¹…±5¥ÉÉ½É9½Éµ…±lÁt€ôô€´Ä€˜˜‘¥…½¹…±5¥ÉÉ½É9½Éµ…±lÅt€ôô€´Ä°(€€€€€€€€€€€€€€€€‰ÍÕˆµÙ½á•°‘¥…½¹…°¡¥ÐÁÉ•Í•ÉÙ•ÌÑ¡”Í¥µÕ±Ñ…¹•½ÕÌÑÝ¼µ™…”•¹ÑÉä¹½Éµ…°ˆ¤ì((€€€€€€€€¼¼¹‘Á½¥¹ÐÙ½á•±Ì…É”•á±Õ‘•°…¹„É…ä•¹Ñ•É¥¹œÑ¡”…±±½…Ñ•Ý¥¹‘½Ü™É½´½ÕÑÍ¥‘”ÍÑ¥±°Í••Ì‰±½­•ÉÌ¸(€€€€€€€Y½á•±É¥•¹‘Á½¥¹ÑÉ¥€ô¹•ÜY½á•±É¥¡MÉ1…å½ÕÐ¹]%9=]}`°MÉ1…å½ÕÐ¹]%9=]}d°MÉ1…å½ÕÐ¹]%9=]}h¤ì(€€€€€€€•¹‘Á½¥¹ÑÉ¥¹Í•Ñ-¥¹ Ô°€Ô°€Ô°€Ä°Y½á•±É¥¹=AEU¤ì(€€€€€€€•¹‘Á½¥¹ÑÉ¥¹Í•Ñ-¥¹ ÄÔ°€Ô°€Ô°€Ä°Y½á•±É¥¹=AEU¤ì(€€€€€€€A…­•‘QÉ…•É5¥ÉÉ½È•¹‘Á½¥¹Ñ5¥ÉÉ½È€ô¹•ÜA…­•‘QÉ…•É5¥ÉÉ½È¡•¹‘Á½¥¹ÑÉ¥¤ì(€€€€€€€Y½á•±QÉ…•È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡•¹‘Á½¥¹ÑÉ¥°Á…°¹½±½É=Á…¥Ñä°€Ô¸Ô°€Ô¸Ô°€Ô¸Ô°€ÄÔ¸Ô°€Ô¸Ô°€Ô¸Ô°ÑÈ¤ì(€€€€€€€•¹‘Á½¥¹Ñ5¥ÉÉ½È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Á…­•‘A…±•ÑÑ”°€Ô¸Õ˜°€Ô¸Õ˜°€Ô¸Õ˜°€ÄÔ¸Õ˜°€Ô¸Õ˜°€Ô¸Õ˜°Á…­•‘QÈ¤ì(€€€€€€€¡•¬¡ÑÉlÁt€ôô€Å˜€˜˜Á…­•‘QÉlÁt€ôô€Å˜°€‰Á…­•ÑÉ…¹Íµ¥ÑÑ…¹”¥¹½É•ÌÍ½ÕÉ”…¹‘•ÍÑ¥¹…Ñ¥½¸Ù½á•±Ìˆ¤ì(€€€€€€€•¹‘Á½¥¹ÑÉ¥¹Í•Ñ-¥¹ È°€Ô°€Ô°€Ä°Y½á•±É¥¹=AEU¤ì(€€€€€€€A…­•‘QÉ…•É5¥ÉÉ½È½ÕÑÍ¥‘•5¥ÉÉ½È€ô¹•ÜA…­•‘QÉ…•É5¥ÉÉ½È¡•¹‘Á½¥¹ÑÉ¥¤ì(€€€€€€€Y½á•±QÉ…•È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡•¹‘Á½¥¹ÑÉ¥°Á…°¹½±½É=Á…¥Ñä°€´È¸Ô°€Ô¸Ô°€Ô¸Ô°€Ô¸Ô°€Ô¸Ô°€Ô¸Ô°ÑÈ¤ì(€€€€€€€½ÕÑÍ¥‘•5¥ÉÉ½È¹ÑÉ…¹Íµ¥ÑÑ…¹”¡Á…­•‘A…±•ÑÑ”°€´È¸Õ˜°€Ô¸Õ˜°€Ô¸Õ˜°€Ô¸Õ˜°€Ô¸Õ˜°€Ô¸Õ˜°Á…­•‘QÈ¤ì(€€€€€€€¡•¬¡ÑÉlÁt€ôô€Á˜€˜˜Á…­•‘QÉlÁt€ôô€Á˜°€‰Á…­•ÑÉ…¹Íµ¥ÑÑ…¹”‘•Ñ•ÑÌ‰±½­•ÉÌ…™Ñ•È•¹Ñ•É¥¹œÑ¡”Ù½á•°Ý¥¹‘½Üˆ¤ì(€€€€€€€Ñœ¹Í•Ñ-¥¹ ÄÈ°€Ô°€Ô°€À°Y½á•±É¥¹%H¤ìÑœ¹Í•Ñ-¥¹ ÄÀ°€Ô°€Ô°€À°Y½á•±É¥¹%H¤ì(€€€€€€€¡•¬¡Ñœ¹ÕÍ•‘	É¥­Ì ¤€ôô€À°€‰‰É¥­Ì™É••Ý¡•¸•µÁÑ¥•ˆ¤ì((€€€€€€€€¼¼€´´´´Á½½°•á¡…ÕÍÑ¥½¸€´´´´(€€€€€€€Y½á•±É¥Íµ…±°€ô¹•ÜY½á•±É¥ ØÐ°€ØÐ°€ØÐ°€È¤ì(€€€€€€€Íµ…±°¹Í•Ð À°€À°€À°€Ä°ÑÉÕ”¤ìÍµ…±°¹Í•Ð ÄØ°€À°€À°€Ä°ÑÉÕ”¤ì‰½½±•…¸½¬Ì€ôÍµ…±°¹Í•Ð ÌÈ°€À°€À°€Ä°ÑÉÕ”¤ì(€€€€€€€¡•¬ …½¬Ì€˜˜Íµ…±°¹‘É½ÁÁ•‘	É¥­Ì ¤€ôô€Ä°€‰Á½½°•á¡…ÕÍÑ¥½¸¥ÌÉ•Á½ÉÑ•°¹½Ð™…Ñ…°ˆ¤ì((€€€€€€€€¼¼€´´´´Á…­•±…å½ÕÐ€¬1M0…±½É¥Ñ¡´µ¥ÉÉ½ÈÙÌÉ•™•É•¹”€´´´´(€€€€€€€Y½á•±É¥Áœ€ô¹•ÜY½á•±É¥¡MÉ1…å½ÕÐ¹]%9=]}`°MÉ1…å½ÕÐ¹]%9=]}d°MÉ1…å½ÕÐ¹]%9=]}h¤ì(€€€€€€€Áœ¹Í•Ñ=É¥¥¸ À°€À°€À¤ì(€€€€€€€©…Ù„¹ÕÑ¥°¹I…¹‘½´ÉÈ€ô¹•Ü©…Ù„¹ÕÑ¥°¹I…¹‘½´ Ü¤ì(€€€€€€€™½È€¡¥¹Ð¤€ô€Àì¤€ð€ÐÀÀÀì¤¬¬¤Áœ¹Í•Ð¡ÉÈ¹¹•áÑ%¹Ð ÈÀÀ¤°ÉÈ¹¹•áÑ%¹Ð ÄÀÀ¤°ÉÈ¹¹•áÑ%¹Ð ÈÀÀ¤°€Ä€¬ÉÈ¹¹•áÑ%¹Ð ÌÀÀ¤°ÑÉÕ”¤ì(€€€€€€€™½È€¡¥¹Ð¤€ô€Àì¤€ð€ÌÀÀì¤¬¬¤Áœ¹Í•Ñ-¥¹¡ÉÈ¹¹•áÑ%¹Ð ÈÀÀ¤°ÉÈ¹¹•áÑ%¹Ð ÄÀÀ¤°ÉÈ¹¹•áÑ%¹Ð ÈÀÀ¤°€Ü°Y½á•±É¥¹QI9M1U9P¤ì(€€€€€€€©…Ù„¹ÕÑ¥°¹1¥ÍÐñ‘½Õ‰±•mtøÍ±…ˆ€ô©…Ù„¹ÕÑ¥°¹1¥ÍÐ¹½˜¡¹•Ü‘½Õ‰±•muìÀ°€À°€À°€Ä°€À¸Ô°€Åô¤°Á½ÍÐ€ô©…Ù„¹ÕÑ¥°¹1¥ÍÐ¹½˜¡¹•Ü‘½Õ‰±•muìÀ¸ÌÜÔ°€À°€À¸ÌÜÔ°€À¸ØÈÔ°€Ä°€À¸ØÈÕô¤°ÍÑ…¥È€ô©…Ù„¹ÕÑ¥°¹1¥ÍÐ¹½˜¡¹•Ü‘½Õ‰±•muìÀ°€À°€À°€Ä°€¸Ô°€Åô°¹•Ü‘½Õ‰±•muìÀ°€¸Ô°€À°€¸Ô°€Ä°€Åô¤ì(€€€€€€€¥¹ÑmtÍ¥‘Ì€ôíÁœ¹Í¡…Á•Ì¹É•¥ÍÑ•È Ô°M¡…Á•I…ÍÑ•È¹É…ÍÑ•É¥é”¡Í±…ˆ¤¤°Áœ¹Í¡…Á•Ì¹É•¥ÍÑ•È Ø°M¡…Á•I…ÍÑ•È¹É…ÍÑ•É¥é”¡Á½ÍÐ¤¤°Áœ¹Í¡…Á•Ì¹É•¥ÍÑ•È Ü°M¡…Á•I…ÍÑ•È¹É…ÍÑ•É¥é”¡ÍÑ…¥È¤¥ôì(€€€€€€€™½È€¡¥¹Ð¤€ô€Àì¤€ð€ÄÔÀÀì¤¬¬¤Áœ¹Í•Ñ-¥¹¡ÉÈ¹¹•áÑ%¹Ð ÈÀÀ¤°ÉÈ¹¹•áÑ%¹Ð ÄÀÀ¤°ÉÈ¹¹•áÑ%¹Ð ÈÀÀ¤°Í¥‘ÍmÉÈ¹¹•áÑ%¹Ð Ì¥t°Y½á•±É¥¹AIQ%0¤ì(€€€€€€€A…­•‘QÉ…•É5¥ÉÉ½È´È€ô¹•ÜA…­•‘QÉ…•É5¥ÉÉ½È¡Áœ¤ì(€€€€€€€¥¹Ðµ¥Í´€ô€À°Ñ•ÍÑ•€ô€Àì™±½…Ñmt½Ð€ô¹•Ü™±½…ÑlÅtì(€€€€€€€™½È€¡¥¹Ð¤€ô€Àì¤€ð€ÈÀÀÀÀì¤¬¬¤ì(€€€€€€€€€€€‘½Õ‰±”½à€ô€ÈÀ€¬ÉÈ¹¹•áÑ½Õ‰±” ¤€¨€ÄØÀ°½ä€ô€ÄÀ€¬ÉÈ¹¹•áÑ½Õ‰±” ¤€¨€àÀ°½è€ô€ÈÀ€¬ÉÈ¹¹•áÑ½Õ‰±” ¤€¨€ÄØÀì(€€€€€€€€€€€‘½Õ‰±”‘à€ôÉÈ¹¹•áÑ…ÕÍÍ¥…¸ ¤°‘ä€ôÉÈ¹¹•áÑ…ÕÍÍ¥…¸ ¤°‘è€ôÉÈ¹¹•áÑ…ÕÍÍ¥…¸ ¤°°€ô5…Ñ ¹ÍÅÉÐ¡‘à©‘à­‘ä©‘ä­‘è©‘è¤ì(€€€€€€€€€€€‘à€¼ô°ì‘ä€¼ô°ì‘è€¼ô°ì(€€€€€€€€€€€¥˜€¡Áœ¹¥ÍM½±¥ ¡¥¹Ð¥5…Ñ ¹™±½½È¡½à¤°¡¥¹Ð¥5…Ñ ¹™±½½È¡½ä¤°¡¥¹Ð¥5…Ñ ¹™±½½È¡½è¤¤¤½¹Ñ¥¹Õ”ì(€€€€€€€€€€€Ñ•ÍÑ•¬¬ì(€€€€€€€€€€€Ù…ÈÉ•˜€ôY½á•±QÉ…•È¹ÑÉ…”¡Áœ°½à°½ä°½è°‘à°‘ä°‘è°€ØÀ¤ì(€€€€€€€€€€€¥¹Ñmt°€ô´È¹ÑÉ…” ¡™±½…Ð¥½à°¡™±½…Ð¥½ä°¡™±½…Ð¥½è°¡™±½…Ð¥‘à°¡™±½…Ð¥‘ä°¡™±½…Ð¥‘è°ØÁ˜°½Ð¤ì(€€€€€€€€€€€‰½½±•…¸Í…µ”€ô€¡°€„ô¹Õ±°¤€ôôÉ•˜¹¡¥Ð€˜˜€ …É•˜¹¡¥Ðñð€¡±lÁtôõÉ•˜¹à€˜˜±lÅtôõÉ•˜¹ä€˜˜±lÉtôõÉ•˜¹è€˜˜5…Ñ ¹…‰Ì¡½ÑlÁtµÉ•˜¹Ð¤€ð€Å”´È¤¤ì(€€€€€€€€€€€¥˜€ …Í…µ”¤µ¥Í´¬¬ì(€€€€€€€ô(€€€€€€€¡•¬¡µ¥Í´€ðôÑ•ÍÑ•€¼€ÔÀÀ°€‰1M0µ¥ÉÉ½È½¸Á…­•‰Õ™™•ÉÌµ…Ñ¡•ÌÉ•™•É•¹”€¡µ¥Íµ…Ñ €ˆ€¬µ¥Í´€¬€ˆ¼ˆ€¬Ñ•ÍÑ•€¬€ˆ¤ˆ¤ì(€€€€€€€€¼¼‰±½¬¥‘ÌÍÕÉÙ¥Ù”Á…­¥¹œ€¡½‘…¹•Ù•¸Ù½á•°¤(€€€€€€€Áœ¹Í•Ð Ì°€Ì°€Ì°€ÄÈÌÐ°ÑÉÕ”¤ìÁœ¹Í•Ð Ð°€Ì°€Ì°€ÐÀÀÄ°ÑÉÕ”¤ì(€€€€€€€A…­•‘QÉ…•É5¥ÉÉ½È´Ì€ô¹•ÜA…­•‘QÉ…•É5¥ÉÉ½È¡Áœ¤ì(€€€€€€€¡•¬¡´Ì¹‰±½­% Ì°€Ì°€Ì¤€ôô€ÄÈÌÐ€˜˜´Ì¹‰±½­% Ð°€Ì°€Ì¤€ôô€ÐÀÀÄ°€‰Á…­•ÔÄØ‰±½¬¥‘ÌÉ½Õ¹µÑÉ¥Àˆ¤ì(€€€€€€€¡•¬¡ÁÕA…­•È¹Í•¹”¡¹•ÜM•¹•MÑ…Ñ” ¤¤¹…Á…¥Ñä ¤€ôôMÉ1…å½ÕÐ¹M%i}M9°€‰Í•¹”‰Õ™™•ÈÍ¥é”ˆ¤ì((€€€€€€€€¼¼€´´´´1M0½)…Ù„±…å½ÕÐ…É••µ•¹Ð€´´´´(€€€€€€€ÑÉäì(€€€€€€€€€€€MÑÉ¥¹œ±Í°€ô©…Ù„¹¹¥¼¹™¥±”¹¥±•Ì¹É•…‘MÑÉ¥¹œ¡©…Ù„¹¹¥¼¹™¥±”¹A…Ñ ¹½˜ ‰Á…­­¥Ð½Í¡…‘•ÉÌ½Í½™ÑÉ…•½ÍÉ}‰Õ™™•ÉÌ¹±Í°ˆ¤¤ì(€€€€€€€€€€€¡•¬¡±Í°¹½¹Ñ…¥¹Ì ‰¥Ù•ŒÌ ÈÔØ°€ÄÈà°€ÈÔØ¤ˆ¤€˜˜±Í°¹½¹Ñ…¥¹Ì ‰¥Ù•ŒÌ ÌÈ°€ÄØ°€ÌÈ¤ˆ¤€˜˜±Í°¹½¹Ñ…¥¹Ì ‰MI}5a}M1=QL€ˆ€¬MÉ1…å½ÕÐ¹5a}M1=QL¤(€€€€€€€€€€€€€€€€€€˜˜±Í°¹½¹Ñ…¥¹Ì ‰MI}5a}1%!QL€ˆ€¬MÉ1…å½ÕÐ¹5a}1%!QL¤€˜˜±Í°¹½¹Ñ…¥¹Ì ‰‰¥¹‘¥¹œ€ô€ˆ€¬MÉ1…å½ÕÐ¹	U}	I%-}%9`¤(€€€€€€€€€€€€€€€€€€˜˜±Í°¹½¹Ñ…¥¹Ì ‰‰¥¹‘¥¹œ€ô€ˆ€¬MÉ1…å½ÕÐ¹	U}A1QQ¤€˜˜±Í°¹½¹Ñ…¥¹Ì ˆÁàÔÌÔÈÀÀÀÅÔˆ¤°€‰ÍÉ}‰Õ™™•ÉÌ¹±Í°µ…Ñ¡•ÌMÉ1…å½ÕÐˆ¤ì(€€€€€€€ô…Ñ €¡©…Ù„¹¥¼¹%=á•ÁÑ¥½¸”¤ì¡•¬¡™…±Í”°€‰É•…ÍÉ}‰Õ™™•ÉÌ¹±Í°è€ˆ€¬”¤ìô(€€€€€€€€¼¼€´´´´‰½Õ¹‘•ATÑ…Í¬Á½½°€´´´´(€€€€€€€‰½½±•…¸Í¡…É•‘A½½±±½Í•I•©•Ñ•€ô™…±Í”ì(€€€€€€€ÑÉäìMÉQ…Í­A½½°¹Í¡…É• ¤¹±½Í” ¤ìô(€€€€€€€…Ñ €¡U¹ÍÕÁÁ½ÉÑ•‘=Á•É…Ñ¥½¹á•ÁÑ¥½¸•áÁ•Ñ•¤ìÍ¡…É•‘A½½±±½Í•I•©•Ñ•€ôÑÉÕ”ìô(€€€€€€€¡•¬¡Í¡…É•‘A½½±±½Í•I•©•Ñ•°€‰Í¡…É•ATÁ½½°…¹¹½Ð‰”Í¡ÕÐ‘½Ý¸‰ä…¸¥¹‘¥Ù¥‘Õ…°…±±•Èˆ¤ì(€€€€€€€ÑÉä€¡MÉQ…Í­A½½°Á½½°€ô¹•ÜMÉQ…Í­A½½° È¤¤ì(€€€€€€€€€€€Ù…È½É‘•É•€ôÁ½½°¹¥¹Ù½­•±°¡©…Ù„¹ÕÑ¥°¹1¥ÍÐ¹½˜ (€€€€€€€€€€€€€€€€€€€€ ¤€´ø€ÄÜ°(€€€€€€€€€€€€€€€€€€€€ ¤€´ø€ÈÌ°(€€€€€€€€€€€€€€€€€€€€ ¤€´ø€ÐÈ(€€€€€€€€€€€€¤¤ì(€€€€€€€€€€€¡•¬¡Á½½°¹Ý½É­•É½Õ¹Ð ¤€ôô€È€˜˜½É‘•É•¹•ÅÕ…±Ì¡©…Ù„¹ÕÑ¥°¹1¥ÍÐ¹½˜ ÄÜ°€ÈÌ°€ÐÈ¤¤°(€€€€€€€€€€€€€€€€€€€€‰‰½Õ¹‘•ATÁ½½°•á•ÕÑ•Ì¥¹‘•Á•¹‘•¹ÐÑ…Í­Ì…¹ÁÉ•Í•ÉÙ•ÌÉ•ÍÕ±Ð½É‘•Èˆ¤ì(€€€€€€€€€€€¡•¬¡Á½½°¹ÅÕ•Õ•‘Q…Í­½Õ¹Ð ¤€øô€À°€‰ATÁ½½°•áÁ½Í•Ì‰½Õ¹‘•ÅÕ•Õ”Ñ•±•µ•ÑÉäˆ¤ì(€€€€€€€€€€€©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹å±¥	…ÉÉ¥•È‰…ÉÉ¥•È€ô¹•Ü©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹å±¥	…ÉÉ¥•È È¤ì(€€€€€€€€€€€Ù…ÈÑ¡É•…‘9…µ•Ì€ôÁ½½°¸ñMÑÉ¥¹œù¥¹Ù½­•±°¡©…Ù„¹ÕÑ¥°¹1¥ÍÐ¹½˜ (€€€€€€€€€€€€€€€€€€€€ ¤€´øì‰…ÉÉ¥•È¹…Ý…¥Ð È°©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹Q¥µ•U¹¥Ð¹M=9L¤ìÉ•ÑÕÉ¸Q¡É•…¹ÕÉÉ•¹ÑQ¡É•… ¤¹•Ñ9…µ” ¤ìô°(€€€€€€€€€€€€€€€€€€€€ ¤€´øì‰…ÉÉ¥•È¹…Ý…¥Ð È°©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹Q¥µ•U¹¥Ð¹M=9L¤ìÉ•ÑÕÉ¸Q¡É•…¹ÕÉÉ•¹ÑQ¡É•… ¤¹•Ñ9…µ” ¤ìô(€€€€€€€€€€€€¤¤ì(€€€€€€€€€€€¡•¬ …Ñ¡É•…‘9…µ•Ì¹•Ð À¤¹•ÅÕ…±Ì¡Ñ¡É•…‘9…µ•Ì¹•Ð Ä¤¤(€€€€€€€€€€€€€€€€€€€€˜˜Ñ¡É•…‘9…µ•Ì¹•Ð À¤¹ÍÑ…ÉÑÍ]¥Ñ  ‰M½™ÑÉ…•µAT´ˆ¤(€€€€€€€€€€€€€€€€€€€€˜˜Ñ¡É•…‘9…µ•Ì¹•Ð Ä¤¹ÍÑ…ÉÑÍ]¥Ñ  ‰M½™ÑÉ…•µAT´ˆ¤°(€€€€€€€€€€€€€€€€€€€€‰ATÁ½½°•á•ÕÑ•Ì¥¹‘•Á•¹‘•¹ÐÁ…­¥¹œÝ½É¬½¸‘¥ÍÑ¥¹Ð‰…­É½Õ¹Ý½É­•ÉÌˆ¤ì(€€€€€€€ô((€€€€€€€MÑÉ¥¹œÍ…ÑÕÉ…Ñ•‘…±±•ÉQ¡É•…€ôQ¡É•…¹ÕÉÉ•¹ÑQ¡É•… ¤¹•Ñ9…µ” ¤ì(€€€€€€€ÑÉä€¡MÉQ…Í­A½½°Í…ÑÕÉ…Ñ•‘A½½°€ô¹•ÜMÉQ…Í­A½½° Ä°€Ä¤¤ì(€€€€€€€€€€€©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹½Õ¹Ñ½Ý¹1…Ñ É•±•…Í•M…ÑÕÉ…Ñ•‘]½É­•È€ô¹•Ü©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹½Õ¹Ñ½Ý¹1…Ñ  Ä¤ì(€€€€€€€€€€€©…Ù„¹ÕÑ¥°¹1¥ÍÐñMÑÉ¥¹œøÍ…ÑÕÉ…Ñ•‘I•ÍÕ±ÑÌ€ôÍ…ÑÕÉ…Ñ•‘A½½°¹¥¹Ù½­•±°¡©…Ù„¹ÕÑ¥°¹1¥ÍÐ¸ñ©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹…±±…‰±”ñMÑÉ¥¹œøù½˜ (€€€€€€€€€€€€€€€€€€€€ ¤€´øì(€€€€€€€€€€€€€€€€€€€€€€€¥˜€ …É•±•…Í•M…ÑÕÉ…Ñ•‘]½É­•È¹…Ý…¥Ð È°©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹Q¥µ•U¹¥Ð¹M=9L¤¤(€€€€€€€€€€€€€€€€€€€€€€€€€€€Ñ¡É½Ü¹•Ü%±±•…±MÑ…Ñ•á•ÁÑ¥½¸ ‰Í…ÑÕÉ…Ñ•Ý½É­•ÈÝ…Ì¹½ÐÉ•±•…Í•ˆ¤ì(€€€€€€€€€€€€€€€€€€€€€€€É•ÑÕÉ¸Q¡É•…¹ÕÉÉ•¹ÑQ¡É•… ¤¹•Ñ9…µ” ¤ì(€€€€€€€€€€€€€€€€€€€ô°(€€€€€€€€€€€€€€€€€€€€ ¤€´øQ¡É•…¹ÕÉÉ•¹ÑQ¡É•… ¤¹•Ñ9…µ” ¤°(€€€€€€€€€€€€€€€€€€€€ ¤€´øì(€€€€€€€€€€€€€€€€€€€€€€€É•±•…Í•M…ÑÕÉ…Ñ•‘]½É­•È¹½Õ¹Ñ½Ý¸ ¤ì(€€€€€€€€€€€€€€€€€€€€€€€É•ÑÕÉ¸Q¡É•…¹ÕÉÉ•¹ÑQ¡É•… ¤¹•Ñ9…µ” ¤ì(€€€€€€€€€€€€€€€€€€€ô(€€€€€€€€€€€€¤¤ì(€€€€€€€€€€€¡•¬¡Í…ÑÕÉ…Ñ•‘I•ÍÕ±ÑÌ¹•Ð À¤¹ÍÑ…ÉÑÍ]¥Ñ  ‰M½™ÑÉ…•µAT´ˆ¤(€€€€€€€€€€€€€€€€€€€€˜˜Í…ÑÕÉ…Ñ•‘I•ÍÕ±ÑÌ¹•Ð Ä¤¹ÍÑ…ÉÑÍ]¥Ñ  ‰M½™ÑÉ…•µAT´ˆ¤(€€€€€€€€€€€€€€€€€€€€˜˜Í…ÑÕÉ…Ñ•‘I•ÍÕ±ÑÌ¹•Ð È¤¹•ÅÕ…±Ì¡Í…ÑÕÉ…Ñ•‘…±±•ÉQ¡É•…¤°(€€€€€€€€€€€€€€€€€€€€‰‰½Õ¹‘•Á½½°…ÁÁ±¥•Ì…±±•ÈµÉÕ¹Ì‰…­ÁÉ•ÍÍÕÉ”Õ¹‘•ÈÍ…ÑÕÉ…Ñ¥½¸Ý¥Ñ¡½ÕÐ±½Í¥¹œÑ…Í¬É•ÍÕ±ÑÌˆ¤ì(€€€€€€€ô((€€€€€€€MÉQ…Í­A½½°±½Í•‘A½½°€ô¹•ÜMÉQ…Í­A½½° Ä¤ì(€€€€€€€±½Í•‘A½½°¹±½Í” ¤ì(€€€€€€€‰½½±•…¸Í¡ÕÑ‘½Ý¹MÕ‰µ¥ÍÍ¥½¹I•©•Ñ•€ô™…±Í”ì(€€€€€€€ÑÉäì±½Í•‘A½½°¹¥¹Ù½­•±°¡©…Ù„¹ÕÑ¥°¹1¥ÍÐ¹½˜  ¤€´ø€Ä¤¤ìô(€€€€€€€…Ñ €¡©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹I•©•Ñ•‘á•ÕÑ¥½¹á•ÁÑ¥½¸•áÁ•Ñ•¤ìÍ¡ÕÑ‘½Ý¹MÕ‰µ¥ÍÍ¥½¹I•©•Ñ•€ôÑÉÕ”ìô(€€€€€€€¡•¬¡Í¡ÕÑ‘½Ý¹MÕ‰µ¥ÍÍ¥½¹I•©•Ñ•°(€€€€€€€€€€€€€€€€‰ÍÕ‰µ¥ÍÍ¥½¹Ì…™Ñ•ÈATÁ½½°Í¡ÕÑ‘½Ý¸™…¥°™…ÍÐ¥¹ÍÑ•…½˜±•…Ù¥¹œ¥¹Ù½­•±°™ÕÑÕÉ•Ì¥¹½µÁ±•Ñ”ˆ¤ì((€€€€€€€€¼¼€´´´´½½É‘¥¹…Ñ½ÈÍÑ½À½É•ÍÑ…ÉÐ±¥™•å±”€´´´´(€€€€€€€MÉ]½É­•È±¥™•å±•]½É­•È€ô¹•ÜMÉ]½É­•È Õ0¤ì(€€€€€€€©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹½Õ¹Ñ½Ý¹1…Ñ ™¥ÉÍÑ)½‰¹Ñ•É•€ô¹•Ü©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹½Õ¹Ñ½Ý¹1…Ñ  Ä¤ì(€€€€€€€©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹½Õ¹Ñ½Ý¹1…Ñ É•±•…Í•¥ÉÍÑ)½ˆ€ô¹•Ü©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹½Õ¹Ñ½Ý¹1…Ñ  Ä¤ì(€€€€€€€±¥™•å±•]½É­•È¹ÍÑ…ÉÐ  ¤€´øì(€€€€€€€€€€€™¥ÉÍÑ)½‰¹Ñ•É•¹½Õ¹Ñ½Ý¸ ¤ì(€€€€€€€€€€€‰½½±•…¸É•±•…Í•€ô™…±Í”ì(€€€€€€€€€€€Ý¡¥±”€ …É•±•…Í•¤ì(€€€€€€€€€€€€€€€ÑÉäìÉ•±•…Í•€ôÉ•±•…Í•¥ÉÍÑ)½ˆ¹…Ý…¥Ð ÄÀ°©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹Q¥µ•U¹¥Ð¹5%11%M=9L¤ìô(€€€€€€€€€€€€€€€…Ñ €¡%¹Ñ•ÉÉÕÁÑ•‘á•ÁÑ¥½¸¥¹½É•¤ì€¼¨Í¥µÕ±…Ñ”„¹½¸µ¥¹Ñ•ÉÉÕÁÑ¥‰±”•¹¥¹”Ñ…Í¬€¨¼ô(€€€€€€€€€€€ô(€€€€€€€ô¤ì(€€€€€€€‰½½±•…¸™¥ÉÍÑ)½‰MÑ…ÉÑ•€ô™…±Í”ì(€€€€€€€ÑÉäì™¥ÉÍÑ)½‰MÑ…ÉÑ•€ô™¥ÉÍÑ)½‰¹Ñ•É•¹…Ý…¥Ð È°©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹Q¥µ•U¹¥Ð¹M=9L¤ìô(€€€€€€€…Ñ €¡%¹Ñ•ÉÉÕÁÑ•‘á•ÁÑ¥½¸¥¹Ñ•ÉÉÕÁÑ•¤ìQ¡É•…¹ÕÉÉ•¹ÑQ¡É•… ¤¹¥¹Ñ•ÉÉÕÁÐ ¤ìô(€€€€€€€¡•¬¡™¥ÉÍÑ)½‰MÑ…ÉÑ•°€‰½½É‘¥¹…Ñ½ÈÍÑ…ÉÑÌ¥ÑÌ™¥ÉÍÐ‰…­É½Õ¹©½ˆˆ¤ì(€€€€€€€±¥™•å±•]½É­•È¹ÍÑ½À ÄÁ0¤ì(€€€€€€€¡•¬¡±¥™•å±•]½É­•È¹¥ÍMÑ½ÁÁ¥¹œ ¤°€‰Ñ¥µ•µ½ÕÐÍÑ½ÀÉ•Ñ…¥¹ÌÑ¡”±¥Ù”Ý½É­•ÈÉ•™•É•¹”ˆ¤ì(€€€€€€€©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹…Ñ½µ¥Œ¹Ñ½µ¥%¹Ñ••ÈÁÉ•µ…ÑÕÉ•IÕ¹Ì€ô¹•Ü©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹…Ñ½µ¥Œ¹Ñ½µ¥%¹Ñ••È ¤ì(€€€€€€€±¥™•å±•]½É­•È¹ÍÑ…ÉÐ¡ÁÉ•µ…ÑÕÉ•IÕ¹Ìèé¥¹É•µ•¹Ñ¹‘•Ð¤ì(€€€€€€€¡•¬¡ÁÉ•µ…ÑÕÉ•IÕ¹Ì¹•Ð ¤€ôô€À€˜˜±¥™•å±•]½É­•È¹¥ÍMÑ½ÁÁ¥¹œ ¤°(€€€€€€€€€€€€€€€€‰É•ÍÑ…ÉÐ‘½•Ì¹½ÐÉ•…Ñ”„Í•½¹½½É‘¥¹…Ñ½ÈÝ¡¥±”Ñ¡”ÁÉ•Ù¥½ÕÌ©½ˆ¥ÌÕ¹Ý¥¹‘¥¹œˆ¤ì(€€€€€€€É•±•…Í•¥ÉÍÑ)½ˆ¹½Õ¹Ñ½Ý¸ ¤ì(€€€€€€€±½¹œÝ½É­•Éá¥Ñ•…‘±¥¹”€ôMåÍÑ•´¹¹…¹½Q¥µ” ¤€¬©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹Q¥µ•U¹¥Ð¹M=9L¹Ñ½9…¹½Ì È¤ì(€€€€€€€Ý¡¥±”€¡±¥™•å±•]½É­•È¹¥ÍMÑ½ÁÁ¥¹œ ¤€˜˜MåÍÑ•´¹¹…¹½Q¥µ” ¤€ðÝ½É­•Éá¥Ñ•…‘±¥¹”¤Q¡É•…¹å¥•± ¤ì(€€€€€€€©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹½Õ¹Ñ½Ý¹1…Ñ É•ÍÑ…ÉÑ•‘)½ˆ€ô¹•Ü©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹½Õ¹Ñ½Ý¹1…Ñ  Ä¤ì(€€€€€€€±¥™•å±•]½É­•È¹ÍÑ…ÉÐ¡É•ÍÑ…ÉÑ•‘)½ˆèé½Õ¹Ñ½Ý¸¤ì(€€€€€€€‰½½±•…¸É•ÍÑ…ÉÑ•€ô™…±Í”ì(€€€€€€€ÑÉäìÉ•ÍÑ…ÉÑ•€ôÉ•ÍÑ…ÉÑ•‘)½ˆ¹…Ý…¥Ð È°©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹Q¥µ•U¹¥Ð¹M=9L¤ìô(€€€€€€€…Ñ €¡%¹Ñ•ÉÉÕÁÑ•‘á•ÁÑ¥½¸¥¹Ñ•ÉÉÕÁÑ•¤ìQ¡É•…¹ÕÉÉ•¹ÑQ¡É•… ¤¹¥¹Ñ•ÉÉÕÁÐ ¤ìô(€€€€€€€¡•¬¡É•ÍÑ…ÉÑ•°€‰½½É‘¥¹…Ñ½ÈÉ•ÍÑ…ÉÑÌ…™Ñ•ÈÑ¡”ÁÉ¥½ÈÝ½É­•È¡…Ì™Õ±±ä•á¥Ñ•ˆ¤ì(€€€€€€€±¥™•å±•]½É­•È¹ÍÑ½À ¤ì(€€€€€€€±¥™•å±•]½É­•È¹ÍÑ…ÉÐ  ¤€´øìÑ¡É½Ü¹•Ü%±±•…±MÑ…Ñ•á•ÁÑ¥½¸ ‰Ý½É­•ÈÉ•É•ÍÍ¥½¸ÁÉ½‰”ˆ¤ìô¤ì(€€€€€€€±½¹œ™…¥±ÕÉ••…‘±¥¹”€ôMåÍÑ•´¹¹…¹½Q¥µ” ¤€¬©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹Q¥µ•U¹¥Ð¹M=9L¹Ñ½9…¹½Ì È¤ì(€€€€€€€Ý¡¥±”€¡±¥™•å±•]½É­•È¹±…ÍÑ…¥±ÕÉ” ¤€ôô¹Õ±°€˜˜MåÍÑ•´¹¹…¹½Q¥µ” ¤€ð™…¥±ÕÉ••…‘±¥¹”¤Q¡É•…¹å¥•± ¤ì(€€€€€€€¡•¬¡±¥™•å±•]½É­•È¹±…ÍÑ…¥±ÕÉ” ¤¥¹ÍÑ…¹•½˜%±±•…±MÑ…Ñ•á•ÁÑ¥½¸°(€€€€€€€€€€€€€€€€‰½½É‘¥¹…Ñ½È•áÁ½Í•Ì©½ˆ™…¥±ÕÉ•Ì¥¹ÍÑ•…½˜Í¥±•¹Ñ±äÍÝ…±±½Ý¥¹œÑ¡•´ˆ¤ì(€€€€€€€±¥™•å±•]½É­•È¹ÍÑ½À ¤ì((€€€€€€€©…Ù„¹¹¥¼¹	åÑ•	Õ™™•ÉmtÁ…­•‘	Õ™™•ÉÌ€ôÁÕA…­•È¹Á…­Y½á•±	Õ™™•ÉÌ¡œ°¹•Ü	±½­A…±•ÑÑ” ¤¤ì(€€€€€€€¡•¬¡Á…­•‘	Õ™™•ÉÌ¹±•¹Ñ €ôô€Ø(€€€€€€€€€€€€€€€€˜˜Á…­•‘	Õ™™•ÉÍlÁt¹É•µ…¥¹¥¹œ ¤€ôôMÉ1…å½ÕÐ¹M%i}L(€€€€€€€€€€€€€€€€˜˜Á…­•‘	Õ™™•ÉÍlÅt¹É•µ…¥¹¥¹œ ¤€ôôMÉ1…å½ÕÐ¹M%i}M!AL(€€€€€€€€€€€€€€€€˜˜Á…­•‘	Õ™™•ÉÍlÉt¹É•µ…¥¹¥¹œ ¤€ôôMÉ1…å½ÕÐ¹M%i}	I%-}%9`(€€€€€€€€€€€€€€€€˜˜Á…­•‘	Õ™™•ÉÍlÍt¹É•µ…¥¹¥¹œ ¤€ôôMÉ1…å½ÕÐ¹M%i}=UA9d(€€€€€€€€€€€€€€€€˜˜Á…­•‘	Õ™™•ÉÍlÑt¹É•µ…¥¹¥¹œ ¤€ôôMÉ1…å½ÕÐ¹M%i}	1=-}%L(€€€€€€€€€€€€€€€€˜˜Á…­•‘	Õ™™•ÉÍlÕt¹É•µ…¥¹¥¹œ ¤€ôôMÉ1…å½ÕÐ¹M%i}A1QQ°(€€€€€€€€€€€€€€€€‰Á…É…±±•°Ù½á•°Á…­¥¹œÁÉ½‘Õ•Ì…±°Í¥à½ÉÉ•Ñ±äÍ¥é•MM	<Á…å±½…‘Ìˆ¤ì(((€€€€€€€±½¹mtÕÁ±½…‘•‘Y•ÉÍ¥½¹Ì€ôì´Å0°€´Å0°€´Å0°€´Å0°€´Å0°€´Å1ôì(€€€€€€€	±½­A…±•ÑÑ”‘¥ÉÑåA…­A…±•ÑÑ”€ô¹•Ü	±½­A…±•ÑÑ” ¤ì(€€€€€€€Y½á•±É¥‘¥ÉÑåA…­É¥€ô¹•ÜY½á•±É¥ à°€à°€à°€Ð¤ì(€€€€€€€©…Ù„¹ÕÑ¥°¹1¥ÍÐñÁÕA…­•È¹AÉ•Á…É•‘	Õ™™•Èø¥¹¥Ñ¥…±¥ÉÑåA…¬€ô(€€€€€€€€€€€€€€€ÁÕA…­•È¹Á…­¥ÉÑå	Õ™™•ÉÌ¡‘¥ÉÑåA…­É¥°‘¥ÉÑåA…­A…±•ÑÑ”°ÕÁ±½…‘•‘Y•ÉÍ¥½¹Ì¤ì(€€€€€€€™½È€¡ÁÕA…­•È¹AÉ•Á…É•‘	Õ™™•ÈÁÉ•Á…É•€è¥¹¥Ñ¥…±¥ÉÑåA…¬¤(€€€€€€€€€€€ÕÁ±½…‘•‘Y•ÉÍ¥½¹ÍmÁÉ•Á…É•¹Ù•ÉÍ¥½¹%¹‘•à ¥t€ôÁÉ•Á…É•¹Ù•ÉÍ¥½¸ ¤ì(€€€€€€€¡•¬¡¥¹¥Ñ¥…±¥ÉÑåA…¬¹Í¥é” ¤€ôô€Ø(€€€€€€€€€€€€€€€€˜˜¥¹¥Ñ¥…±¥ÉÑåA…¬¹ÍÑÉ•…´ ¤¹…±±5…Ñ ¡ÁÉ•Á…É•€´øÁÉ•Á…É•¹™Õ±±…Ñ„ ¤€„ô¹Õ±°€˜˜ÁÉ•Á…É•¹ÕÁ‘…Ñ” ¤€ôô¹Õ±°¤°(€€€€€€€€€€€€€€€€‰™¥ÉÍÐ‘¥ÉÑäÁ…¬•µ¥ÑÌ½µÁ±•Ñ”¥¹‘•Á•¹‘•¹ÐMM	<Á…å±½…‘Ìˆ¤ì(€€€€€€€‘¥ÉÑåA…­É¥¹Í•Ñ-¥¹ Ä°€Ä°€Ä°€Ü°Y½á•±É¥¹=AEU¤ì(€€€€€€€©…Ù„¹ÕÑ¥°¹1¥ÍÐñÁÕA…­•È¹AÉ•Á…É•‘	Õ™™•Èø¥¹É•µ•¹Ñ…±¥ÉÑåA…¬€ô(€€€€€€€€€€€€€€€ÁÕA…­•È¹Á…­¥ÉÑå	Õ™™•ÉÌ¡‘¥ÉÑåA…­É¥°‘¥ÉÑåA…­A…±•ÑÑ”°ÕÁ±½…‘•‘Y•ÉÍ¥½¹Ì¤ì(€€€€€€€™½È€¡ÁÕA…­•È¹AÉ•Á…É•‘	Õ™™•ÈÁÉ•Á…É•€è¥¹É•µ•¹Ñ…±¥ÉÑåA…¬¤(€€€€€€€€€€€ÕÁ±½…‘•‘Y•ÉÍ¥½¹ÍmÁÉ•Á…É•¹Ù•ÉÍ¥½¹%¹‘•à ¥t€ôÁÉ•Á…É•¹Ù•ÉÍ¥½¸ ¤ì(€€€€€€€¡•¬¡¥¹É•µ•¹Ñ…±¥ÉÑåA…¬¹Í¥é” ¤€ôô€Ì(€€€€€€€€€€€€€€€€˜˜¥¹É•µ•¹Ñ…±¥ÉÑåA…¬¹ÍÑÉ•…´ ¤¹…±±5…Ñ ¡ÁÉ•Á…É•€´øÁÉ•Á…É•¹™Õ±±…Ñ„ ¤€ôô¹Õ±°€˜˜ÁÉ•Á…É•¹ÕÁ‘…Ñ” ¤€„ô¹Õ±°¤°(€€€€€€€€€€€€€€€€‰¥¹É•µ•¹Ñ…°‘¥ÉÑä‰É¥¬µ¥¹‘•à°½ÕÁ…¹ä…¹‰±½¬µ%É…¹•Ì…É”Á…­•…Ì¥¹‘•Á•¹‘•¹ÐÝ½É­•ÈÑ…Í­Ìˆ¤ì(€€€€€€€¡•¬¡ÁÕA…­•È¹Á…­¥ÉÑå	Õ™™•ÉÌ¡‘¥ÉÑåA…­É¥°‘¥ÉÑåA…­A…±•ÑÑ”°ÕÁ±½…‘•‘Y•ÉÍ¥½¹Ì¤¹¥ÍµÁÑä ¤°(€€€€€€€€€€€€€€€€‰±•…¸MM	<Ù•ÉÍ¥½¹ÌÍ¡•‘Õ±”¹¼Á…­¥¹œÝ½É¬ˆ¤ì((€€€€€€€€¼¼]½É­•ÈµÍ¥‘”…ÁÑÕÉ”µÕÍÐ½¹±äÑ½Õ „‘•Ñ…¡•]½É±‘Y¥•ÜÉ•ÑÕÉ¹•½¸Ñ¡”±¥•¹ÐÑ¡É•…¸(€€€€€€€©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹…Ñ½µ¥Œ¹Ñ½µ¥	½½±•…¸½Á¥•‘=¹=Ý¹•ÉQ¡É•…€ô¹•Ü©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹…Ñ½µ¥Œ¹Ñ½µ¥	½½±•…¸ ¤ì(€€€€€€€©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹…Ñ½µ¥Œ¹Ñ½µ¥	½½±•…¸É•…‘=¹]½É­•ÉQ¡É•…€ô¹•Ü©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹…Ñ½µ¥Œ¹Ñ½µ¥	½½±•…¸ ¤ì(€€€€€€€©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹…Ñ½µ¥Œ¹Ñ½µ¥I•™•É•¹”ñQ¡É½Ý…‰±”ø…ÁÑÕÉ•…¥±ÕÉ”€ô¹•Ü©…Ù„¹ÕÑ¥°¹½¹ÕÉÉ•¹Ð¹…Ñ½µ¥Œ¹Ñ½µ¥I•™•É•¹”ðø ¤ì(€€€€€€€Q¡É•…½Ý¹•ÉQ¡É•…€ôQ¡É•…¹ÕÉÉ•¹ÑQ¡É•… ¤ì(€€€€€€€=‰©•Ð…¥ÉMÑ…Ñ”€ô¹•Ü=‰©•Ð ¤ì(€€€€€€€]½É±‘Y¥•ÜÝ½É­•É1¥Ù•]½É±€ô¹•Ü]½É±‘Y¥•Ü ¤ì(€€€€€€€€€€€ÁÕ‰±¥Œ¥¹Ðµ¥¹d ¤ìÉ•ÑÕÉ¸€Àìô(€€€€€€€€€€€ÁÕ‰±¥Œ¥¹Ðµ…áeá±ÕÍ¥Ù” ¤ìÉ•ÑÕÉ¸€ÄÈàìô(€€€€€€€€€€€ÁÕ‰±¥Œ=‰©•ÐÍÑ…Ñ•Ð¡¥¹Ðà°¥¹Ðä°¥¹Ðè¤ìÑ¡É½Ü¹•ÜÍÍ•ÉÑ¥½¹ÉÉ½È ‰Ý½É­•ÈÑ½Õ¡•±¥Ù”Ý½É±ÍÑ…Ñ”ˆ¤ìô(€€€€€€€€€€€ÁÕ‰±¥Œ	±½­…Ñ„‘•ÍÉ¥‰”¡=‰©•ÐÍÑ…Ñ”¤ìÑ¡É½Ü¹•ÜÍÍ•ÉÑ¥½¹ÉÉ½È ‰Ý½É­•È‘•ÍÉ¥‰•±¥Ù”5¥¹•É…™ÐÍÑ…Ñ”ˆ¤ìô(€€€€€€€€€€€=Ù•ÉÉ¥‘”ÁÕ‰±¥Œ]½É±‘Y¥•Ü½Áå½É]½É­•È¡¥¹Ð‰±½­`°¥¹Ð‰±½­h°¥¹Ð½É¥¥¹d°¥¹ÐÑ½À°‰½½±•…¸¥¹±Õ‘•!…±¼°(€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€©…Ù„¹ÕÑ¥°¹™Õ¹Ñ¥½¸¹Õ¹Ñ¥½¸ñ=‰©•Ð°	±½­…Ñ„ø‘•ÍÉ¥‰•È¤ì(€€€€€€€€€€€€€€€½Á¥•‘=¹=Ý¹•ÉQ¡É•…¹Í•Ð¡Q¡É•…¹ÕÉÉ•¹ÑQ¡É•… ¤€ôô½Ý¹•ÉQ¡É•…¤ì(€€€€€€€€€€€€€€€É•ÑÕÉ¸¹•Ü]½É±‘Y¥•Ü ¤ì(€€€€€€€€€€€€€€€€€€€ÁÕ‰±¥Œ¥¹Ðµ¥¹d ¤ìÉ•ÑÕÉ¸€Àìô(€€€€€€€€€€€€€€€€€€€ÁÕ‰±¥Œ¥¹Ðµ…áeá±ÕÍ¥Ù” ¤ìÉ•ÑÕÉ¸€ÄÈàìô(€€€€€€€€€€€€€€€€€€€ÁÕ‰±¥Œ=‰©•ÐÍÑ…Ñ•Ð¡¥¹Ðà°¥¹Ðä°¥¹Ðè¤ì(€€€€€€€€€€€€€€€€€€€€€€€¥˜€ …Q¡É•…¹ÕÉÉ•¹ÑQ¡É•… ¤¹•Ñ9…µ” ¤¹ÍÑ…ÉÑÍ]¥Ñ  ‰M½™ÑÉ…•µAT´ˆ¤¤Ñ¡É½Ü¹•ÜÍÍ•ÉÑ¥½¹ÉÉ½È ‰Á…±•ÑÑ”É•…‘Ì‘¥¹½ÐÉÕ¸½¸„M½™ÑÉ…•ATµÁ½½°Ý½É­•Èˆ¤ì(€€€€€€€€€€€€€€€€€€€€€€€É•…‘=¹]½É­•ÉQ¡É•…¹Í•Ð¡ÑÉÕ”¤ì(€€€€€€€€€€€€€€€€€€€€€€€É•ÑÕÉ¸…¥ÉMÑ…Ñ”ì(€€€€€€€€€€€€€€€€€€€ô(€€€€€€€€€€€€€€€€€€€ÁÕ‰±¥Œ	±½­…Ñ„‘•ÍÉ¥‰”¡=‰©•ÐÍÑ…Ñ”¤ì(€€€€€€€€€€€€€€€€€€€€€€€¥˜€ …Q¡É•…¹ÕÉÉ•¹ÑQ¡É•… ¤¹•Ñ9…µ” ¤¹ÍÑ…ÉÑÍ]¥Ñ  ‰M½™ÑÉ…•µAT´ˆ¤¤Ñ¡É½Ü¹•ÜÍÍ•ÉÑ¥½¹ÉÉ½È ‰ÍÑ…Ñ”‘•ÍÉ¥ÁÑ¥½¸‘¥¹½ÐÉÕ¸½¸„M½™ÑÉ…•ATµÁ½½°Ý½É­•Èˆ¤ì(€€€€€€€€€€€€€€€€€€€€€€€É•…‘=¹]½É­•ÉQ¡É•…¹Í•Ð¡ÑÉÕ”¤ì(€€€€€€€€€€€€€€€€€€€€€€€É•ÑÕÉ¸	±½­…Ñ„¹…¥É	±½¬ ¤ì(€€€€€€€€€€€€€€€€€€€ô(€€€€€€€€€€€€€€€€€€€=Ù•ÉÉ¥‘”ÁÕ‰±¥Œ‰½½±•…¸¥Í¥ÉM•Ñ¥½¸¡¥¹Ðà°¥¹Ðä°¥¹Ðè¤ìÉ•ÑÕÉ¸ÑÉÕ”ìô(€€€€€€€€€€€€€€€ôì(€€€€€€€€€€€ô(€€€€€€€ôì(€€€€€€€MÉ¹¥¹”Ý½É­•É…ÁÑÕÉ•¹¥¹”€ô¹•ÜMÉ¹¥¹” ¤ì(€€€€€€€Ý½É­•É…ÁÑÕÉ•¹¥¹”¹Í•ÑÍå¹M¹…ÁÍ¡½ÑAÉ½•ÍÍ¥¹œ¡ÑÉÕ”¤ì(€€€€€€€Ý½É­•É…ÁÑÕÉ•¹¥¹”¹Ñ¥¬¡Ý½É­•É1¥Ù•]½É±°¹•ÜA±…å•ÉY¥•Ü À°€ØÐ°€À°€À°€À°€Ä°¹Õ±°°¹Õ±°¤¤ì(€€€€€€€¥¹ÐÅÕ•Õ•‘]½É­•É…ÁÑÕÉ•Ì€ôÝ½É­•É…ÁÑÕÉ•¹¥¹”¹Á•¹‘¥¹M¹…ÁÍ¡½Ñ½Õ¹Ð ¤ì(€€€€€€€Q¡É•……ÁÑÕÉ•½½É‘¥¹…Ñ½È€ô¹•ÜQ¡É•…  ¤€´øì(€€€€€€€€€€€ÑÉäìÝ½É­•É…ÁÑÕÉ•¹¥¹”¹ÁÉ½•ÍÍA•¹‘¥¹M¹…ÁÍ¡½ÑÌ ¤ìô(€€€€€€€€€€€…Ñ €¡Q¡É½Ý…‰±”™…¥±ÕÉ”¤ì…ÁÑÕÉ•…¥±ÕÉ”¹Í•Ð¡™…¥±ÕÉ”¤ìô(€€€€€€€ô°€‰M½™ÑÉ…•µÑ•ÍÐµ½½É‘¥¹…Ñ½Èˆ¤ì(€€€€€€€…ÁÑÕÉ•½½É‘¥¹…Ñ½È¹ÍÑ…ÉÐ ¤ì(€€€€€€€ÑÉäì…ÁÑÕÉ•½½É‘¥¹…Ñ½È¹©½¥¸ ÄÀÀÀÁ0¤ìô(€€€€€€€…Ñ €¡%¹Ñ•ÉÉÕÁÑ•‘á•ÁÑ¥½¸¥¹Ñ•ÉÉÕÁÑ•¤ìQ¡É•…¹ÕÉÉ•¹ÑQ¡É•… ¤¹¥¹Ñ•ÉÉÕÁÐ ¤ì…ÁÑÕÉ•…¥±ÕÉ”¹Í•Ð¡¥¹Ñ•ÉÉÕÁÑ•¤ìô(€€€€€€€¥˜€¡…ÁÑÕÉ•½½É‘¥¹…Ñ½È¹¥Í±¥Ù” ¤¤ì(€€€€€€€€€€€…ÁÑÕÉ•½½É‘¥¹…Ñ½È¹¥¹Ñ•ÉÉÕÁÐ ¤ì(€€€€€€€€€€€…ÁÑÕÉ•…¥±ÕÉ”¹½µÁ…É•¹‘M•Ð¡¹Õ±°°¹•ÜÍÍ•ÉÑ¥½¹ÉÉ½È ‰Ý½É­•ÈÍ¹…ÁÍ¡½Ð…ÁÑÕÉ”Ñ¥µ•½ÕÐˆ¤¤ì(€€€€€€€ô(€€€€€€€¡•¬¡½Á¥•‘=¹=Ý¹•ÉQ¡É•…¹•Ð ¤€˜˜ÅÕ•Õ•‘]½É­•É…ÁÑÕÉ•Ì€ø€À€˜˜É•…‘=¹]½É­•ÉQ¡É•…¹•Ð ¤(€€€€€€€€€€€€€€€€€€€€€€€€˜˜Ý½É­•É…ÁÑÕÉ•¹¥¹”¹Á•¹‘¥¹M¹…ÁÍ¡½Ñ½Õ¹Ð ¤€ôô€À€˜˜…ÁÑÕÉ•…¥±ÕÉ”¹•Ð ¤€ôô¹Õ±°°(€€€€€€€€€€€€€€€€‰½±Õµ¸Í¹…ÁÍ¡½ÐÉ•…‘ÌÉÕ¸½¸ATÝ½É­•ÉÌ™É½´‘•Ñ…¡•½Á¥•Ì°¹•Ù•È™É½´Ñ¡”±¥Ù”Ý½É±ˆ¤ì((€€€€€€€MåÍÑ•´¹½ÕÐ¹ÁÉ¥¹Ñ±¸¡™…¥±Ì€ôô€À€ü€‰10AMMˆ€è™…¥±Ì€¬€ˆ%1ˆ¤ì(€€€€€€€MåÍÑ•´¹•á¥Ð¡™…¥±Ì€ôô€À€ü€À€è€Ä¤ì(€€€ô)ô

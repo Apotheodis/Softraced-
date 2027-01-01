@@ -8,29 +8,32 @@ The client thread is the only thread that reads live Minecraft world state. For 
 - a one-block west/north halo used by multi-block-model spill checks;
 - the world-window generation used to reject stale work after dimension changes, window shifts, or resets.
 
-The low-priority coordinator drains these snapshots while holding the shared engine lock. It performs block classification, shape registration, voxel-grid updates, and light collection. Full SSBO snapshots and incremental dirty-buffer payloads are then packed through the bounded CPU pool. Dirty face, shape, brick-index, occupancy, block-ID, and palette payloads are independent tasks; dirty ranges are claimed before dispatch, and uploaded-version counters advance only after the complete task batch succeeds. The render thread continues to own Iris/Oculus/Vitrail lifecycle calls and all graphics API uploads.
+The low-priority coordinator drains these snapshots while holding the shared engine lock. It prepares geometry and preclassifies each snapshot's unique immutable block descriptions before dispatch. When a batch contains distinct, 8-aligned 8×8 columns, the bounded CPU pool scans those columns concurrently in cache-local y/z/x order. Each worker owns its column's voxel bricks and local dirty-range/version counters; brick-slot allocation and recycling are synchronized, then the coordinator merges counters and light records after the workers join. Overlapping or unaligned batches retain the serial path. Full SSBO snapshots and incremental dirty-buffer payloads are then packed through the same bounded pool. Dirty face, shape, brick-index, occupancy, block-ID, and palette payloads are independent tasks; dirty ranges are claimed before dispatch, and uploaded-version counters advance only after the complete task batch succeeds. The render thread continues to own Iris/Oculus/Vitrail lifecycle calls and all graphics API uploads.
 
-This moves the expensive pure engine work after world capture off the client/render thread without ever reading the live world from a worker. Snapshots are bounded (16 queued columns) so a slow device cannot accumulate unbounded memory or stale scan work. When the queue is full, new scan columns are deferred and revisited by the rolling cursor.
+This moves the expensive pure engine work after world capture off the client/render thread without ever reading the live world from a worker. The snapshot queue defaults to 16 columns; Fabric and Vitrail allow a configured limit of 1–64, while Forge and NeoForge use a fixed limit of 16. Fabric/Vitrail mobile safe mode caps the queue at 8. When the queue is full, new scan columns are deferred and revisited by the rolling cursor.
 
 ## Worker policy
 
 - Coordinator thread: daemon, below-normal priority, paced at 50 ms.
-- CPU packing pool: max(1, min(4, availableProcessors - 1)) workers by default, with an explicit cap of 8. Independent full and dirty SSBO payloads use this same bounded pool; no nested worker-pool waits are introduced.
-- Packing queue: bounded at 32 tasks. Saturation uses caller-runs backpressure only from the coordinator, never from the render thread.
-- Snapshot queue: bounded at 16 columns.
+- CPU work pool: automatic sizing uses 1 worker on 1–4 available processors, 2 on 5–6, 3 on 7–8, and 4 on 9 or more. The configured cap can request 1–8 workers; Fabric/Vitrail mobile safe mode caps it at 1. Core workers stay warm for the process lifetime, while lifecycle gates prevent task submission when Softraced integration is inactive. Snapshot capture, immutable geometry preparation, aligned column scans, and independent full/dirty SSBO payloads use this same bounded pool; no nested worker-pool waits are introduced.
+- Packing queue: the shared production pool is bounded at 128 tasks. Standalone/test pools default to 32. Saturation uses caller-runs backpressure only from the coordinator, never from the render thread.
+- Snapshot queue: 16 columns by default; Fabric/Vitrail can configure 1–64, while Forge/NeoForge are fixed at 16. Fabric/Vitrail mobile safe mode caps the configured limit at 8.
 - Snapshot descriptions are copied and deduplicated on the client thread. Worker jobs only receive Softraced-owned immutable values and opaque local tokens.
 - A shared engine lock serializes snapshot capture, engine mutation, worker processing, and packing.
 - A stop request retains ownership of an active coordinator until its current job exits; restart requests during that interval do not create a second coordinator. A queued job is skipped if stop was requested before the worker acquires the engine lock.
 - Coordinator job failures are retained for diagnostics; fatal JVM `Error`s still terminate the worker and release its lifecycle state.
 - Results from a previous window/world generation are discarded.
 - Task result order is deterministic; failed packing tasks fail the batch rather than publishing partial SSBO data.
+- Pool scheduling is automatic while an eligible Softraced lighting mode is active. The legacy `multiThread` JSON key is retained for compatibility but ignored. `SR_LIGHTING_MODE=0` stops scanning and SSBO uploads; BASIC and ReSTIR both use the CPU pipeline.
 
 ## Thread ownership invariants
 
 | Operation | Thread |
 | --- | --- |
 | Minecraft world reads and BlockState-to-BlockData description | Client/game thread |
-| Snapshot voxel classification, shape rasterization/registration, voxel-grid mutation, light collection | Softraced coordinator worker under engine lock |
+| Snapshot description classification and shape registration | Softraced coordinator worker under engine lock |
+| Geometry preparation and immutable snapshot capture | Softraced CPU worker pool; worker inputs contain no live Minecraft state |
+| Disjoint aligned snapshot scans and voxel-grid mutation | Softraced CPU worker pool under engine lock; per-column writes and dirty metadata merge after join |
 | Full and dirty-range SSBO byte-buffer packing | Softraced CPU worker pool under engine lock; independent payloads execute concurrently |
 | Iris/Oculus/Vitrail holder discovery and lifecycle | Render thread |
 | SSBO / GPU buffer writes | Render thread |
@@ -42,7 +45,7 @@ No worker task may call Minecraft world APIs, resource managers, OpenGL, Vulkan,
 
 Core self-tests validate snapshot token isolation, deep copies of mutable geometry/material arrays, halo dimensions, generation tags, bounded task-pool construction, concurrent worker execution, deterministic result order, packed-buffer layouts, and full-versus-incremental dirty-packing behavior across Fabric, Forge, NeoForge, and Vitrail.
 
-The Fabric test source set provides `./gradlew benchmarkColumnSnapshots`, a synthetic-world microbenchmark that compares compact 8×8 capture with the 9×9 halo layout. All four loader cores also emit rolling 120-tick snapshot-pipeline telemetry: per-tick client-thread capture-work p50/p95/p99, per-tick CPU snapshot-processing p50/p95/p99, average processed snapshots per tick, and the maximum pending-queue depth observed in the window. Capture and processing counters use atomic accumulation because capture and worker processing may run on different threads. The runtime values must be collected in actual scenes before making performance claims.
+The Fabric test source set provides `./gradlew benchmarkColumnSnapshots`, a synthetic-world microbenchmark that compares compact 8×8 capture with the 9×9 halo layout. All four loader cores also emit rolling 120-tick snapshot-pipeline telemetry: per-tick client-thread capture-work p50/p95/p99, per-tick CPU snapshot-processing p50/p95/p99, average processed snapshots per tick, and the maximum pending-queue depth observed in the window. `SrEngine.parallelSnapshotScanTaskCount()` exposes the cumulative number of independent aligned scans dispatched to the pool. Capture and processing counters use atomic accumulation because capture and worker processing may run on different threads. The runtime values must be collected in actual scenes before making performance claims; no physical-GPU or in-game CPU speedup is claimed from Java compilation alone.
 
 ### CI dirty-SSBO packing benchmark
 

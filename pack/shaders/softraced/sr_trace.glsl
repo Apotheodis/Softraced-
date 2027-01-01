@@ -80,12 +80,15 @@ uint srKindAt(ivec3 v) {
     return slot < 0 ? SR_KIND_AIR : srKind(v, slot);
 }
 
-uint srBlockId(ivec3 v) {
-    int slot = srSlotOf(v);
-    if (slot < 0) return 0u;
+uint srBlockIdAtSlot(ivec3 v, int slot) {
     ivec3 l = v & 7;
     int idx = (l.z * 8 + l.y) * 8 + l.x;
     return (srBlockIds[slot * 256 + (idx >> 1)] >> uint((idx & 1) * 16)) & 0xFFFFu;
+}
+
+uint srBlockId(ivec3 v) {
+    int slot = srSlotOf(v);
+    return slot < 0 ? 0u : srBlockIdAtSlot(v, slot);
 }
 
 // Secondary-ray origin for GI bounces and hit-surface shadow rays.
@@ -129,64 +132,68 @@ vec3 srGlassBeerLambert(vec4 colorOpacity, float segmentLength) {
 
 struct SrWaterInterfaceHit { bool hit; bool enteringWater; vec3 position; vec3 normal; float t; };
 
-bool srWaterVoxel(ivec3 v) {
+bool srWaterBlockId(ivec3 v, out uint blockId) {
+    blockId = 0u;
     if (!srInWindow(v)) return false;
     int slot = srSlotOf(v);
     if (slot < 0 || srKind(v, slot) != SR_KIND_TRANSLUCENT) return false;
-    return srPalette[srBlockId(v) & 0xFFFu].colorOpacity.a < 0.0;
+    blockId = srBlockIdAtSlot(v, slot);
+    return srPalette[blockId & 0xFFFu].colorOpacity.a < 0.0;
 }
 
+bool srWaterVoxel(ivec3 v) {
+    uint blockId;
+    return srWaterBlockId(v, blockId);
+}
 
-float srFluidHeight(ivec3 v) {
-    uint q = (srBlockId(v) >> 12u) & 15u;
+float srFluidHeightFromBlockId(uint blockId) {
+    uint q = (blockId >> 12u) & 15u;
     return q == 0u ? 1.0 : float(q) / 15.0;
 }
 
-float srFluidCornerHeight(ivec3 v, uint fluidId, int cornerX, int cornerZ) {
+float srFluidCornerHeight(ivec3 v, uint fluidId, float fallbackHeight, int cornerX, int cornerZ) {
     float sum = 0.0;
     float count = 0.0;
     for (int dz = -1; dz <= 0; dz++) for (int dx = -1; dx <= 0; dx++) {
         ivec3 n = v + ivec3(cornerX + dx, 0, cornerZ + dz);
-        if (!srWaterVoxel(n) || (srBlockId(n) & 0xFFFu) != fluidId) continue;
+        uint neighborBlockId;
+        if (!srWaterBlockId(n, neighborBlockId) || (neighborBlockId & 0xFFFu) != fluidId) continue;
         ivec3 above = n + ivec3(0, 1, 0);
-        if (srWaterVoxel(above) && (srBlockId(above) & 0xFFFu) == fluidId) return 1.0;
-        float h = srFluidHeight(n);
+        uint aboveBlockId;
+        if (srWaterBlockId(above, aboveBlockId) && (aboveBlockId & 0xFFFu) == fluidId) return 1.0;
+        float h = srFluidHeightFromBlockId(neighborBlockId);
         if (h >= 0.8) return 1.0;
         sum += h;
         count += 1.0;
     }
-    return count > 0.0 ? sum / count : srFluidHeight(v);
+    return count > 0.0 ? sum / count : fallbackHeight;
 }
 
-void srFluidSurfaceCorners(ivec3 v, out float h00, out float h10, out float h01, out float h11) {
-    uint id = srBlockId(v) & 0xFFFu;
-    h00 = srFluidCornerHeight(v, id, 0, 0);
-    h10 = srFluidCornerHeight(v, id, 1, 0);
-    h01 = srFluidCornerHeight(v, id, 0, 1);
-    h11 = srFluidCornerHeight(v, id, 1, 1);
+vec4 srFluidSurfaceCorners(ivec3 v, uint blockId) {
+    uint fluidId = blockId & 0xFFFu;
+    float fallbackHeight = srFluidHeightFromBlockId(blockId);
+    return vec4(srFluidCornerHeight(v, fluidId, fallbackHeight, 0, 0),
+                srFluidCornerHeight(v, fluidId, fallbackHeight, 1, 0),
+                srFluidCornerHeight(v, fluidId, fallbackHeight, 0, 1),
+                srFluidCornerHeight(v, fluidId, fallbackHeight, 1, 1));
 }
 
-float srFluidSurfaceHeight(ivec3 v, vec3 p) {
-    float h00, h10, h01, h11;
-    srFluidSurfaceCorners(v, h00, h10, h01, h11);
+float srFluidSurfaceHeight(vec4 corners, ivec3 v, vec3 p) {
     float u = clamp(p.x - float(v.x), 0.0, 1.0);
     float w = clamp(p.z - float(v.z), 0.0, 1.0);
-    return mix(mix(h00, h10, u), mix(h01, h11, u), w);
+    return mix(mix(corners.x, corners.y, u), mix(corners.z, corners.w, u), w);
 }
 
-vec3 srFluidSurfaceNormal(ivec3 v, vec3 p) {
-    float h00, h10, h01, h11;
-    srFluidSurfaceCorners(v, h00, h10, h01, h11);
+vec3 srFluidSurfaceNormal(vec4 corners, ivec3 v, vec3 p) {
     float u = clamp(p.x - float(v.x), 0.0, 1.0);
     float w = clamp(p.z - float(v.z), 0.0, 1.0);
-    float dhdx = mix(h10 - h00, h11 - h01, w);
-    float dhdz = mix(h01 - h00, h11 - h10, u);
+    float dhdx = mix(corners.y - corners.x, corners.w - corners.z, w);
+    float dhdz = mix(corners.z - corners.x, corners.w - corners.y, u);
     return normalize(vec3(-dhdx, 1.0, -dhdz));
 }
 
-bool srFluidSurfaceIntersection(ivec3 v, vec3 o, vec3 d, float minT, float maxT, out float hitT) {
-    float h00, h10, h01, h11;
-    srFluidSurfaceCorners(v, h00, h10, h01, h11);
+bool srFluidSurfaceIntersection(vec4 corners, ivec3 v, vec3 o, vec3 d, float minT, float maxT, out float hitT) {
+    float h00 = corners.x, h10 = corners.y, h01 = corners.z, h11 = corners.w;
     float ax = h10 - h00, az = h01 - h00, axz = h11 - h10 - h01 + h00;
     float x0 = o.x - float(v.x), z0 = o.z - float(v.z);
     float a = -axz * d.x * d.z;
@@ -213,7 +220,13 @@ bool srFluidSurfaceIntersection(ivec3 v, vec3 o, vec3 d, float minT, float maxT,
 }
 
 bool srWaterAt(ivec3 v, vec3 p) {
-    return srWaterVoxel(v) && p.y < float(v.y) + srFluidSurfaceHeight(v, p);
+    uint blockId;
+    if (!srWaterBlockId(v, blockId)) return false;
+    return p.y < float(v.y) + srFluidSurfaceHeight(srFluidSurfaceCorners(v, blockId), v, p);
+}
+
+bool srWaterAtCorners(ivec3 v, vec3 p, vec4 corners) {
+    return p.y < float(v.y) + srFluidSurfaceHeight(corners, v, p);
 }
 
 // Finds the first air/water voxel boundary. Solid and non-water translucent
@@ -228,7 +241,10 @@ SrWaterInterfaceHit srTraceWaterInterface(vec3 o, vec3 dir, float maxT) {
     if (!srInWindow(v)) return h;
     uint startKind = srKindAt(v);
     if (startKind == SR_KIND_OPAQUE || startKind == SR_KIND_PARTIAL) return h;
-    bool wasWater = srWaterAt(v, o);
+    uint currentBlockId;
+    bool currentWaterVoxel = srWaterBlockId(v, currentBlockId);
+    vec4 currentFluidCorners = currentWaterVoxel ? srFluidSurfaceCorners(v, currentBlockId) : vec4(0.0);
+    bool wasWater = currentWaterVoxel && srWaterAtCorners(v, o, currentFluidCorners);
     ivec3 stp = ivec3(sign(d));
     vec3 tDelta = abs(1.0 / d);
     vec3 tMax = mix(o - vec3(v), vec3(v) + 1.0 - o, greaterThan(d, vec3(0.0))) * tDelta;
@@ -237,18 +253,18 @@ SrWaterInterfaceHit srTraceWaterInterface(vec3 o, vec3 dir, float maxT) {
         float nextT = min(min(tMax.x, tMax.y), tMax.z);
         if (nextT > maxT) return h;
         float eps = srDdaTieEpsilon(nextT);
-        if (srWaterVoxel(v)) {
+        if (currentWaterVoxel) {
             float surfaceT;
-            if (srFluidSurfaceIntersection(v, o, d, t, min(nextT - eps, maxT), surfaceT)) {
+            if (srFluidSurfaceIntersection(currentFluidCorners, v, o, d, t, min(nextT - eps, maxT), surfaceT)) {
                 vec3 surfacePosition = o + d * surfaceT;
-                bool beforeSurface = srWaterAt(v, o + d * (surfaceT - 1e-5));
-                bool afterSurface = srWaterAt(v, o + d * (surfaceT + 1e-5));
+                bool beforeSurface = srWaterAtCorners(v, o + d * (surfaceT - 1e-5), currentFluidCorners);
+                bool afterSurface = srWaterAtCorners(v, o + d * (surfaceT + 1e-5), currentFluidCorners);
                 if (beforeSurface != afterSurface) {
                     h.hit = true;
                     h.enteringWater = !beforeSurface && afterSurface;
                     h.t = surfaceT;
                     h.position = surfacePosition;
-                    h.normal = srFluidSurfaceNormal(v, surfacePosition);
+                    h.normal = srFluidSurfaceNormal(currentFluidCorners, v, surfacePosition);
                     if (dot(d, h.normal) > 0.0) h.normal = -h.normal;
                     return h;
                 }
@@ -266,7 +282,10 @@ SrWaterInterfaceHit srTraceWaterInterface(vec3 o, vec3 dir, float maxT) {
         if (!srInWindow(v)) return h;
         uint kind = srKindAt(v);
         if (kind == SR_KIND_OPAQUE || kind == SR_KIND_PARTIAL) return h;
-        bool isWater = srWaterAt(v, o + d * (t + 1e-5));
+        uint nextBlockId;
+        bool nextWaterVoxel = srWaterBlockId(v, nextBlockId);
+        vec4 nextFluidCorners = nextWaterVoxel ? srFluidSurfaceCorners(v, nextBlockId) : vec4(0.0);
+        bool isWater = nextWaterVoxel && srWaterAtCorners(v, o + d * (t + 1e-5), nextFluidCorners);
         if (isWater != wasWater) {
             h.hit = true;
             h.enteringWater = !wasWater && isWater;
@@ -276,14 +295,25 @@ SrWaterInterfaceHit srTraceWaterInterface(vec3 o, vec3 dir, float maxT) {
             return h;
         }
         wasWater = isWater;
+        currentWaterVoxel = nextWaterVoxel;
+        currentFluidCorners = nextFluidCorners;
     }
     return h;
 }
 
+float srWaterRefractiveIndex() {
+#ifdef WATER_REFRACT_IOR
+    return max(float(WATER_REFRACT_IOR), 1.0e-3);
+#else
+    return 1.333;
+#endif
+}
+
 float srWaterInterfaceReflectance(float cosTheta, bool enteringWater) {
     float cosI = clamp(cosTheta, 0.0, 1.0);
-    float n1 = enteringWater ? 1.0 : 1.333;
-    float n2 = enteringWater ? 1.333 : 1.0;
+    float waterIor = srWaterRefractiveIndex();
+    float n1 = enteringWater ? 1.0 : waterIor;
+    float n2 = enteringWater ? waterIor : 1.0;
     float eta = n1 / n2;
     float sinT2 = eta * eta * max(0.0, 1.0 - cosI * cosI);
     if (sinT2 >= 1.0) return 1.0; // total internal reflection
@@ -323,7 +353,7 @@ SrHit srTrace(vec3 o, vec3 dir, float maxT) {
                 if (k == SR_KIND_OPAQUE) { h.hit = true; h.voxel = v; h.normal = n; h.t = t; return h; }
                 if (k == SR_KIND_PARTIAL) {
                     ivec3 hn = n;
-                    float th = srPartialHit(srBlockId(v), o, d, v, t, min(min(tMax.x, tMax.y), tMax.z), hn);
+                    float th = srPartialHit(srBlockIdAtSlot(v, slot), o, d, v, t, min(min(tMax.x, tMax.y), tMax.z), hn);
                     if (th >= 0.0 && th <= maxT) { h.hit = true; h.voxel = v; h.normal = hn; h.t = th; return h; }
                 }
             }
@@ -380,8 +410,12 @@ vec3 srTransmittance(vec3 a, vec3 b) {
         float nextT = min(min(tMax.x, tMax.y), tMax.z);
         float tieEpsilon = srDdaTieEpsilon(nextT);
         bvec3 crossed = lessThanEqual(tMax, vec3(nextT + tieEpsilon));
+        uint kind = SR_KIND_AIR;
+        int slot = -1;
+        uint cellBlockId = 0u;
+        SrPalEntry cellPalette = srPalette[0];
         if (inside) {
-            int slot = srSlotOf(v);
+            slot = srSlotOf(v);
             if (slot < 0) {
                 // An unallocated 8^3 brick contains no occupied voxels; DDA-skip it
                 // while preserving simultaneous edge/corner crossings.
@@ -407,53 +441,48 @@ vec3 srTransmittance(vec3 a, vec3 b) {
                 continue;
             }
             bool endpointVoxel = v == v0 || v == vEnd;
-            uint k = srKind(v, slot);
+            kind = srKind(v, slot);
             // Preserve endpoint exclusion for opaque/partial blockers. Water is
             // attenuating media, so its in-voxel segment must still be integrated.
-            if (k == SR_KIND_OPAQUE && !endpointVoxel) return vec3(0.0);
-            if (k == SR_KIND_PARTIAL && !endpointVoxel) {
-                float th = srPartialHit(srBlockId(v), a, d, v, t, nextT, nn);
+            if (kind == SR_KIND_OPAQUE && !endpointVoxel) return vec3(0.0);
+            if (kind == SR_KIND_PARTIAL && !endpointVoxel) {
+                float th = srPartialHit(srBlockIdAtSlot(v, slot), a, d, v, t, nextT, nn);
                 if (th >= 0.0 && th <= len) return vec3(0.0);
             }
-            if (k == SR_KIND_TRANSLUCENT && !endpointVoxel) {
-                SrPalEntry p = srPalette[srBlockId(v) & 0xFFFu];
-                if (p.colorOpacity.a >= 0.0) {
+            if (kind == SR_KIND_TRANSLUCENT) {
+                // Glass attenuation and water absorption below share this palette entry.
+                cellBlockId = srBlockIdAtSlot(v, slot);
+                cellPalette = srPalette[cellBlockId & 0xFFFu];
+                if (!endpointVoxel && cellPalette.colorOpacity.a >= 0.0) {
                     #if !SR_TRANSPARENCY_MODE
                         return vec3(0.0);
                     #elif !(SR_TRANSPARENCY_MODE - 1)
                         if (!translucentSeen) {
-                            tint *= srGlassBeerLambert(p.colorOpacity, max(min(len, nextT) - t, 0.0));
+                            tint *= srGlassBeerLambert(cellPalette.colorOpacity, max(min(len, nextT) - t, 0.0));
                             translucentSeen = true;
                         }
                     #else
-                        tint *= srGlassBeerLambert(p.colorOpacity, max(min(len, nextT) - t, 0.0));
+                        tint *= srGlassBeerLambert(cellPalette.colorOpacity, max(min(len, nextT) - t, 0.0));
                     #endif
                 }
             }
         }
 
-        bool waterVoxel = false;
-        SrPalEntry waterPalette = srPalette[0];
-        if (inside) {
-            int waterSlot = srSlotOf(v);
-            if (waterSlot >= 0 && srKind(v, waterSlot) == SR_KIND_TRANSLUCENT) {
-                waterPalette = srPalette[srBlockId(v) & 0xFFFu];
-                waterVoxel = waterPalette.colorOpacity.a < 0.0;
-            }
-        }
+        bool waterVoxel = inside && kind == SR_KIND_TRANSLUCENT && cellPalette.colorOpacity.a < 0.0;
+        vec4 fluidCorners = waterVoxel ? srFluidSurfaceCorners(v, cellBlockId) : vec4(0.0);
         float segmentEnd = min(len, nextT);
         float surfaceT = segmentEnd;
         bool hasFluidSurface = waterVoxel
-                && srFluidSurfaceIntersection(v, a, d, t, segmentEnd, surfaceT);
+                && srFluidSurfaceIntersection(fluidCorners, v, a, d, t, segmentEnd, surfaceT);
         vec3 startPosition = a + d * (t + 1e-5);
         vec3 endPosition = a + d * (segmentEnd - 1e-5);
-        bool waterStart = waterVoxel && srWaterAt(v, startPosition);
-        bool waterEnd = waterVoxel && srWaterAt(v, endPosition);
+        bool waterStart = waterVoxel && srWaterAtCorners(v, startPosition, fluidCorners);
+        bool waterEnd = waterVoxel && srWaterAtCorners(v, endPosition, fluidCorners);
         vec3 fluidInterfaceNormal = vec3(0.0, 1.0, 0.0);
         float fluidInterfaceCosine = entryCosTheta;
         if (hasFluidSurface) {
             vec3 surfacePosition = a + d * surfaceT;
-            fluidInterfaceNormal = srFluidSurfaceNormal(v, surfacePosition);
+            fluidInterfaceNormal = srFluidSurfaceNormal(fluidCorners, v, surfacePosition);
             if (dot(d, fluidInterfaceNormal) > 0.0) fluidInterfaceNormal = -fluidInterfaceNormal;
             fluidInterfaceCosine = abs(dot(d, fluidInterfaceNormal));
         }
@@ -472,7 +501,7 @@ vec3 srTransmittance(vec3 a, vec3 b) {
                 if (!waterStart && waterEnd && hasFluidSurface) segmentStart = max(segmentStart, surfaceT);
                 if (waterStart && !waterEnd && hasFluidSurface) absorptionEnd = min(absorptionEnd, surfaceT);
                 float segmentLength = max(0.0, absorptionEnd - segmentStart);
-                tint *= exp(-max(waterPalette.colorOpacity.rgb, vec3(0.0)) * segmentLength);
+                tint *= exp(-max(cellPalette.colorOpacity.rgb, vec3(0.0)) * segmentLength);
             #endif
         }
         if (waterStart != waterEnd) {

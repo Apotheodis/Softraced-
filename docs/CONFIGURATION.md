@@ -51,7 +51,7 @@ Block entities are voxelized through their block states; there is no separate bl
 
 | Key | Default | Runtime effect |
 | --- | --- | --- |
-| `workerThreads` | `0` | CPU pool cap. `0` = automatic (`cores - 2`, clamped 1..4). Explicit values clamp to 1..8. |
+| `workerThreads` | `0` | CPU pool cap. `0` = automatic: 1 worker on 1–4 cores, 2 on 5–6, 3 on 7–8, and 4 on 9+. Explicit values clamp to 1..8; on Fabric/Vitrail, `mobileSafeMode` caps this at 1. |
 | `uploadIntervalTicks` | `0` | Minimum ticks between voxel uploads. `0` follows `perfMode`. |
 | `ssboUploadBudgetKiB` | `0` | Per-upload byte budget. `0` = unlimited. Excess buffers are deferred. |
 | `deferSsboOutsideRenderPass` | `true` | On Minecraft 26.3, defer SSBO writes while a render pass is open. |
@@ -67,6 +67,7 @@ Block entities are voxelized through their block states; there is no separate bl
 | `allowSourceProviderInjection` | `true` | Minecraft 26.3 only: wrap Iris shader source provider. |
 
 Shader-pack lighting options (GI distance, lighting mode, ReSTIR presets) stay in the shader pack's own settings menu.
+The bundled shader pack also exposes `SR_WORLD_REFLECTIONS` (enabled by default) and `SR_REFLECTION_DISTANCE` (96 blocks by default). The voxel reflection path runs for reflective Overworld materials in BASIC and RESTIR, and is skipped in OFF. If the voxel ray misses or the mod is inactive, the pack's screen-space and sky reflection paths remain available.
 
 ## Quality presets
 
@@ -97,11 +98,13 @@ Since Wave 8C, saving or applying settings in the Softraced settings screen also
 | Saved `restirPreset` | Saved `lightingScale` | Written shader options |
 | --- | --- | --- |
 | `0` (LOW / BASIC) | `50` | `SR_LIGHTING_MODE=1`, `SR_LIGHTING_SCALE=50` (`SR_RESTIR_PRESET` left as the player set it, since BASIC ignores it) |
-| `1` (MEDIUM / Balanced ReSTIR) | `75` | `SR_LIGHTING_MODE=2`, `SR_RESTIR_PRESET=1`, `SR_LIGHTING_SCALE=75` |
+| `1` (MEDIUM / Balanced ReSTIR) | `75` | `SR_LIGHTING_MODE=2`, `SR_RESTIR_PRESET=0`, `SR_LIGHTING_SCALE=75` |
 | `2` (HIGH / Photonics parity) | `100` | `SR_LIGHTING_MODE=2`, `SR_RESTIR_PRESET=2`, `SR_LIGHTING_SCALE=100` |
 | `CUSTOM` | any | Uses the saved `restirPreset` and `lightingScale` with the same mapping |
 
 The synced values take effect on the next shader reload or pack load (for example `F3+R`, toggling shaders, or reselecting the pack). The sync is idempotent and atomic, creates the options file if the pack has none yet, and fails open: if no shader pack is active, or the options file is read-only, settings are still saved and the pack file is left unchanged. Editing the same options later in the shader pack's own menu overrides the synced values until settings are saved again. `SR_LIGHTING_SCALE` only changes the resolution while the pack option `SR_LOW_RES_LIGHTING` is enabled (the default).
+
+The mod and shader pack use different preset numbers: Softraced `restirPreset=1` (Balanced) maps to pack `SR_RESTIR_PRESET=0` (Custom, using the balanced individual defaults). Pack value `1` means Mobile / Low-VRAM. The bundled shader pack defaults to `SR_LIGHTING_MODE=1` (BASIC); the mod's MEDIUM config value is written to the active pack only when settings are saved, then takes effect after shader reload.
 
 ### Backward compatibility
 

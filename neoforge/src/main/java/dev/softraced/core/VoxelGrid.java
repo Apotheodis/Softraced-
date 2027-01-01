@@ -33,6 +33,27 @@ public final class VoxelGrid {
     private int blockIdDirtyMin = Integer.MAX_VALUE, blockIdDirtyMax = -1;
     private long dropped;                           // bricks refused because the pool was full
 
+    /** Per-worker counters and dirty ranges, merged after disjoint-column writes finish. */
+    static final class ParallelMutation {
+        private long versionChanges, brickIndexVersionChanges, occupancyVersionChanges, blockIdVersionChanges;
+        private int brickMin = Integer.MAX_VALUE, brickMax = -1;
+        private int occupancyMin = Integer.MAX_VALUE, occupancyMax = -1;
+        private int blockIdMin = Integer.MAX_VALUE, blockIdMax = -1;
+
+        private void brickIndexChanged(int cell) {
+            brickIndexVersionChanges++;
+            brickMin = Math.min(brickMin, cell); brickMax = Math.max(brickMax, cell);
+        }
+        private void occupancyChanged(int slot) {
+            occupancyVersionChanges++;
+            occupancyMin = Math.min(occupancyMin, slot); occupancyMax = Math.max(occupancyMax, slot);
+        }
+        private void blockIdChanged(int slot) {
+            blockIdVersionChanges++;
+            blockIdMin = Math.min(blockIdMin, slot); blockIdMax = Math.max(blockIdMax, slot);
+        }
+    }
+
     public VoxelGrid(int sizeX, int sizeY, int sizeZ) { this(sizeX, sizeY, sizeZ, SrLayout.MAX_SLOTS); }
 
     public VoxelGrid(int sizeX, int sizeY, int sizeZ, int maxSlots) {
@@ -142,6 +163,11 @@ public final class VoxelGrid {
         return setKind(wx, wy, wz, ((q & 15) << 12) | (paletteId & 0xFFF), TRANSLUCENT);
     }
 
+    boolean setFluidParallel(ParallelMutation mutation, int wx, int wy, int wz, int paletteId, float height) {
+        int q = Math.max(1, Math.min(15, Math.round(Math.max(0f, Math.min(1f, height)) * 15f)));
+        return setKindParallel(mutation, wx, wy, wz, ((q & 15) << 12) | (paletteId & 0xFFF), TRANSLUCENT);
+    }
+
     /** Quantized block-local fluid height; untagged legacy fluid voxels retain full-height behavior. */
     public float fluidHeightAt(int wx, int wy, int wz) {
         int q = (blockId(wx, wy, wz) >>> 12) & 15;
@@ -178,6 +204,82 @@ public final class VoxelGrid {
         version++;
         if (kind == AIR && isBrickEmpty(slot)) { freeSlot(slot); brickIndex[c] = 0; markBrickIndexDirty(c); brickIndexVersion++; }
         return true;
+    }
+
+    /**
+     * Writes a cell owned by one worker during a batch of disjoint 8x8 columns.
+     * Brick allocation is synchronized; an allocated brick and its voxel arrays are
+     * then owned by the column worker until the batch joins. Callers must merge every
+     * worker's mutation after joining before exposing dirty ranges or versions.
+     */
+    boolean setKindParallel(ParallelMutation mutation, int wx, int wy, int wz, int blockId, int kind) {
+        if (!contains(wx, wy, wz)) return false;
+        int x = wx - originX, y = wy - originY, z = wz - originZ;
+        int c = cell(x >> 3, y >> 3, z >> 3);
+        int slot = brickIndex[c] - 1;
+        int l = local(x, y, z);
+        if (slot < 0) {
+            if (kind == AIR) return true;
+            slot = allocParallelSlot(mutation);
+            if (slot < 0) { synchronized (this) { dropped++; } return false; }
+            brickIndex[c] = slot + 1;
+            mutation.brickIndexChanged(c);
+        }
+        int S = SrLayout.OCC_UINTS_PER_SLOT;
+        int ow = slot * S + (l >> 5), tw = ow + 16, pw = ow + 32, bit = 1 << (l & 31);
+        int newO = kind == OPAQUE ? (occupancy[ow] | bit) : (occupancy[ow] & ~bit);
+        int newT = kind == TRANSLUCENT ? (occupancy[tw] | bit) : (occupancy[tw] & ~bit);
+        int newP = kind == PARTIAL ? (occupancy[pw] | bit) : (occupancy[pw] & ~bit);
+        short newId = (short) (kind == AIR ? 0 : blockId);
+        boolean occupancyChanged = newO != occupancy[ow] || newT != occupancy[tw] || newP != occupancy[pw];
+        boolean blockIdChanged = blockIds[slot * BRICK_VOXELS + l] != newId;
+        if (!occupancyChanged && !blockIdChanged) return true;
+        occupancy[ow] = newO; occupancy[tw] = newT; occupancy[pw] = newP;
+        blockIds[slot * BRICK_VOXELS + l] = newId;
+        if (occupancyChanged) mutation.occupancyChanged(slot);
+        if (blockIdChanged) mutation.blockIdChanged(slot);
+        mutation.versionChanges++;
+        if (kind == AIR && isBrickEmpty(slot)) {
+            brickIndex[c] = 0;
+            mutation.brickIndexChanged(c);
+            freeParallelSlot(slot);
+        }
+        return true;
+    }
+
+    /** Merge after all workers have joined; this keeps range/version bookkeeping off the hot write path. */
+    synchronized void mergeParallelMutation(ParallelMutation mutation) {
+        version += mutation.versionChanges;
+        brickIndexVersion += mutation.brickIndexVersionChanges;
+        occupancyVersion += mutation.occupancyVersionChanges;
+        blockIdVersion += mutation.blockIdVersionChanges;
+        brickDirtyMin = Math.min(brickDirtyMin, mutation.brickMin);
+        brickDirtyMax = Math.max(brickDirtyMax, mutation.brickMax);
+        occupancyDirtyMin = Math.min(occupancyDirtyMin, mutation.occupancyMin);
+        occupancyDirtyMax = Math.max(occupancyDirtyMax, mutation.occupancyMax);
+        blockIdDirtyMin = Math.min(blockIdDirtyMin, mutation.blockIdMin);
+        blockIdDirtyMax = Math.max(blockIdDirtyMax, mutation.blockIdMax);
+    }
+
+    private synchronized int allocParallelSlot(ParallelMutation mutation) {
+        if (freeCount > 0) {
+            int s = freeSlots[--freeCount];
+            Arrays.fill(occupancy, s * SrLayout.OCC_UINTS_PER_SLOT, (s + 1) * SrLayout.OCC_UINTS_PER_SLOT, 0);
+            Arrays.fill(blockIds, s * BRICK_VOXELS, (s + 1) * BRICK_VOXELS, (short) 0);
+            mutation.occupancyChanged(s);
+            mutation.blockIdChanged(s);
+            return s;
+        }
+        if (slotCount >= maxSlots) return -1;
+        int s = slotCount++;
+        Arrays.fill(blockIds, s * BRICK_VOXELS, (s + 1) * BRICK_VOXELS, (short) 0);
+        Arrays.fill(occupancy, s * SrLayout.OCC_UINTS_PER_SLOT, (s + 1) * SrLayout.OCC_UINTS_PER_SLOT, 0);
+        return s;
+    }
+
+    private synchronized void freeParallelSlot(int slot) {
+        if (freeCount == freeSlots.length) freeSlots = Arrays.copyOf(freeSlots, freeCount * 2);
+        freeSlots[freeCount++] = slot;
     }
 
     public int kindAt(int wx, int wy, int wz) {

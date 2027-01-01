@@ -68,6 +68,7 @@ Softraced owns SSBO slots 2..8 (seven buffers, 8,220,720 bytes in the verified d
 ## 6. Lighting pipeline
 
 - Three exclusive pack lighting modes: **OFF**, **BASIC** (one-sample direct voxel tracing), and **RESTIR**.
+- Overworld reflective materials may use a bounded Softraced voxel-world ray before falling back to the pack's screen-space/sky reflection. The toggle is `SR_WORLD_REFLECTIONS`; OFF bypasses this voxel reflection path.
 - ReSTIR direct lighting with light-identity-validated history.
 - ReSTIR GI with world-space hit history. The integrand is one-bounce diffuse; opt-in `SR_GI_SKY_OCCLUSION` adds clamped multi-bounce albedo energy conservation.
 - Temporal accumulation validated by depth, normal, material, and albedo, with motion-weighted history and neighbourhood clipping.

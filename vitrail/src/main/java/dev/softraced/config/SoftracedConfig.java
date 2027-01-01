@@ -50,7 +50,7 @@ public final class SoftracedConfig {
     public float enchantedItemLightStrength = ENCHANTED_ITEM_LIGHT_DEFAULT;
 
     // ---- GPU & Performance
-    /** CPU preparation pool worker cap; 0 = automatic (cores - 2, clamped 1..4). */
+    /** CPU preparation pool worker cap; 0 = automatic, sized from available cores (1..4 workers). */
     public int workerThreads = 0;
     /**
      * Performance quality preset: LOW, MEDIUM, HIGH or CUSTOM. Applying LOW/MEDIUM/HIGH rewrites the coupled fields
@@ -148,8 +148,8 @@ public final class SoftracedConfig {
     public long memoryBudgetBytes() { return (long) clamp(memoryBudgetMb, MEMORY_BUDGET_MIN_MB, MEMORY_BUDGET_MAX_MB) * 1024L * 1024L; }
 
     /**
-     * Pending-section cap derived from the memory budget (budget / estimate), never below 1.
-     * Combined with the configured pending-snapshot limit by the engine.
+     * Derived section-count estimate for the retained-memory budget, never below 1.
+     * Runtime queue admission compares retained bytes directly with the configured budget.
      */
     public int memoryBudgetSectionCap() {
         return (int) Math.max(1L, Math.min(Integer.MAX_VALUE, memoryBudgetBytes() / ESTIMATED_QUEUED_SECTION_BYTES));

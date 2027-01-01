@@ -61,7 +61,7 @@
   "softraced.config.option.textureColors": "Colores de textura / PBR",
   "softraced.config.tooltip.textureColors": "Colores por cara y datos LabPBR del paquete de recursos.",
   "softraced.config.option.workerThreads": "Límite de hilos de CPU",
-  "softraced.config.tooltip.workerThreads": "Máximo de trabajadores de preparación. Auto usa núcleos - 2 (1..4).",
+  "softraced.config.tooltip.workerThreads": "Máximo de trabajadores CPU de preparación. Auto: 1 con 1–4 núcleos, 2 con 5–6, 3 con 7–8 y 4 con 9 o más. El modo seguro móvil lo limita a 1.",
   "softraced.config.option.uploadIntervalTicks": "Intervalo de subida SSBO",
   "softraced.config.tooltip.uploadIntervalTicks": "Ticks mínimos entre subidas de búferes de vóxeles.",
   "softraced.config.option.ssboUploadBudgetKiB": "Presupuesto de subida SSBO (KiB)",

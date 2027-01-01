@@ -2,6 +2,19 @@
 
 All notable changes to **Softraced** are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- **Configurable voxel water optics:** voxel water-interface Fresnel and Snell refraction now follow the shaderpack's existing `WATER_REFRACT_IOR` setting. Integrations without that setting retain the 1.333 fallback; per-fluid IORs and hardware visual validation remain open.
+- **CPU worker availability:** the bounded CPU pool keeps its configured worker set warm after first use, avoiding repeated worker creation during sustained active shaderpack sessions. Existing lifecycle gates still prevent scanning or upload work when integration is inactive or lighting mode is off.
+- **World-space reflection coverage:** the bounded Softraced voxel-reflection path now runs in the bundled Overworld, Nether, and End shader passes. Existing screen-space/sky fallbacks remain active for misses and when Softraced lighting is off; Nether voxel hits receive Nether fog.
+- **Repository reconciliation:** merged the GitLab `main` CI/build fixes into GitHub `main` (loader-specific Sodium selectors, jq-compatible version matching, Fabric JAR naming, Forge MixinGradle refmap delegation, and retained-byte snapshot budgeting), while keeping GitHub PR #1's four-loader overflow fixes and NeoForge hook-burst fallback.
+- **Snapshot budget port:** Forge, NeoForge, and Vitrail now enforce the retained-byte snapshot budget helper (`wouldExceedPendingSnapshotBudget`) and cover it in their `CoreSelfTest` suites, matching Fabric. Admission uses subtraction-based comparisons to avoid signed-long overflow while retaining the empty-queue forward-progress exception.
+- **Transmittance lookup reuse:** canonical and loader shader copies reuse the current voxel's brick slot, kind, and palette when checking water absorption, avoiding duplicate metadata-buffer lookups in each allocated-voxel step. Device profiling is still needed to quantify any GPU-time change.
+- **GitHub Actions target parity:** the build workflow now builds, self-tests, and packages all eight loader targets (adds NeoForge 26.1.2, Fabric 26.4.1, and Fabric 26.2 Iris), verifies all eight JARs, and requires all eight artifacts in the release job.
+- **Derivative archive:** restored `Derivative-26.5-Softraced-Standalone-0.10.1 (2).zip` because the shaderpack-tool workflow and compatibility-engine tests read it; the duplicate `(1).zip` variant remains removed.
+- **Docs:** corrected the README shaderpack verification count to 21/24 and refreshed the ROADMAP validation-evidence section.
+
 ## [0.9.0] - 2026-12-26
 
 ### Changed
