@@ -17,6 +17,7 @@ public final class SceneState {
     public volatile boolean enabled = true;
     public int frame;
     public int lightEpoch = 1;
+    public boolean giHistoryReset;
     public final LightRec[] slots = new LightRec[SrLayout.MAX_LIGHTS];
     public int slotCount;                            // highest used slot + 1
 
@@ -67,6 +68,12 @@ public final class SceneState {
 
     /** Forces direct-light reservoirs to discard history on the next uploaded frame. */
     public void invalidateLightEpoch() { advanceLightEpoch(); }
+
+    /** Requests that ReSTIR GI temporal history be discarded on the next uploaded frame. */
+    public void invalidateGiHistory() { giHistoryReset = true; }
+
+    /** Consumes the one-frame GI history reset flag after the scene SSBO has been uploaded. */
+    public boolean consumeGiHistoryReset() { boolean f = giHistoryReset; giHistoryReset = false; return f; }
 
     private void advanceLightEpoch() {
         lightEpoch = (lightEpoch + 1) & 0x7FFF;

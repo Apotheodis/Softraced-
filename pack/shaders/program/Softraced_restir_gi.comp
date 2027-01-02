@@ -118,6 +118,8 @@ void main() {
 	vec3 previousForward = normalize(transpose(mat3(gbufferPreviousModelView)) * vec3(0.0, 0.0, -1.0));
 	bool cameraCut = length(cameraPosition - previousCameraPosition) > SR_RESTIR_GI_CAMERA_CUT_DISTANCE
 		|| dot(currentForward, previousForward) < SR_RESTIR_GI_CAMERA_CUT_COS;
+	bool giHistoryReset = srOrigin.w > 0.5;
+	cameraCut = cameraCut || giHistoryReset;
 	vec3 local, N; float dist;
 	if (!srActive() || !SrReconstruct(px, local, N, dist)) return;      // marker pixels keep whatever pass a wrote
 	vec3 Ng = srGiGeometricNormal(px, N);

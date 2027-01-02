@@ -62,12 +62,20 @@ public final class MovingWorldTracker {
         }
         activeDimensionId = frame.dimensionId;
         MovingWorldFrame previous = frames.get(frame.id);
-        frames.put(frame.id, frame);
-        if (previous == null) return new UpdateResult(true, true, Reason.REGISTERED);
+        if (previous == null) {
+            frames.put(frame.id, frame);
+            return new UpdateResult(true, true, Reason.REGISTERED);
+        }
+        // Keep the accepted pose as the comparison anchor for sub-threshold jitter.
+        // Storing every noisy sample would let transform consumers keep invalidating
+        // histories while the tracker reports NO_CHANGE. It would also let many tiny
+        // rotations accumulate without ever crossing the threshold.
         if (previous.rotationCosine(frame) < rotationCosThreshold) {
+            frames.put(frame.id, frame);
             return new UpdateResult(true, true, Reason.ROTATED);
         }
         if (previous.translationDistanceSquared(frame) > translationEpsilonSq) {
+            frames.put(frame.id, frame);
             return new UpdateResult(true, true, Reason.TRANSLATED);
         }
         return UpdateResult.NO_CHANGE;

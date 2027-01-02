@@ -545,7 +545,7 @@ def main() -> None:
         or "fallbackHeight" not in corners_body
     ):
         raise SystemExit("Fluid corner construction must reuse each water voxel's packed block ID and source fallback height")
-    if "float srWaterInterfaceReflectance(float cosTheta, bool enteringWater)" not in transmittance_source or "if (sinT2 >= 1.0) return 1.0;" not in transmittance_source or "0.5 * (rs * rs + rp * rp)" not in transmittance_source or "return 1.0 - srWaterInterfaceReflectance(cosTheta, enteringWater);" not in transmittance_source:
+    if "float srWaterInterfaceReflectance(float cosTheta, bool enteringWater, uint blockId)" not in transmittance_source or "if (sinT2 >= 1.0) return 1.0;" not in transmittance_source or "0.5 * (rs * rs + rp * rp)" not in transmittance_source or "return 1.0 - srWaterInterfaceReflectance(cosTheta, enteringWater, blockId);" not in transmittance_source:
         raise SystemExit("Water interfaces must use unpolarized dielectric Fresnel reflectance and preserve total internal reflection")
     if "bool insideWater = srWaterAt(v0, a + d * 1e-5);" not in transmittance_source or "firstWaterState" in transmittance_source:
         raise SystemExit("Water-medium state must be initialized at the ray origin so side-entry Fresnel transmission is not skipped")

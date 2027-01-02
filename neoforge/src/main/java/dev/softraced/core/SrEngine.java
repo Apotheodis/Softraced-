@@ -20,6 +20,7 @@ public final class SrEngine {
     private final MovingWorldTracker movingWorlds = new MovingWorldTracker();
     private final Map<String, List<SceneState.LightRec>> movingWorldLocalLights = new HashMap<>();
     private final Map<Long, SceneState.LightRec> movingWorldLights = new LinkedHashMap<>();
+    private boolean movingWorldLightsDirty;
     public SrConfig config = new SrConfig();
 
     private LightDefinitions lightDefs;
@@ -299,19 +300,20 @@ public final class SrEngine {
      */
     public MovingWorldTracker.UpdateResult updateMovingWorld(MovingWorldFrame frame, Collection<SceneState.LightRec> localLights) {
         if (frame == null) throw new IllegalArgumentException("frame must not be null");
-        if (localLights != null) {
-            if (localLights.isEmpty()) {
-                movingWorldLocalLights.remove(frame.id);
-            } else {
-                List<SceneState.LightRec> copy = new ArrayList<>(localLights.size());
-                for (SceneState.LightRec light : localLights) if (light != null) copy.add(light);
-                if (copy.isEmpty()) movingWorldLocalLights.remove(frame.id);
-                else movingWorldLocalLights.put(frame.id, List.copyOf(copy));
-            }
-        }
         MovingWorldTracker.UpdateResult result = movingWorlds.update(frame);
+        if (result.reason() == MovingWorldTracker.Reason.DIMENSION_CHANGED) {
+            // An implicit dimension switch invalidates every prior sub-level, including
+            // one that happens to reuse the same id in the new dimension.
+            movingWorldLocalLights.clear();
+        }
+        if (localLights != null) {
+            List<SceneState.LightRec> copy = new ArrayList<>(localLights.size());
+            for (SceneState.LightRec light : localLights) if (light != null) copy.add(light);
+            if (copy.isEmpty()) movingWorldLocalLights.remove(frame.id);
+            else movingWorldLocalLights.put(frame.id, List.copyOf(copy));
+        }
         boolean lightsChanged = rebuildMovingWorldLights();
-        if (result.historyInvalidated() || lightsChanged) scene.invalidateLightEpoch();
+        applyMovingWorldLightsChange(result, lightsChanged);
         return result;
     }
 
@@ -319,7 +321,7 @@ public final class SrEngine {
         movingWorldLocalLights.remove(id);
         MovingWorldTracker.UpdateResult result = movingWorlds.remove(id);
         boolean lightsChanged = rebuildMovingWorldLights();
-        if (result.historyInvalidated() || lightsChanged) scene.invalidateLightEpoch();
+        applyMovingWorldLightsChange(result, lightsChanged);
         return result;
     }
 
@@ -327,7 +329,7 @@ public final class SrEngine {
         movingWorldLocalLights.clear();
         MovingWorldTracker.UpdateResult result = movingWorlds.onDimensionChange(dimensionId);
         boolean lightsChanged = rebuildMovingWorldLights();
-        if (result.historyInvalidated() || lightsChanged) scene.invalidateLightEpoch();
+        applyMovingWorldLightsChange(result, lightsChanged);
         return result;
     }
 
@@ -335,8 +337,16 @@ public final class SrEngine {
         movingWorldLocalLights.clear();
         MovingWorldTracker.UpdateResult result = movingWorlds.clear();
         boolean lightsChanged = rebuildMovingWorldLights();
-        if (result.historyInvalidated() || lightsChanged) scene.invalidateLightEpoch();
+        applyMovingWorldLightsChange(result, lightsChanged);
         return result;
+    }
+
+    private void applyMovingWorldLightsChange(MovingWorldTracker.UpdateResult result, boolean lightsChanged) {
+        if (lightsChanged) movingWorldLightsDirty = true;
+        if (result.historyInvalidated() || lightsChanged) {
+            scene.invalidateLightEpoch();
+            scene.invalidateGiHistory();
+        }
     }
 
     private boolean rebuildMovingWorldLights() {
@@ -376,6 +386,8 @@ public final class SrEngine {
         movingWorlds.clear();
         movingWorldLocalLights.clear();
         movingWorldLights.clear();
+        movingWorldLightsDirty = true;
+        scene.invalidateGiHistory();
         resetWorld();
         originInit = false;
     }
@@ -479,7 +491,8 @@ public final class SrEngine {
         recordScanMetrics(System.nanoTime() - scanStarted, scanned, visited);
         scene.eyeX = (float) p.x(); scene.eyeY = (float) p.eyeY(); scene.eyeZ = (float) p.z();
 
-        if (tickCounter++ % config.lightReselectTicks() == 0) {          // re-select world lights (5x per second at full quality)
+        if (tickCounter++ % config.lightReselectTicks() == 0 || movingWorldLightsDirty) {          // re-select world lights (5x per second at full quality)
+            movingWorldLightsDirty = false;
             int sourceLightCount = worldLights.size();
             Collection<SceneState.LightRec> pool = worldLights.values();
             if (!movingWorldLights.isEmpty()) {

@@ -222,7 +222,9 @@ public final class GpuPacker {
     public static ByteBuffer scene(SceneState s) {
         ByteBuffer b = alloc(SrLayout.SIZE_SCENE);
         b.putInt(SrLayout.SCENE_MAGIC).putInt(s.slotCount).putInt(s.frame).putInt(s.lightEpoch);
-        b.putInt(s.originX).putInt(s.originY).putInt(s.originZ).putInt(0);
+        boolean giReset = s.giHistoryReset;
+        s.giHistoryReset = false;
+        b.putInt(s.originX).putInt(s.originY).putInt(s.originZ).putInt(giReset ? 1 : 0);
         b.putFloat(s.eyeX - s.originX).putFloat(s.eyeY - s.originY).putFloat(s.eyeZ - s.originZ).putFloat(s.enabled ? 1f : 0f);
         LightProposal proposal = lightProposal(s.slots);
         for (int i = 0; i < SrLayout.MAX_LIGHTS; i++) {

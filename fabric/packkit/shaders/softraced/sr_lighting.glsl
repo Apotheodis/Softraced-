@@ -392,7 +392,7 @@ vec3 srWaterRefractedPathRadianceImpl(vec3 pos, vec3 dir, vec3 Ng, SrSky sky, fl
         vec3 incidentEnd = waterHit.position + waterHit.normal * 0.01;
         vec3 segmentT = srTransmittance(current, incidentEnd);
         float cosTheta = clamp(-dot(rayDir, waterHit.normal), 0.0, 1.0);
-        float F = srWaterInterfaceReflectance(cosTheta, waterHit.enteringWater);
+        float F = srWaterInterfaceReflectance(cosTheta, waterHit.enteringWater, waterHit.blockId);
 
         float reflectedMaxDist = max(0.0, remaining - waterHit.t);
         if (F > 0.0 && reflectedMaxDist > 1e-4) {
@@ -411,7 +411,7 @@ vec3 srWaterRefractedPathRadianceImpl(vec3 pos, vec3 dir, vec3 Ng, SrSky sky, fl
 
         float T = 1.0 - F;
         if (T <= 1e-6) return radiance; // total internal reflection: no transmitted branch
-        float waterIor = srWaterRefractiveIndex();
+        float waterIor = srWaterRefractiveIndex(waterHit.blockId);
         float eta = waterHit.enteringWater ? (1.0 / waterIor) : waterIor;
         vec3 transmittedDir = refract(rayDir, waterHit.normal, eta);
         if (dot(transmittedDir, transmittedDir) < 1e-10) return radiance;

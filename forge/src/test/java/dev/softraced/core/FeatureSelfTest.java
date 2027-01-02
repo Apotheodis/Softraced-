@@ -12,6 +12,30 @@ import java.util.concurrent.TimeUnit;
 public final class FeatureSelfTest {
     static int fails;
     static void check(boolean c, String w) { if (!c) { fails++; System.out.println("FAIL: " + w); } else System.out.println("ok:   " + w); }
+
+    static void perFluidIorChecks() {
+        BlockPalette palette = new BlockPalette();
+        palette.setFluidRefractiveIndex(3, 1.5f);
+        check(palette.colorOpacity[15] == -1.5f, "per-fluid IOR encoded as negative palette alpha");
+        check(-palette.colorOpacity[15] == 1.5f, "per-fluid IOR decode round-trips");
+        palette.setFluidRefractiveIndex(3, 0.5f);
+        check(palette.colorOpacity[15] == -1.0f, "per-fluid IOR clamped to at least 1.0");
+    }
+
+    static void animatedLightChecks() {
+        SceneState scene = new SceneState();
+        SceneState.LightRec dim = new SceneState.LightRec(9L, 1.0f, 2.0f, 3.0f, 1.0f, 1.0f, 0.0f, 0.0f, 10.0f, false, true);
+        SceneState.LightRec bright = new SceneState.LightRec(9L, 1.0f, 2.0f, 3.0f, 1.0f, 1.0f, 0.0f, 0.0f, 20.0f, false, true);
+        int e0 = scene.lightEpoch;
+        scene.assign(List.of(dim));
+        int e1 = scene.lightEpoch;
+        scene.assign(List.of(bright));
+        int slot = scene.slotOfKey(9L);
+        check(slot >= SceneState.HANDHELD_SLOTS && scene.lightEpoch != e1, "animated light intensity change advances the light epoch");
+        check(scene.slots[slot] != null && scene.slots[slot].intensity() == 20.0f, "animated light keeps its slot and latest intensity");
+        scene.assign(List.of(dim));
+        check(scene.slots[slot] != null && scene.slots[slot].intensity() == 10.0f, "animated light can dim back into the same slot");
+    }
     static void putIntLe(byte[] data, int offset, int value) {
         data[offset] = (byte) value;
         data[offset + 1] = (byte) (value >>> 8);
@@ -71,6 +95,8 @@ public final class FeatureSelfTest {
     }
 
     public static void main(String[] a) throws Exception {
+        perFluidIorChecks();
+        animatedLightChecks();
         ShaderIntegrationContractReference.run();
         MovingWorldReference.run();
         String modeSettings = Files.readString(Path.of("../pack/shaders/Settings.glsl"));

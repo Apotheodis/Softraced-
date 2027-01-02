@@ -48,6 +48,18 @@ public final class MovingWorldReference {
                 10.0002, 20.0, -5.0, 0.0, s, 0.0, s, 3L));
         check(jitter.reason() == MovingWorldTracker.Reason.NONE,
                 "sub-epsilon translation jitter preserves geometry and history");
+        check(Math.abs(tracker.get("vs:ship/42").tx - 10.0) < 1e-12,
+                "sub-epsilon jitter retains the last accepted frame");
+        MovingWorldTracker accumulator = new MovingWorldTracker();
+        accumulator.update(MovingWorldFrame.identity("sable:jitter-ship", "minecraft:overworld", 1L));
+        boolean accumulatedRotation = false;
+        for (int i = 1; i <= 2; i++) {
+            double half = Math.toRadians(0.6 * i) * 0.5;
+            var result = accumulator.update(new MovingWorldFrame("sable:jitter-ship", "minecraft:overworld",
+                    0, 0, 0, 0, Math.sin(half), 0, Math.cos(half), 1L + i));
+            if (result.reason() == MovingWorldTracker.Reason.ROTATED) accumulatedRotation = true;
+        }
+        check(accumulatedRotation, "repeated sub-epsilon rotations accumulate against the stable reference");
         var translated = tracker.update(new MovingWorldFrame("vs:ship/42", "minecraft:overworld",
                 10.25, 20.0, -5.0, 0.0, s, 0.0, s, 4L));
         check(translated.geometryDirty() && translated.historyInvalidated()
@@ -144,6 +156,14 @@ public final class MovingWorldReference {
                         && engineLights.size() == 1 && engineLights.get(0).key() == engineKey
                         && Math.abs(engineLights.get(0).x() - 10.25f) < 1e-4f,
                 "moved moving-world frames update positions and invalidate light history");
+        int beforeJitterEpoch = engineScene.lightEpoch;
+        var engineJitter = engine.updateMovingWorld(new MovingWorldFrame("vs:engine-ship", "minecraft:overworld",
+                10.2502, 20.0, -5.0, 0.0, s, 0.0, s, 12L), List.of(engineLamp));
+        engineLights = engine.movingWorldLightSnapshot();
+        check(engineJitter.reason() == MovingWorldTracker.Reason.NONE
+                        && engineScene.lightEpoch == beforeJitterEpoch
+                        && Math.abs(engineLights.get(0).x() - 10.25f) < 1e-4f,
+                "sub-epsilon engine jitter keeps the stable light pose and epoch");
         SceneState.LightRec engineLampMoved = new SceneState.LightRec(77L, 2.0f, 2.0f, 0.0f, 0.8f, 0.2f, 0.8f, 1.0f, 150.0f, false, true);
         int beforeLocalShiftEpoch = engineScene.lightEpoch;
         var engineLocalShift = engine.updateMovingWorld(engineMoved, List.of(engineLampMoved));
@@ -187,6 +207,54 @@ public final class MovingWorldReference {
                         && engine.movingWorldCount() == 0 && engine.movingWorldLightSnapshot().isEmpty()
                         && engineScene.lightEpoch != beforeClearEpoch,
                 "clearing moving worlds drops lights and invalidates history");
+        engine.updateMovingWorld(new MovingWorldFrame("sable:same-id", "minecraft:overworld", 1.0, 2.0, 3.0,
+                0.0, 0.0, 0.0, 1.0, 1L), List.of(engineLamp));
+        var engineImplicitDim = engine.updateMovingWorld(new MovingWorldFrame("sable:same-id", "minecraft:the_end", 4.0, 5.0, 6.0,
+                0.0, 0.0, 0.0, 1.0, 2L), null);
+        check(engineImplicitDim.reason() == MovingWorldTracker.Reason.DIMENSION_CHANGED
+                        && engine.movingWorldCount() == 1 && engine.movingWorldLightSnapshot().isEmpty(),
+                "implicit dimension switch drops stale local emitters even when an id is reused");
+
+        WorldView emptyWorld = new WorldView() {
+            private final BlockData air = BlockData.airBlock();
+            public int minY() { return 0; }
+            public int maxYExclusive() { return 128; }
+            public Object stateAt(int x, int y, int z) { return air; }
+            public BlockData describe(Object state) { return air; }
+            public boolean isAirSection(int x, int y, int z) { return true; }
+        };
+        SrEngine selectedEngine = new SrEngine();
+        selectedEngine.config.perfMode = SrConfig.PERF_OFF;
+        selectedEngine.config.scanColumnsPerTick = 1;
+        SceneState.LightRec selectedLamp = new SceneState.LightRec(55L, 5.0f, 1.0f, 2.0f, 0.8f, 0.2f, 0.8f, 1.0f, 150.0f, false, true);
+        MovingWorldFrame selectedFrame = MovingWorldFrame.identity("sable:selected-ship", "minecraft:overworld", 1L);
+        selectedEngine.updateMovingWorld(selectedFrame, List.of(selectedLamp));
+        PlayerView selectedPlayer = new PlayerView(0.5, 8.0, 0.5, 0.0, 0.0, 1.0, null, null);
+        selectedEngine.tick(emptyWorld, selectedPlayer);
+        long selectedKey = selectedEngine.movingWorldLightSnapshot().get(0).key();
+        int selectedSlot = selectedEngine.scene.slotOfKey(selectedKey);
+        check(selectedSlot >= SceneState.HANDHELD_SLOTS
+                        && Math.abs(selectedEngine.scene.slots[selectedSlot].x() - 5.0f) < 1e-4f,
+                "engine tick selects transformed moving-world lights into a scene slot");
+        int selectedEpoch = selectedEngine.scene.lightEpoch;
+        var selectedJitter = selectedEngine.updateMovingWorld(new MovingWorldFrame("sable:selected-ship", "minecraft:overworld",
+                0.0002, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2L), List.of(selectedLamp));
+        check(selectedJitter.reason() == MovingWorldTracker.Reason.NONE
+                        && selectedEngine.scene.lightEpoch == selectedEpoch
+                        && Math.abs(selectedEngine.movingWorldLightSnapshot().get(0).x() - 5.0f) < 1e-4f,
+                "engine tick selection suppresses sub-epsilon moving-world jitter");
+        selectedEngine.updateMovingWorld(new MovingWorldFrame("sable:selected-ship", "minecraft:overworld",
+                20.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 3L), List.of(selectedLamp));
+        check(selectedEngine.scene.lightEpoch != selectedEpoch, "moving a selected moving-world light advances the light epoch");
+        selectedEngine.tick(emptyWorld, selectedPlayer);
+        selectedSlot = selectedEngine.scene.slotOfKey(selectedKey);
+        check(selectedSlot >= SceneState.HANDHELD_SLOTS
+                        && Math.abs(selectedEngine.scene.slots[selectedSlot].x() - 25.0f) < 1e-4f,
+                "moving-world light movement forces reselection on the next tick");
+        check(engine.scene.giHistoryReset, "engine moving-world events request GI history reset");
+        check(selectedEngine.scene.giHistoryReset, "selected moving-world movement requests GI history reset");
+        var packedScene = GpuPacker.scene(engine.scene);
+        check(!engine.scene.giHistoryReset && packedScene != null, "packing the scene consumes the pending GI history reset");
     }
 
     private static void check(boolean ok, String label) {

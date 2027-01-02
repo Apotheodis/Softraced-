@@ -1,0 +1,305 @@
+// Softraced ReSTIR GI pass: temporal + spatial reuse of indirect-light samples, writes sr_raw_gi (and the reservoir for next frame).
+// Phase B improvements: adaptive spatial radius, disocclusion repair, tighter temporal validation, firefly soft-clamp.
+layout (local_size_x = 8, local_size_y = 8) in;
+
+#include "/lib/Head/Common.inc"
+uniform vec2 screenSize;
+#include "/softraced/sr_gi_resolution.glsl"
+// Keep full-screen dispatch for renderer portability; non-representative invocations exit before GI work.
+#if SR_EFFECTIVE_LIGHTING_SCALE == 50
+const vec2 workGroupsRender = vec2(0.5, 0.5);
+#elif SR_EFFECTIVE_LIGHTING_SCALE == 75
+const vec2 workGroupsRender = vec2(0.75, 0.75);
+#else
+const vec2 workGroupsRender = vec2(1.0, 1.0);
+#endif
+
+// History images hold both ping-pong halves side by side (A: x in [0,W), B: x in [W,2W)); old Oculus/Iris allow only 16 images per pack.
+#include "/softraced/sr_lighting_scale.glsl"
+ivec2 srPA(ivec2 p) { return p; }
+ivec2 srPB(ivec2 p) { return p + ivec2(srBufferSize().x, 0); }
+// One image stores both vec4 reservoir records in four horizontal screen-width regions.
+ivec2 srPA1(ivec2 p) { return p + ivec2(srBufferSize().x * 2, 0); }
+ivec2 srPB1(ivec2 p) { return p + ivec2(srBufferSize().x * 3, 0); }
+
+#if defined SR_IN_USE && defined SR_RESTIR_GI && defined SR_GI_ENABLED
+
+layout (rgba16f) uniform image2D sr_raw_gi_image;
+layout (rgba16f) uniform image2D sr_gi_image;
+#if defined SR_RESTIR
+layout (rgba32f) uniform image2D sr_res_image;
+#else
+layout (rg16f) uniform image2D sr_gi_normal_image;
+#endif
+layout (rgba32f) uniform image2D sr_gres_image;
+uniform sampler2D depthtex1;
+uniform sampler2D colortex3;
+uniform mat4 gbufferProjectionInverse;
+uniform mat4 gbufferModelViewInverse;
+uniform mat4 gbufferPreviousModelView;
+uniform mat4 gbufferPreviousProjection;
+uniform vec3 cameraPosition;
+uniform vec3 previousCameraPosition;
+uniform vec2 taaOffset;
+uniform int frameCounter;
+
+#include "/softraced/sr_buffers.glsl"
+#include "/program/Softraced_pixel.inc"
+#include "/softraced/sr_material.glsl"
+#include "/softraced/sr_restir_gi.glsl"
+#if defined SR_RESTIR
+#include "/softraced/sr_restir.glsl"
+#endif
+
+// Reconstruct the geometric receiver normal used by the primary trace pass.
+// ReSTIR GI's N may be normal-mapped; visibility rays must offset along Ng.
+vec3 srGiViewPosAt(ivec2 q) {
+	q = clamp(q, ivec2(0), ivec2(screenSize) - 1);
+	float depth = texelFetch(depthtex1, q, 0).x;
+	depth += 0.38 * step(depth, 0.56);
+	vec2 uv = (vec2(q) + 0.5) / screenSize;
+	vec3 ndc = vec3(uv, depth) * 2.0 - 1.0;
+	#ifdef TAA_ENABLED
+		ndc.xy -= taaOffset;
+	#endif
+	vec4 view = gbufferProjectionInverse * vec4(ndc, 1.0);
+	return view.xyz / view.w;
+}
+
+vec3 srGiGeometricNormal(ivec2 px, vec3 N) {
+	vec3 Ng = N;
+	#ifdef SR_GI_NORMALMAP
+		ivec2 gpx = srLightToFullPx(px, srBufferSize());
+		vec3 viewPos = srGiViewPosAt(gpx);
+		vec3 vx = srGiViewPosAt(gpx + ivec2(1, 0)) - viewPos;
+		vec3 vy = srGiViewPosAt(gpx + ivec2(0, 1)) - viewPos;
+		vec3 vx2 = viewPos - srGiViewPosAt(gpx - ivec2(1, 0));
+		vec3 vy2 = viewPos - srGiViewPosAt(gpx - ivec2(0, 1));
+		if (dot(vx2, vx2) < dot(vx, vx)) vx = vx2;
+		if (dot(vy2, vy2) < dot(vy, vy)) vy = vy2;
+		vec3 gv = cross(vx, vy);
+		float gl = length(gv);
+		if (gl > 1e-12 && length(vx) < 0.5 && length(vy) < 0.5) {
+			gv /= gl;
+			if (dot(gv, viewPos) > 0.0) gv = -gv;
+			vec3 gw = normalize(mat3(gbufferModelViewInverse) * gv);
+			if (dot(gw, N) > 0.3) Ng = gw;
+		}
+	#endif
+	return Ng;
+}
+
+SrGiRes loadPrev(ivec2 q, bool even) {   // previous frame's parity
+	return even ? srGiResLoad(imageLoad(sr_gres_image, srPB(q)), imageLoad(sr_gres_image, srPB1(q)))
+	            : srGiResLoad(imageLoad(sr_gres_image, srPA(q)), imageLoad(sr_gres_image, srPA1(q)));
+}
+
+vec3 loadPrevReceiverNormal(ivec2 q, bool even, out bool valid) {
+	#if defined SR_RESTIR
+		vec4 reservoir = even ? imageLoad(sr_res_image, srPB(q)) : imageLoad(sr_res_image, srPA(q));
+		return srResLoadSurfaceNormal(reservoir, valid);
+	#else
+		vec2 encoded = even ? imageLoad(sr_gi_normal_image, srPB(q)).xy : imageLoad(sr_gi_normal_image, srPA(q)).xy;
+		vec3 normal = srGiDecodeNormal(encoded);
+		valid = srNormalIsValid(normal);
+		return normal;
+	#endif
+}
+
+void main() {
+	ivec2 gridPx = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 size = srBufferSize();
+	vec2 lightSizeF = vec2(size);
+	ivec2 gridSize = srGiGridSize(lightSizeF);
+	if (any(greaterThanEqual(gridPx, gridSize))) return;
+	ivec2 px = srGiFullPixel(gridPx, lightSizeF);
+	bool even = (frameCounter & 1) == 0;
+	vec3 currentForward = normalize(mat3(gbufferModelViewInverse) * vec3(0.0, 0.0, -1.0));
+	vec3 previousForward = normalize(transpose(mat3(gbufferPreviousModelView)) * vec3(0.0, 0.0, -1.0));
+	bool cameraCut = length(cameraPosition - previousCameraPosition) > SR_RESTIR_GI_CAMERA_CUT_DISTANCE
+		|| dot(currentForward, previousForward) < SR_RESTIR_GI_CAMERA_CUT_COS;
+	bool giHistoryReset = srOrigin.w > 0.5;
+	cameraCut = cameraCut || giHistoryReset;
+	vec3 local, N; float dist;
+	if (!srActive() || !SrReconstruct(px, local, N, dist)) return;      // marker pixels keep whatever pass a wrote
+	vec3 Ng = srGiGeometricNormal(px, N);
+	srSeed(uvec2(px) + uvec2(211u, 7u), uint(frameCounter));
+	// Reuse is weighted against the destination receiver's current linear RGB albedo.
+	vec4 receiverMaterialSignature = srMaterialCurrent(px);
+
+	SrGiRes own = even ? srGiResLoad(imageLoad(sr_gres_image, srPA(px)), imageLoad(sr_gres_image, srPA1(px)))
+	                   : srGiResLoad(imageLoad(sr_gres_image, srPB(px)), imageLoad(sr_gres_image, srPB1(px)));
+	SrGiAcc acc;
+	acc.y = own;
+	// M=0 marks an invalid t=0 self-hit. It contributes no candidate samples;
+	// temporal or spatial reuse may still supply a valid reservoir.
+	acc.M = own.M;
+	acc.wSum = own.M > 0.0 && own.W > 0.0 ? srGiTarget(own, local, N, receiverMaterialSignature.rgb) * own.W : 0.0;
+
+	// ------------------------------------------------------------------ temporal reuse
+	vec3 worldPos = local + vec3(srOrigin.xyz);
+	vec3 prevView = mat3(gbufferPreviousModelView) * (worldPos - previousCameraPosition) + gbufferPreviousModelView[3].xyz;
+	vec4 prevClip = gbufferPreviousProjection * vec4(prevView, 1.0);
+	vec2 prevUv = prevClip.xy / prevClip.w * 0.5 + 0.5;
+	bool hasTemporal = false;
+	if (!cameraCut && prevClip.w > 0.0 && all(greaterThan(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0)))) {
+		ivec2 pq = srGiFullPixel(srGiGridPixel(clamp(ivec2(prevUv * lightSizeF), ivec2(0), size - 1), lightSizeF), lightSizeF);
+		vec4 history = even ? imageLoad(sr_gi_image, srPB(pq)) : imageLoad(sr_gi_image, srPA(pq));
+		bool historyNormalValid;
+		vec3 historyNormal = loadPrevReceiverNormal(pq, even, historyNormalValid);
+		float expectedDepth = length(prevView);
+		// Slightly tighter normal threshold than Phase A for cleaner temporal history.
+		bool sameSurface = srGiMaterialMatches(pq, even, px) && historyNormalValid
+				&& srDepthIsValid(history.a) && srDepthIsValid(expectedDepth)
+				&& abs(history.a - expectedDepth) <= max(0.1, 0.02 * expectedDepth)
+				&& dot(historyNormal, N) >= 0.90;
+		if (sameSurface) {
+			SrGiRes t = loadPrev(pq, even);
+			vec3 hitLocal = t.hit - vec3(srOrigin.xyz);
+			if (!t.nonReusable && t.M > 0.0 && t.W > 0.0 && t.age < SR_RESTIR_GI_MAX_AGE) {
+				t.age += 1.0;
+				// Smoothly cap represented temporal M by screen-space motion so stationary scenes
+				// keep full SR_RESTIR_GI_MCAP stability while fast pans shed ghosting without bias.
+				vec2 curUv = (vec2(srLightToFullPx(px, size)) + 0.5) / screenSize;
+				float motionPixels = length((prevUv - curUv) * screenSize);
+				float temporalMCap = max(2.0, SR_RESTIR_GI_MCAP * srMotionHistoryConfidence(motionPixels));
+				float m = min(t.M, temporalMCap);
+				// Reconstruct the previous-frame receiver by undoing the previous model-view
+				// transform. history.a is the stored receiver distance.
+				vec3 prevReceiverView = normalize(prevView) * history.a;
+				vec3 prevReceiverWorld = transpose(mat3(gbufferPreviousModelView))
+					* (prevReceiverView - gbufferPreviousModelView[3].xyz)
+					+ previousCameraPosition;
+				float J = srGiJacobian(t, prevReceiverWorld, worldPos);
+				if (J > 0.0) {
+					srGiAccAdd(acc, t, srGiTarget(t, local, N, receiverMaterialSignature.rgb) * t.W * m * J, m);
+					hasTemporal = true;
+				}
+			}
+		}
+	}
+
+	// The cached signature also gates spatial and disocclusion reuse across material boundaries.
+
+	// ------------------------------------------------------------------ spatial reuse (adaptive radius)
+	// Strong history → tighter neighbourhood; freshly disoccluded / reactive pixels → wider search.
+	bool isReactive = srMaterialIsReactive(receiverMaterialSignature);
+	bool disoccluded = !hasTemporal || acc.M < 3.0 || isReactive;
+	float spatialRadius = (hasTemporal && !isReactive && acc.M > 4.0 ? 10.0 : (hasTemporal && acc.M > 2.0 ? 14.0 : 24.0)) * SR_RESTIR_GI_RADIUS_SCALE * SR_GI_EFFECTIVE_SCALE;
+	// Tighten GI reuse near normal edges and widen it on flat receivers.
+	ivec2 giEdgePx = srLightToFullPx(px, size);
+	vec3 giEdgeN = SrDecodeNormal(texelFetch(colortex3, giEdgePx, 0).xy);
+	ivec2 giFullMax = max(ivec2(1), ivec2(screenSize)) - 1;
+	vec3 giEdgeNx = SrDecodeNormal(texelFetch(colortex3, clamp(giEdgePx + ivec2(1, 0), ivec2(0), giFullMax), 0).xy);
+	vec3 giEdgeNy = SrDecodeNormal(texelFetch(colortex3, clamp(giEdgePx + ivec2(0, 1), ivec2(0), giFullMax), 0).xy);
+	float giEdgeAmount = (1.0 - clamp(dot(giEdgeN, giEdgeNx), 0.0, 1.0)) + (1.0 - clamp(dot(giEdgeN, giEdgeNy), 0.0, 1.0));
+	spatialRadius *= clamp(1.0 - giEdgeAmount * 1.5, 0.35, 1.15);
+	for (int i = 0; i < SR_RESTIR_GI_SPATIAL; i++) {
+		if (cameraCut) break; // do not pull stale previous-frame samples across a camera cut
+		vec2 o = (vec2(srRand(), srRand()) * 2.0 - 1.0) * spatialRadius;
+		ivec2 qGrid = clamp(gridPx + ivec2(o), ivec2(0), gridSize - 1);
+		ivec2 q = srGiFullPixel(qGrid, lightSizeF);
+		vec3 l2, N2; float d2;
+		if (!SrReconstruct(q, l2, N2, d2)) continue;
+		if (dot(N, N2) < 0.9 || abs(d2 - dist) > 0.1 * dist + 0.1) continue;
+		if (!srGiSignatureMatches(receiverMaterialSignature, srMaterialCurrent(q))) continue;
+		vec3 sourceWorld = l2 + vec3(srOrigin.xyz);
+		vec3 sourcePrevView = mat3(gbufferPreviousModelView) * (sourceWorld - previousCameraPosition) + gbufferPreviousModelView[3].xyz;
+		vec4 sourcePrevClip = gbufferPreviousProjection * vec4(sourcePrevView, 1.0);
+		if (sourcePrevClip.w <= 0.0) continue;
+		vec2 sourcePrevUv = sourcePrevClip.xy / sourcePrevClip.w * 0.5 + 0.5;
+		if (any(lessThanEqual(sourcePrevUv, vec2(0.0))) || any(greaterThanEqual(sourcePrevUv, vec2(1.0)))) continue;
+		ivec2 sourcePrevPx = srGiFullPixel(srGiGridPixel(clamp(ivec2(sourcePrevUv * lightSizeF), ivec2(0), size - 1), lightSizeF), lightSizeF);
+		vec4 sourceHistory = even ? imageLoad(sr_gi_image, srPB(sourcePrevPx)) : imageLoad(sr_gi_image, srPA(sourcePrevPx));
+		bool sourceHistoryNormalValid;
+		vec3 sourceHistoryNormal = loadPrevReceiverNormal(sourcePrevPx, even, sourceHistoryNormalValid);
+		float sourceExpectedDepth = length(sourcePrevView);
+		if (!srGiMaterialMatches(sourcePrevPx, even, q)
+				|| !sourceHistoryNormalValid
+				|| !srGiHistorySurfaceMatches(sourceHistory.a, sourceExpectedDepth, sourceHistoryNormal, N2)) continue;
+		SrGiRes n = loadPrev(sourcePrevPx, even);
+		if (n.nonReusable || n.M <= 0.0 || n.W <= 0.0 || n.age >= SR_RESTIR_GI_MAX_AGE) continue;
+		n.age += 1.0;
+		// Keep the source reservoir's represented sample count intact. Motion
+		// rejection belongs in the surface validation above, not an energy fade.
+		float m = min(n.M, SR_RESTIR_GI_MCAP);
+		float J = srGiJacobian(n, sourceWorld, worldPos);
+		if (J > 0.0) srGiAccAdd(acc, n, srGiTarget(n, local, N, receiverMaterialSignature.rgb) * n.W * m * J, m);
+	}
+
+	// ------------------------------------------------------------------ disocclusion repair (wide search when history is weak)
+	#if SR_RESTIR_DISOCC > 0
+	if (disoccluded || acc.M < 4.0 || acc.y.W <= 0.0) {
+		float disoccRadius = float(SR_RESTIR_DISOCC_RADIUS) * SR_GI_EFFECTIVE_SCALE;
+		float angleStep = 6.2831853 / float(SR_RESTIR_DISOCC);
+		float baseAngle = srRand() * 6.2831853;
+		for (int i = 0; i < SR_RESTIR_DISOCC; i++) {
+			float angle = baseAngle + (float(i) + srRand()) * angleStep;
+			float tapRadius = sqrt(0.25 + 0.75 * srRand()) * disoccRadius;
+			vec2 o = vec2(cos(angle), sin(angle)) * tapRadius;
+			ivec2 qGrid = clamp(gridPx + ivec2(o), ivec2(0), gridSize - 1);
+			ivec2 q = srGiFullPixel(qGrid, lightSizeF);
+			vec3 l2, N2; float d2;
+			if (!SrReconstruct(q, l2, N2, d2)) continue;
+			if (!srNormalIsValid(N2) || dot(N, N2) < 0.85 || abs(d2 - dist) > 0.15 * dist + 0.15) continue;
+			// Strictly preserve receiver material-class and linear-albedo 0.08 rejection during wide disocclusion search.
+			if (!srMaterialSignatureMatches(receiverMaterialSignature, srMaterialCurrent(q))) continue;
+			vec3 sourceWorld = l2 + vec3(srOrigin.xyz);
+			// For disocclusion we sample the *current* frame's neighbouring reservoirs (already written by pass A).
+			SrGiRes n = even ? srGiResLoad(imageLoad(sr_gres_image, srPA(q)), imageLoad(sr_gres_image, srPA1(q)))
+			                 : srGiResLoad(imageLoad(sr_gres_image, srPB(q)), imageLoad(sr_gres_image, srPB1(q)));
+			if (n.nonReusable || n.M <= 0.0 || n.W <= 0.0 || n.age >= SR_RESTIR_GI_MAX_AGE) continue;
+			float m = min(n.M, SR_RESTIR_GI_MCAP);
+			float J = srGiJacobian(n, sourceWorld, worldPos);
+			if (J > 0.0) srGiAccAdd(acc, n, srGiTarget(n, local, N, receiverMaterialSignature.rgb) * n.W * m * J, m);
+		}
+	}
+	#endif
+
+	// ------------------------------------------------------------------ final visibility validation
+	// Reused reservoirs may be valid at their source receiver but occluded from this one.
+	// Validate only the selected sample (at most one voxel traversal per pixel), not every candidate.
+	vec3 selectedHitLocal = acc.y.hit - vec3(srOrigin.xyz);
+	vec3 visibilityEnd = selectedHitLocal;
+	if (dot(acc.y.hitNormal, acc.y.hitNormal) < 0.5) {
+		// Sky reservoirs represent a direction (their stored endpoint is distant),
+		// so validate only the configured GI ray range from this receiver.
+		visibilityEnd = local + normalize(selectedHitLocal - local) * float(SR_GI_DISTANCE);
+	}
+	float tgt = srGiTarget(acc.y, local, N, receiverMaterialSignature.rgb);
+	// Evaluate the selected path's visibility and translucent throughput exactly once
+	// from the destination receiver. Reservoir Lo stores outgoing hit radiance only,
+	// so reusing it never double-applies the source receiver's path attenuation.
+	// A sample with no target weight ends up black whatever the ray finds, so skip the ray.
+	// A selected water-path sample already traced its attenuation on this receiver; its
+	// refracted/reflected endpoint is receiver-dependent and is never reused.
+	vec3 selectedVisibility = vec3(0.0);
+	if (tgt > 0.0) {
+		selectedVisibility = acc.y.nonReusable
+			? vec3(1.0)
+			: srTransmittance(local + Ng * 0.02, visibilityEnd);
+	}
+
+	// ------------------------------------------------------------------ final weight & store
+	float W = tgt > 0.0 ? acc.wSum / (max(acc.M, 1.0) * tgt) : 0.0;
+	// Keep the full RIS weight. Hard truncation biases the GI estimate low; reduce
+	// variance through better sampling/denoising rather than clipping the estimator.
+	// Translucent voxels are skipped by the opaque GI intersection tracer; apply their
+	// accumulated tint here so indirect light is attenuated through glass and similar blocks.
+	vec3 gi = srGiContribution(acc.y, local, N) * W * selectedVisibility;
+	float mStore = min(acc.M, SR_RESTIR_GI_MCAP);
+	// M is capped in metadata while W remains the normalized estimator weight.
+	// M is capped to limit temporal history length. Keep the normalized reservoir
+	// weight W unchanged; scaling W upward when M is capped overestimates reused GI.
+	float storedW = W;
+	acc.y.W = storedW;
+	float packedMeta = uintBitsToFloat(srGiPackMetaWithFlags(mStore, acc.y.hitNormal, acc.y.age, acc.y.nonReusable));
+	if (even) { imageStore(sr_gres_image, srPA(px), vec4(acc.y.hit, storedW)); imageStore(sr_gres_image, srPA1(px), vec4(acc.y.Lo, packedMeta)); }
+	else      { imageStore(sr_gres_image, srPB(px), vec4(acc.y.hit, storedW)); imageStore(sr_gres_image, srPB1(px), vec4(acc.y.Lo, packedMeta)); }
+	imageStore(sr_raw_gi_image, px, vec4(gi, dist));
+	srMaterialStore(px, even, true);
+}
+
+#else
+void main() {}
+#endif
