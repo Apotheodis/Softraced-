@@ -71,6 +71,14 @@ vec2 GetWaterParallaxCoord(in vec3 position, in vec3 tangentViewVector) {
 
 #include "/lib/Surface/ScreenSpaceReflections.glsl"
 
+#if SR_LIGHTING_MODE > 0 && defined SR_WORLD_REFLECTIONS && defined SR_WATER_WORLD_REFLECTIONS
+	// Keep translucent reflections to one voxel trace and base hit shading.
+	#undef SR_BLOCKLIGHT_GI
+	#undef SR_GI_SKY_OCCLUSION
+	#include "/softraced/sr_lighting.glsl"
+	#include "/softraced/sr_reflections.glsl"
+#endif
+
 vec4 CalculateSpecularReflections(in vec3 normal, in float skylight, in vec3 viewPos) {
 	skylight = smoothstep(0.3, 0.8, skylight);
 	vec3 viewDir = normalize(viewPos);
@@ -85,13 +93,44 @@ vec4 CalculateSpecularReflections(in vec3 normal, in float skylight, in vec3 vie
 	vec3 screenPos = vec3(gl_FragCoord.xy * screenPixelSize, gl_FragCoord.z);
 	
 	float NdotV = max(1e-6, dot(normal, -viewDir));
+	vec3 reflection = vec3(0.0);
+	bool worldHit = false;
+	#if SR_LIGHTING_MODE > 0 && defined SR_WORLD_REFLECTIONS && defined SR_WATER_WORLD_REFLECTIONS
+		if (isEyeInWater == 0) {
+			vec3 worldNormal = normalize(mat3(gbufferModelViewInverse) * normal);
+			vec3 scenePos = mat3(gbufferModelViewInverse) * viewPos + gbufferModelViewInverse[3].xyz;
+			vec3 localSurfacePos = scenePos + cameraPosition - vec3(srOrigin.xyz);
+			SrSky sky;
+			#if defined IS_OVERWORLD
+				sky.sunDir = normalize(worldSunVector.y > 0.0 ? worldSunVector : -worldSunVector);
+				sky.sunRadiance = 64.0 * SUNLIGHT_INTENSITY * max(texelFetch(colortex5, ivec2(skyCaptureRes.x, 0), 0).rgb, vec3(0.0));
+				sky.skyRadiance = 64.0 * SKYLIGHT_INTENSITY * max(texelFetch(colortex5, ivec2(skyCaptureRes.x, 1), 0).rgb, vec3(0.0)) * 0.25;
+			#elif defined IS_END
+				sky.sunDir = normalize(worldSunVector);
+				sky.sunRadiance = vec3(0.0);
+				#ifdef DARK_END
+					bool endDark = bossBattle == 2 || bossBattle == 3;
+				#else
+					const bool endDark = false;
+				#endif
+				sky.skyRadiance = max(mix(vec3(0.396, 0.352, 0.108), vec3(0.04, 0.02, 0.05), float(endDark) * 0.9) * 2.0 * exp2(-1.5), vec3(0.0));
+			#else
+				sky.sunDir = normalize(worldSunVector);
+				sky.sunRadiance = vec3(0.0);
+				sky.skyRadiance = vec3(0.0);
+			#endif
+			float rDist = 0.0;
+			worldHit = srTraceWorldReflectionForRoughness(localSurfacePos, mat3(gbufferModelViewInverse) * rayDir,
+														  worldNormal, 0.0, sky, reflection, rDist);
+		}
+	#endif
+	if (!worldHit) {
 	//#ifdef HQ_TRACING
 		bool hit = ScreenSpaceRayTrace(viewPos, rayDir, dither, RAYTRACE_SAMPLES, screenPos);
 	//#else
 	//	bool hit = ScreenSpaceRayTrace(viewPos, rayDir, dither, RAYTRACE_SAMPLES, screenPos);
 	//#endif
 
-	vec3 reflection = vec3(0.0);
 	if (materialIDs == 17u) {
 		#ifdef REAL_SKY_REFLECTION
 			if (isEyeInWater == 0) {
@@ -185,6 +224,7 @@ vec4 CalculateSpecularReflections(in vec3 normal, in float skylight, in vec3 vie
 				reflection *= NdotU;
 			}
 		#endif
+	}
 	}
 
 	float specular;

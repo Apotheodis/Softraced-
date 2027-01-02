@@ -118,6 +118,8 @@ void main() {
 	vec3 previousForward = normalize(transpose(mat3(gbufferPreviousModelView)) * vec3(0.0, 0.0, -1.0));
 	bool cameraCut = length(cameraPosition - previousCameraPosition) > SR_RESTIR_GI_CAMERA_CUT_DISTANCE
 		|| dot(currentForward, previousForward) < SR_RESTIR_GI_CAMERA_CUT_COS;
+	bool giHistoryReset = srOrigin.w > 0.5;
+	cameraCut = cameraCut || giHistoryReset;
 	vec3 local, N; float dist;
 	if (!srActive() || !SrReconstruct(px, local, N, dist)) return;      // marker pixels keep whatever pass a wrote
 	vec3 Ng = srGiGeometricNormal(px, N);
@@ -154,7 +156,7 @@ void main() {
 		if (sameSurface) {
 			SrGiRes t = loadPrev(pq, even);
 			vec3 hitLocal = t.hit - vec3(srOrigin.xyz);
-			if (t.M > 0.0 && t.W > 0.0 && t.age < SR_RESTIR_GI_MAX_AGE) {
+			if (!t.nonReusable && t.M > 0.0 && t.W > 0.0 && t.age < SR_RESTIR_GI_MAX_AGE) {
 				t.age += 1.0;
 				// Smoothly cap represented temporal M by screen-space motion so stationary scenes
 				// keep full SR_RESTIR_GI_MCAP stability while fast pans shed ghosting without bias.
@@ -216,7 +218,7 @@ void main() {
 				|| !sourceHistoryNormalValid
 				|| !srGiHistorySurfaceMatches(sourceHistory.a, sourceExpectedDepth, sourceHistoryNormal, N2)) continue;
 		SrGiRes n = loadPrev(sourcePrevPx, even);
-		if (n.M <= 0.0 || n.W <= 0.0 || n.age >= SR_RESTIR_GI_MAX_AGE) continue;
+		if (n.nonReusable || n.M <= 0.0 || n.W <= 0.0 || n.age >= SR_RESTIR_GI_MAX_AGE) continue;
 		n.age += 1.0;
 		// Keep the source reservoir's represented sample count intact. Motion
 		// rejection belongs in the surface validation above, not an energy fade.
@@ -246,7 +248,7 @@ void main() {
 			// For disocclusion we sample the *current* frame's neighbouring reservoirs (already written by pass A).
 			SrGiRes n = even ? srGiResLoad(imageLoad(sr_gres_image, srPA(q)), imageLoad(sr_gres_image, srPA1(q)))
 			                 : srGiResLoad(imageLoad(sr_gres_image, srPB(q)), imageLoad(sr_gres_image, srPB1(q)));
-			if (n.M <= 0.0 || n.W <= 0.0 || n.age >= SR_RESTIR_GI_MAX_AGE) continue;
+			if (n.nonReusable || n.M <= 0.0 || n.W <= 0.0 || n.age >= SR_RESTIR_GI_MAX_AGE) continue;
 			float m = min(n.M, SR_RESTIR_GI_MCAP);
 			float J = srGiJacobian(n, sourceWorld, worldPos);
 			if (J > 0.0) srGiAccAdd(acc, n, srGiTarget(n, local, N, receiverMaterialSignature.rgb) * n.W * m * J, m);
@@ -269,7 +271,14 @@ void main() {
 	// from the destination receiver. Reservoir Lo stores outgoing hit radiance only,
 	// so reusing it never double-applies the source receiver's path attenuation.
 	// A sample with no target weight ends up black whatever the ray finds, so skip the ray.
-	vec3 selectedVisibility = tgt > 0.0 ? srTransmittance(local + Ng * 0.02, visibilityEnd) : vec3(0.0);
+	// A selected water-path sample already traced its attenuation on this receiver; its
+	// refracted/reflected endpoint is receiver-dependent and is never reused.
+	vec3 selectedVisibility = vec3(0.0);
+	if (tgt > 0.0) {
+		selectedVisibility = acc.y.nonReusable
+			? vec3(1.0)
+			: srTransmittance(local + Ng * 0.02, visibilityEnd);
+	}
 
 	// ------------------------------------------------------------------ final weight & store
 	float W = tgt > 0.0 ? acc.wSum / (max(acc.M, 1.0) * tgt) : 0.0;
@@ -284,7 +293,7 @@ void main() {
 	// weight W unchanged; scaling W upward when M is capped overestimates reused GI.
 	float storedW = W;
 	acc.y.W = storedW;
-	float packedMeta = uintBitsToFloat(srGiPackMeta(mStore, acc.y.hitNormal, acc.y.age));
+	float packedMeta = uintBitsToFloat(srGiPackMetaWithFlags(mStore, acc.y.hitNormal, acc.y.age, acc.y.nonReusable));
 	if (even) { imageStore(sr_gres_image, srPA(px), vec4(acc.y.hit, storedW)); imageStore(sr_gres_image, srPA1(px), vec4(acc.y.Lo, packedMeta)); }
 	else      { imageStore(sr_gres_image, srPB(px), vec4(acc.y.hit, storedW)); imageStore(sr_gres_image, srPB1(px), vec4(acc.y.Lo, packedMeta)); }
 	imageStore(sr_raw_gi_image, px, vec4(gi, dist));

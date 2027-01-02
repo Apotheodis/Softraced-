@@ -21,7 +21,11 @@
 	#define SR_RESTIR_GI_CAMERA_CUT_COS 0.5
 #endif
 
-struct SrGiRes { vec3 hit; vec3 Lo; float W; float M; vec3 hitNormal; float age; };
+// Sky samples encode oct-normal (0, 0) as q = (32, 32). Reserve the otherwise
+// unused sky+max-encoded-normal combination as a non-reusable marker for
+// receiver-dependent endpoints such as refracted/reflected water paths.
+const uint SR_GI_NON_REUSABLE_Q = 63u;
+struct SrGiRes { vec3 hit; vec3 Lo; float W; float M; vec3 hitNormal; float age; bool nonReusable; };
 
 vec2 srGiEncodeNormal(vec3 n) { return SrEncodeHistoryNormal(n); }
 vec3 srGiDecodeNormal(vec2 encoded) { return SrDecodeHistoryNormal(encoded); }
@@ -32,9 +36,9 @@ bool srGiHistorySurfaceMatches(float historyDepth, float expectedDepth, vec3 his
 		&& dot(historyNormal, currentNormal) >= 0.85;
 }
 
-uint srGiPackMeta(float M, vec3 hitNormal, float age) {
+uint srGiPackMetaWithFlags(float M, vec3 hitNormal, float age, bool nonReusable) {
 	uint m = uint(clamp(round(M), 0.0, 31.0));
-	uint sky = dot(hitNormal, hitNormal) < 0.5 ? 1u : 0u;
+	uint sky = nonReusable || dot(hitNormal, hitNormal) < 0.5 ? 1u : 0u;
 	vec2 oct = vec2(0.0);
 	if (sky == 0u) {
 		vec3 n = normalize(hitNormal);
@@ -42,11 +46,15 @@ uint srGiPackMeta(float M, vec3 hitNormal, float age) {
 		oct = n.xy;
 		if (n.z < 0.0) oct = (1.0 - abs(oct.yx)) * mix(vec2(-1.0), vec2(1.0), greaterThanEqual(oct, vec2(0.0)));
 	}
-	uvec2 q = uvec2(round(clamp(oct * 0.5 + 0.5, 0.0, 1.0) * 63.0));
+	uvec2 q = nonReusable ? uvec2(SR_GI_NON_REUSABLE_Q) : uvec2(round(clamp(oct * 0.5 + 0.5, 0.0, 1.0) * 63.0));
 	uint ageBits = uint(clamp(round(age), 0.0, 63.0));
 	// Six-bit octahedral normals free six payload bits for age. Store a finite
 	// float bit pattern with a fixed exponent so all 24 payload bits survive exactly.
 	return 0x40000000u | (sky << 23u) | (m << 18u) | (q.x << 12u) | (q.y << 6u) | ageBits;
+}
+
+uint srGiPackMeta(float M, vec3 hitNormal, float age) {
+	return srGiPackMetaWithFlags(M, hitNormal, age, false);
 }
 
 SrGiRes srGiResLoad(vec4 a, vec4 b) {
@@ -55,14 +63,16 @@ SrGiRes srGiResLoad(vec4 a, vec4 b) {
 	bool validMetadata = exponent == 128u || exponent == 129u;
 	uint meta = packedBits & 0x00FFFFFFu;
 	uint qx = (meta >> 12u) & 63u, qy = (meta >> 6u) & 63u;
+	uint sky = (meta >> 23u) & 1u;
+	bool nonReusable = sky != 0u && qx == SR_GI_NON_REUSABLE_Q && qy == SR_GI_NON_REUSABLE_Q;
 	vec3 n = vec3(0.0);
-	if ((meta & (1u << 23u)) == 0u) {
+	if (sky == 0u) {
 		vec2 oct = vec2(qx, qy) / 63.0 * 2.0 - 1.0;
 		n = vec3(oct, 1.0 - abs(oct.x) - abs(oct.y));
 		if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * mix(vec2(-1.0), vec2(1.0), greaterThanEqual(n.xy, vec2(0.0)));
 		n = normalize(n);
 	}
-	return SrGiRes(a.xyz, b.xyz, a.w, float((meta >> 18u) & 31u), n, validMetadata ? float(meta & 63u) : 63.0);
+	return SrGiRes(a.xyz, b.xyz, a.w, float((meta >> 18u) & 31u), n, validMetadata ? float(meta & 63u) : 63.0, nonReusable);
 }
 float srLum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 

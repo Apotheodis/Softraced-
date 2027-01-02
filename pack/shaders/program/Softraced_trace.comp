@@ -158,7 +158,8 @@ void main() {
 		#endif
 		#ifdef SR_RESTIR_GI
 			vec3 gHit, gLo, gHitNormal;
-			bool gSampleValid = srGISampleN(local, N, Ng, sky, float(SR_GI_DISTANCE), SR_LIGHT_SCALE, gHit, gLo, gHitNormal);
+			bool gWaterPath = false;
+			bool gSampleValid = srGISampleN(local, N, Ng, sky, float(SR_GI_DISTANCE), SR_LIGHT_SCALE, gHit, gLo, gHitNormal, gWaterPath);
 			gi = gLo;
 			// A zero-normal opaque t=0 self-hit is invalid; do not encode it as sky.
 			vec3 gRayOrigin = local + Ng * 0.02;
@@ -167,7 +168,7 @@ void main() {
 			float safeGcos = max(gcos, 1e-6);
 			float gInitialM = gSampleValid ? 1.0 : 0.0;
 			vec4 ga = vec4(gHit + vec3(srOrigin.xyz), gSampleValid ? 3.14159265 / safeGcos : 0.0);
-			vec4 gb = vec4(gLo, uintBitsToFloat(srGiPackMeta(gInitialM, gHitNormal, 0.0)));
+			vec4 gb = vec4(gLo, uintBitsToFloat(srGiPackMetaWithFlags(gInitialM, gHitNormal, 0.0, gWaterPath)));
 			if ((frameCounter & 1) == 0) { imageStore(sr_gres_image, srPA(px), ga); imageStore(sr_gres_image, srPA1(px), gb); }
 			else { imageStore(sr_gres_image, srPB(px), ga); imageStore(sr_gres_image, srPB1(px), gb); }
 		#else

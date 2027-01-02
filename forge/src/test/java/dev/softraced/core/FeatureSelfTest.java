@@ -12,6 +12,30 @@ import java.util.concurrent.TimeUnit;
 public final class FeatureSelfTest {
     static int fails;
     static void check(boolean c, String w) { if (!c) { fails++; System.out.println("FAIL: " + w); } else System.out.println("ok:   " + w); }
+
+    static void perFluidIorChecks() {
+        BlockPalette palette = new BlockPalette();
+        palette.setFluidRefractiveIndex(3, 1.5f);
+        check(palette.colorOpacity[15] == -1.5f, "per-fluid IOR encoded as negative palette alpha");
+        check(-palette.colorOpacity[15] == 1.5f, "per-fluid IOR decode round-trips");
+        palette.setFluidRefractiveIndex(3, 0.5f);
+        check(palette.colorOpacity[15] == -1.0f, "per-fluid IOR clamped to at least 1.0");
+    }
+
+    static void animatedLightChecks() {
+        SceneState scene = new SceneState();
+        SceneState.LightRec dim = new SceneState.LightRec(9L, 1.0f, 2.0f, 3.0f, 1.0f, 1.0f, 0.0f, 0.0f, 10.0f, false, true);
+        SceneState.LightRec bright = new SceneState.LightRec(9L, 1.0f, 2.0f, 3.0f, 1.0f, 1.0f, 0.0f, 0.0f, 20.0f, false, true);
+        int e0 = scene.lightEpoch;
+        scene.assign(List.of(dim));
+        int e1 = scene.lightEpoch;
+        scene.assign(List.of(bright));
+        int slot = scene.slotOfKey(9L);
+        check(slot >= SceneState.HANDHELD_SLOTS && scene.lightEpoch != e1, "animated light intensity change advances the light epoch");
+        check(scene.slots[slot] != null && scene.slots[slot].intensity() == 20.0f, "animated light keeps its slot and latest intensity");
+        scene.assign(List.of(dim));
+        check(scene.slots[slot] != null && scene.slots[slot].intensity() == 10.0f, "animated light can dim back into the same slot");
+    }
     static void putIntLe(byte[] data, int offset, int value) {
         data[offset] = (byte) value;
         data[offset + 1] = (byte) (value >>> 8);
@@ -71,7 +95,10 @@ public final class FeatureSelfTest {
     }
 
     public static void main(String[] a) throws Exception {
+        perFluidIorChecks();
+        animatedLightChecks();
         ShaderIntegrationContractReference.run();
+        MovingWorldReference.run();
         String modeSettings = Files.readString(Path.of("../pack/shaders/Settings.glsl"));
         check(modeSettings.contains("#define SR_LIGHTING_MODE 1")
                         && modeSettings.contains("#if SR_LIGHTING_MODE == 0")
@@ -482,6 +509,25 @@ public final class FeatureSelfTest {
                 && denseSelectionA.selected().stream().map(SceneState.LightRec::key).toList()
                     .equals(denseSelectionB.selected().stream().map(SceneState.LightRec::key).toList()),
             "dense 600-light scene remains capped and selects deterministically");
+        List<SceneState.LightRec> overfullModdedChunk = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            overfullModdedChunk.add(new SceneState.LightRec(5000 + i, 10 + (i % 4) * 0.25f, 70, 10 + (i / 4) * 0.25f,
+                    0.5f, 1.0f, 0.85f, 0.6f, 60f, false, true));
+        }
+        SceneState.LightRec nearbyModded = new SceneState.LightRec(5100, 1.5f, 70, 1.0f, 0.4f, 1.0f, 0.9f, 0.7f, 120f, false, true);
+        SceneState.LightRec brightModded = new SceneState.LightRec(5101, 14.0f, 70, 14.0f, 0.6f, 1.0f, 0.95f, 0.8f, 500f, false, true);
+        SceneState.LightRec cyanModded = new SceneState.LightRec(5102, 5.0f, 70, 4.0f, 0.5f, 0.0f, 0.9f, 1.0f, 180f, false, true);
+        overfullModdedChunk.add(nearbyModded);
+        overfullModdedChunk.add(brightModded);
+        overfullModdedChunk.add(cyanModded);
+        SrConfig moddedChunkCap = new SrConfig(); moddedChunkCap.maxLightsPerChunk = 16; moddedChunkCap.perfMode = SrConfig.PERF_OFF;
+        var moddedSel = LightSelector.selectDetailed(overfullModdedChunk, moddedChunkCap, 1.0, 70.0, 1.0);
+        var moddedKeys = moddedSel.selected().stream().map(SceneState.LightRec::key).toList();
+        check(moddedSel.selected().size() == 16 && moddedSel.perChunkDropped() == 7
+                && moddedKeys.contains(nearbyModded.key())
+                && moddedKeys.contains(brightModded.key())
+                && moddedKeys.contains(cyanModded.key()),
+            "overfull chunk keeps nearby, bright, and colored modded emitters ahead of dimmer background lights");
 
         // ---- stable slots ----
         SceneState sc = new SceneState();

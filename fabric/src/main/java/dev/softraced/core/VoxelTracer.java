@@ -115,14 +115,14 @@ public final class VoxelTracer {
      */
     /** Snell refraction; interface normal points back into the incident medium. Null means total internal reflection. */
     static float[] waterRefractDirection(double dx, double dy, double dz,
-                                         double nx, double ny, double nz, boolean enteringWater) {
+                                         double nx, double ny, double nz, boolean enteringWater, double waterIor) {
         double dl = Math.sqrt(dx * dx + dy * dy + dz * dz);
         double nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
         if (!(dl > 1e-12) || !(nl > 1e-12)) return null;
         dx /= dl; dy /= dl; dz /= dl;
         nx /= nl; ny /= nl; nz /= nl;
         double cosI = Math.max(0.0, Math.min(1.0, -(dx * nx + dy * ny + dz * nz)));
-        double eta = enteringWater ? 1.0 / 1.333 : 1.333;
+        double eta = enteringWater ? 1.0 / Math.max(waterIor, 1.0e-3) : Math.max(waterIor, 1.0e-3);
         double k = 1.0 - eta * eta * (1.0 - cosI * cosI);
         if (k < 0.0) return null;
         double scale = eta * cosI - Math.sqrt(Math.max(0.0, k));
@@ -133,21 +133,42 @@ public final class VoxelTracer {
         return rl > 1e-12 ? new float[]{(float)(rx / rl), (float)(ry / rl), (float)(rz / rl)} : null;
     }
 
-    static float waterInterfaceReflectance(double cosTheta, boolean enteringWater) {
+    /** Snell refraction with the global WATER_REFRACT_IOR / 1.333 fallback. */
+    static float[] waterRefractDirection(double dx, double dy, double dz,
+                                         double nx, double ny, double nz, boolean enteringWater) {
+        return waterRefractDirection(dx, dy, dz, nx, ny, nz, enteringWater, 1.333);
+    }
+
+    static float waterInterfaceReflectance(double cosTheta, boolean enteringWater, double waterIor) {
         double cosI = Math.max(0.0, Math.min(1.0, cosTheta));
-        double n1 = enteringWater ? 1.0 : 1.333;
-        double n2 = enteringWater ? 1.333 : 1.0;
+        double n1 = enteringWater ? 1.0 : Math.max(waterIor, 1.0e-3);
+        double n2 = enteringWater ? Math.max(waterIor, 1.0e-3) : 1.0;
         double eta = n1 / n2;
         double sinT2 = eta * eta * Math.max(0.0, 1.0 - cosI * cosI);
-        if (sinT2 >= 1.0) return 1f; // total internal reflection (water -> air)
+        if (sinT2 >= 1.0) return 1f; // total internal reflection
         double cosT = Math.sqrt(Math.max(0.0, 1.0 - sinT2));
         double rs = (n1 * cosI - n2 * cosT) / (n1 * cosI + n2 * cosT);
         double rp = (n2 * cosI - n1 * cosT) / (n2 * cosI + n1 * cosT);
         return (float) (0.5 * (rs * rs + rp * rp));
     }
 
+    static float waterInterfaceReflectance(double cosTheta, boolean enteringWater) {
+        return waterInterfaceReflectance(cosTheta, enteringWater, 1.333);
+    }
+
+    private static float waterInterfaceTransmission(double cosTheta, boolean enteringWater, double waterIor) {
+        return 1f - waterInterfaceReflectance(cosTheta, enteringWater, waterIor);
+    }
+
     private static float waterInterfaceTransmission(double cosTheta, boolean enteringWater) {
-        return 1f - waterInterfaceReflectance(cosTheta, enteringWater);
+        return waterInterfaceTransmission(cosTheta, enteringWater, 1.333);
+    }
+
+    /** Decodes per-fluid IOR from palette alpha: negative magnitude = IOR override, -1 = global fallback. */
+    static double waterIorFromPalette(float[] palette, int id) {
+        float a = palette[id * 4 + 3];
+        if (a < -1.0f) return -a;
+        return 1.333;
     }
 
     public static final int TRANSPARENCY_OPAQUE = 0;
@@ -199,6 +220,7 @@ public final class VoxelTracer {
         boolean startsOnFluidSurface = sourceWater && Math.abs(ay - sourceSurfaceY) <= eps;
         boolean insideWater = sourceWater && (ay < sourceSurfaceY - eps
                 || (startsOnFluidSurface && sourceRaySurfaceDelta > 0.0));
+        int insideWaterId = insideWater ? sourceId : 0;
         double entryCosTheta = 1.0;
         while (t < len) {
             double nextT = Math.min(tmx, Math.min(tmy, tmz));
@@ -223,10 +245,13 @@ public final class VoxelTracer {
                         ? FluidSurface.incidenceCosine(fluidCorners,
                                 ax + dx * surfaceT - x, az + dz * surfaceT - z, dx, dy, dz)
                         : entryCosTheta;
-                float interfaceTransmission = waterInterfaceTransmission(interfaceCosTheta, !insideWater);
+                boolean entering = !insideWater;
+                double waterIor = waterIorFromPalette(palette, entering ? id : insideWaterId);
+                float interfaceTransmission = waterInterfaceTransmission(interfaceCosTheta, entering, waterIor);
                 out[0] *= interfaceTransmission;
                 out[1] *= interfaceTransmission;
                 out[2] *= interfaceTransmission;
+                if (entering) insideWaterId = id;
                 insideWater = waterStart;
             }
             if (waterStart || waterEnd) {
@@ -247,10 +272,12 @@ public final class VoxelTracer {
                         ? FluidSurface.incidenceCosine(fluidCorners, ax + dx * surfaceT - x,
                                 az + dz * surfaceT - z, dx, dy, dz)
                         : entryCosTheta;
-                float interfaceTransmission = waterInterfaceTransmission(interfaceCosTheta, !waterStart);
+                double waterIor = waterIorFromPalette(palette, id);
+                float interfaceTransmission = waterInterfaceTransmission(interfaceCosTheta, !waterStart, waterIor);
                 out[0] *= interfaceTransmission;
                 out[1] *= interfaceTransmission;
                 out[2] *= interfaceTransmission;
+                if (waterEnd) insideWaterId = id;
                 insideWater = waterEnd;
             } else if (!waterVoxel && !ends) {
                 if (k == VoxelGrid.OPAQUE) { out[0] = out[1] = out[2] = 0f; return; }

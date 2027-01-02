@@ -28,7 +28,7 @@ The settings are connected to the actual compute shader sampling radii and expos
 ### Voxel world-space reflections
 
 - [x] Add an enabled-by-default switch that traces reflective materials against Softraced's uploaded voxel grid in the Overworld, Nether, and End. A voxel hit uses Softraced's material, emission, sunlight, sky, and translucent-throughput shading; Nether hits receive Nether fog. The reflection path disables diffuse-GI block-light sampling and optional sky-visibility marches so a glossy pixel does not recursively multiply the GI ray budget. A miss or inactive mod falls back to each dimension's existing screen-space and sky reflection paths.
-- [x] Keep the reflection ray bounded with `SR_REFLECTION_DISTANCE` (96 blocks by default) and use no extra image binding, preserving the existing Iris/Oculus 16-image ceiling.
+- [x] Keep the reflection ray bounded with `SR_REFLECTION_DISTANCE` (96 blocks by default) and add `SR_REFLECTION_QUALITY` (Fast: roughness `<= 0.35`, `<= 32` blocks; Balanced: roughness `<= 0.60`, `<= 64` blocks; High, default: full range and roughness) and `SR_WATER_WORLD_REFLECTIONS` (enabled by default for above-water water, stained glass, ice, and Distant Horizons water) with no extra image binding, preserving the existing Iris/Oculus 16-image ceiling.
 - [ ] Validate reflection brightness, roughness noise, water appearance, and frame cost on supported physical GPUs and renderer backends.
 
 ### Water transport setting parity

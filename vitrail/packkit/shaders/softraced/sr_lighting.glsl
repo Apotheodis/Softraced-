@@ -366,7 +366,8 @@ vec3 srShadeHit(SrHit h, vec3 hitPos, SrSky sky, float lightScale) {
 // Trace a refracted water path with bounded interface crossings. At every
 // interface, split energy using exact Fresnel; the transmitted branch follows
 // Snell's law while the reflected branch is traced once to opaque geometry/sky.
-vec3 srWaterRefractedPathRadiance(vec3 pos, vec3 dir, vec3 Ng, SrSky sky, float maxDist, float lightScale) {
+vec3 srWaterRefractedPathRadianceImpl(vec3 pos, vec3 dir, vec3 Ng, SrSky sky, float maxDist, float lightScale,
+        bool hasFirstHit, SrWaterInterfaceHit firstHit) {
     vec3 current = pos + Ng * 0.02;
     vec3 rayDir = normalize(dir);
     vec3 throughput = vec3(1.0);
@@ -374,7 +375,8 @@ vec3 srWaterRefractedPathRadiance(vec3 pos, vec3 dir, vec3 Ng, SrSky sky, float 
     float remaining = maxDist;
 
     for (int interfaceIndex = 0; interfaceIndex < 4; interfaceIndex++) {
-        SrWaterInterfaceHit waterHit = srTraceWaterInterface(current, rayDir, remaining);
+        SrWaterInterfaceHit waterHit = (interfaceIndex == 0 && hasFirstHit)
+            ? firstHit : srTraceWaterInterface(current, rayDir, remaining);
         if (!waterHit.hit) {
             SrHit finalHit = srTrace(current, rayDir, remaining);
             vec3 endPos = finalHit.hit ? current + rayDir * finalHit.t : current + rayDir * remaining;
@@ -390,7 +392,7 @@ vec3 srWaterRefractedPathRadiance(vec3 pos, vec3 dir, vec3 Ng, SrSky sky, float 
         vec3 incidentEnd = waterHit.position + waterHit.normal * 0.01;
         vec3 segmentT = srTransmittance(current, incidentEnd);
         float cosTheta = clamp(-dot(rayDir, waterHit.normal), 0.0, 1.0);
-        float F = srWaterInterfaceReflectance(cosTheta, waterHit.enteringWater);
+        float F = srWaterInterfaceReflectance(cosTheta, waterHit.enteringWater, waterHit.blockId);
 
         float reflectedMaxDist = max(0.0, remaining - waterHit.t);
         if (F > 0.0 && reflectedMaxDist > 1e-4) {
@@ -409,7 +411,7 @@ vec3 srWaterRefractedPathRadiance(vec3 pos, vec3 dir, vec3 Ng, SrSky sky, float 
 
         float T = 1.0 - F;
         if (T <= 1e-6) return radiance; // total internal reflection: no transmitted branch
-        float waterIor = srWaterRefractiveIndex();
+        float waterIor = srWaterRefractiveIndex(waterHit.blockId);
         float eta = waterHit.enteringWater ? (1.0 / waterIor) : waterIor;
         vec3 transmittedDir = refract(rayDir, waterHit.normal, eta);
         if (dot(transmittedDir, transmittedDir) < 1e-10) return radiance;
@@ -430,6 +432,17 @@ vec3 srWaterRefractedPathRadiance(vec3 pos, vec3 dir, vec3 Ng, SrSky sky, float 
         ? (any(notEqual(cappedHit.normal, ivec3(0))) ? srShadeHit(cappedHit, cappedEnd, sky, lightScale) : vec3(0.0))
         : srSkyAt(rayDir, sky);
     return radiance + throughput * cappedT * cappedL;
+}
+
+vec3 srWaterRefractedPathRadiance(vec3 pos, vec3 dir, vec3 Ng, SrSky sky, float maxDist, float lightScale) {
+    SrWaterInterfaceHit firstHit;
+    firstHit.hit = false; firstHit.enteringWater = false; firstHit.position = vec3(0.0); firstHit.normal = vec3(0.0); firstHit.t = 0.0;
+    return srWaterRefractedPathRadianceImpl(pos, dir, Ng, sky, maxDist, lightScale, false, firstHit);
+}
+
+vec3 srWaterRefractedPathRadianceFromFirst(vec3 pos, vec3 dir, vec3 Ng, SrSky sky, float maxDist, float lightScale,
+        SrWaterInterfaceHit firstHit) {
+    return srWaterRefractedPathRadianceImpl(pos, dir, Ng, sky, maxDist, lightScale, true, firstHit);
 }
 
 // Sample the geometric hemisphere with a known cosine PDF. Mirroring directions
@@ -475,10 +488,29 @@ vec3 srGIExtraBounces(SrHit h, vec3 hitPos, SrSky sky, float maxDist, float ligh
 // GI sample for ReSTIR GI: one cosine-weighted path segment, returns the hit point and the outgoing radiance there.
 // N = (normal-mapped) shading normal for the cosine weighting, Ng = geometric normal for the ray origin / horizon clamp.
 // A sky miss returns a far-away hit point (1e4 blocks) and the sky radiance.
-bool srGISampleN(vec3 pos, vec3 N, vec3 Ng, SrSky sky, float maxDist, float lightScale, out vec3 hitPos, out vec3 Lo, out vec3 hitNormal) {
+// waterPath marks a receiver-dependent water endpoint that is traced for the current
+// receiver but excluded from cross-receiver reservoir reuse.
+bool srGISampleN(vec3 pos, vec3 N, vec3 Ng, SrSky sky, float maxDist, float lightScale,
+		out vec3 hitPos, out vec3 Lo, out vec3 hitNormal, out bool waterPath) {
 	vec3 dir = srGIDir(N, Ng);
 	vec3 o = pos + Ng * 0.02;
+	waterPath = false;
+#if SR_WATER_REFLECTION_GI
+	SrTraceWaterHit trace = srTraceWaterOrOpaque(o, dir, maxDist);
+	if (trace.waterHit) {
+		waterPath = true;
+		// Non-reusable water samples only recover the ray direction from hitPos; match
+		// the sky-miss distance so near-zero water hits cannot produce NaN or bias cos.
+		hitPos = o + dir * 1.0e4;
+		hitNormal = vec3(0.0);
+		Lo = srWaterRefractedPathRadianceFromFirst(pos, dir, Ng, sky, maxDist, lightScale, trace.water);
+		return true;
+	}
+	SrHit h;
+	h.hit = trace.hit; h.voxel = trace.voxel; h.normal = trace.normal; h.t = trace.t;
+#else
 	SrHit h = srTrace(o, dir, maxDist);
+#endif
 	if (!h.hit) {
 		hitPos = o + dir * 1.0e4;
 		Lo = srSkyAt(dir, sky);
@@ -503,8 +535,8 @@ bool srGISampleN(vec3 pos, vec3 N, vec3 Ng, SrSky sky, float maxDist, float ligh
 	return true;
 }
 void srGISample(vec3 pos, vec3 N, SrSky sky, float maxDist, float lightScale, out vec3 hitPos, out vec3 Lo) {
-	vec3 hitNormal;
-	srGISampleN(pos, N, N, sky, maxDist, lightScale, hitPos, Lo, hitNormal);
+	vec3 hitNormal; bool waterPath;
+	srGISampleN(pos, N, N, sky, maxDist, lightScale, hitPos, Lo, hitNormal, waterPath);
 }
 
 // One cosine-weighted path segment: returns incoming radiance estimate at (pos, N).

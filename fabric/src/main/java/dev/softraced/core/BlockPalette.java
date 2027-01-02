@@ -39,6 +39,13 @@ public final class BlockPalette {
         for (int f : new int[]{0, 1, 4, 5}) setFace(id, f, side[0], side[1], side[2]);
     }
     public void setRoughness(int id, float v) { if (id >= 0 && id < SrLayout.MAX_PALETTE) { roughness[id] = v; paletteVersion++; } }
+
+    /** Per-fluid refractive index override encoded as a negative alpha magnitude; -1 keeps the shaderpack WATER_REFRACT_IOR fallback. */
+    public void setFluidRefractiveIndex(int id, float ior) {
+        if (id < 0 || id >= SrLayout.MAX_PALETTE) return;
+        colorOpacity[id * 4 + 3] = -Math.max(1.0f, ior);
+        paletteVersion++;
+    }
     public void setMaterial(int id, float rough, float metal) {
         if (id < 0 || id >= SrLayout.MAX_PALETTE) return;
         roughness[id] = Math.max(0f, Math.min(0.999f, rough)); metallic[id] = Math.max(0f, Math.min(1f, metal)); paletteVersion++;

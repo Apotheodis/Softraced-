@@ -66,8 +66,8 @@ vec4 CalculateSpecularReflections(/*inout vec3 color, */in vec3 normal, in vec3 
 		sky.sunDir = normalize(worldSunVector);
 		sky.sunRadiance = vec3(0.0);
 		sky.skyRadiance = vec3(0.0);
-		worldHit = srTraceWorldReflection(localSurfacePos, mat3(gbufferModelViewInverse) * rayDir,
-										  worldNormal, sky, reflection, rDist);
+		worldHit = srTraceWorldReflectionForRoughness(localSurfacePos, mat3(gbufferModelViewInverse) * rayDir,
+													  worldNormal, material.roughness, sky, reflection, rDist);
 		hit = worldHit;
 	#endif
 	if (!worldHit) {

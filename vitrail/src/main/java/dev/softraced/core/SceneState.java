@@ -7,16 +7,17 @@ import java.util.Collection;
  * which the ReSTIR pass relies on to reuse reservoirs between frames. Unused slots have intensity 0.
  */
 public final class SceneState {
-    /** key: stable identity (block position or handheld marker). Positions are world coordinates. */
-    public record LightRec(long key, float x, float y, float z, float radius, float r, float g, float b,
+    /** key: stable identity (block position or handheld marker); world-space positions stay double until GPU packing. */
+    public record LightRec(long key, double x, double y, double z, float radius, float r, float g, float b,
                            float intensity, boolean handheld, boolean traced) {}
 
     public int originX, originY, originZ;            // window origin the uploaded voxel data belongs to
-    public float eyeX, eyeY, eyeZ;
+    public double eyeX, eyeY, eyeZ;
     /** False while a GUI screen is open; tells the shader to skip Softraced compute work. */
     public volatile boolean enabled = true;
     public int frame;
     public int lightEpoch = 1;
+    public boolean giHistoryReset;
     public final LightRec[] slots = new LightRec[SrLayout.MAX_LIGHTS];
     public int slotCount;                            // highest used slot + 1
 
@@ -64,6 +65,15 @@ public final class SceneState {
         if (changed) advanceLightEpoch();
         recount();
     }
+
+    /** Forces direct-light reservoirs to discard history on the next uploaded frame. */
+    public void invalidateLightEpoch() { advanceLightEpoch(); }
+
+    /** Requests that ReSTIR GI temporal history be discarded on the next uploaded frame. */
+    public void invalidateGiHistory() { giHistoryReset = true; }
+
+    /** Consumes the one-frame GI history reset flag after the scene SSBO has been uploaded. */
+    public boolean consumeGiHistoryReset() { boolean f = giHistoryReset; giHistoryReset = false; return f; }
 
     private void advanceLightEpoch() {
         lightEpoch = (lightEpoch + 1) & 0x7FFF;
