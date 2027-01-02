@@ -8,6 +8,7 @@ This audit separates low-risk allocation and invalidation fixes from changes tha
 - **Shape deduplication:** shape masks use compact content-addressed keys. The key stores a cached array hash and compares the full mask, so collisions cannot merge different shapes. This avoids constructing a large `Arrays.toString` representation for every registration.
 - **Window-shift scratch reuse:** the sparse voxel grid retains its previous-index, shifted-index, used-slot, and retained-slot scratch arrays. Whole-brick origin shifts no longer allocate those arrays on every movement.
 - **Tint upload invalidation:** biome tint mutations now go through `BlockPalette.applyTint`, incrementing palette and face-colour versions. Incremental uploads therefore observe changes to both SSBO payloads.
+- **Parallel voxel snapshot scans:** distinct aligned 8×8 columns are preclassified on the coordinator and then scanned concurrently in cache-local y/z/x order. Workers own their column bricks and collect local dirty metadata; brick allocation/recycling stays synchronized, and versions/light records merge after join. Overlapping or unaligned batches use the serial path.
 
 ## Preserved constraints
 
@@ -24,4 +25,4 @@ This audit separates low-risk allocation and invalidation fixes from changes tha
 
 ## Validation
 
-CI covers shader compilation, offline CPU/packed-buffer parity tests, and the supported loader build profiles. CI does not certify runtime rendering, mobile GPU performance, thermal behavior, or driver-specific synchronization.
+CI covers shader compilation, offline CPU/packed-buffer parity tests, and the supported loader build profiles. The parallel scan has been compile-checked across all four loader cores, but no in-game CPU speedup has been measured. CI does not certify runtime rendering, mobile GPU performance, thermal behavior, or driver-specific synchronization.

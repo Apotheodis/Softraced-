@@ -21,7 +21,7 @@ import java.util.Map;
  *
  * <ul>
  *   <li>restirPreset 0 (LOW): {@code SR_LIGHTING_MODE=1} (BASIC), {@code SR_LIGHTING_SCALE=<scale>}; SR_RESTIR_PRESET untouched.</li>
- *   <li>restirPreset 1 (MEDIUM): {@code SR_LIGHTING_MODE=2}, {@code SR_RESTIR_PRESET=1}, {@code SR_LIGHTING_SCALE=<scale>}.</li>
+ *   <li>restirPreset 1 (MEDIUM): {@code SR_LIGHTING_MODE=2}, {@code SR_RESTIR_PRESET=0} (shader-pack Custom / balanced defaults), {@code SR_LIGHTING_SCALE=<scale>}.</li>
  *   <li>restirPreset 2 (HIGH): {@code SR_LIGHTING_MODE=2}, {@code SR_RESTIR_PRESET=2}, {@code SR_LIGHTING_SCALE=<scale>}.</li>
  * </ul>
  */
@@ -40,7 +40,7 @@ public final class ShaderOptionSync {
         int scale = lightingScale <= 62 ? 50 : lightingScale <= 87 ? 75 : 100;
         Map<String, String> m = new LinkedHashMap<>();
         m.put(LIGHTING_MODE, rp == 0 ? "1" : "2");
-        if (rp != 0) m.put(RESTIR_PRESET, Integer.toString(rp));
+        if (rp != 0) m.put(RESTIR_PRESET, rp == 1 ? "0" : "2");
         m.put(LIGHTING_SCALE, Integer.toString(scale));
         return m;
     }

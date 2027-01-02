@@ -61,7 +61,7 @@
   "softraced.config.option.textureColors": "Texture colours / PBR",
   "softraced.config.tooltip.textureColors": "Per-face colours and LabPBR data from the active resource pack.",
   "softraced.config.option.workerThreads": "CPU worker thread cap",
-  "softraced.config.tooltip.workerThreads": "Maximum CPU preparation workers. Auto uses cores - 2 (1..4). Mobile safe mode caps this at 1.",
+  "softraced.config.tooltip.workerThreads": "Maximum CPU preparation workers. Auto: 1 on 1–4 cores, 2 on 5–6, 3 on 7–8, and 4 on 9+. Mobile safe mode caps this at 1.",
   "softraced.config.option.uploadIntervalTicks": "SSBO upload interval",
   "softraced.config.tooltip.uploadIntervalTicks": "Minimum ticks between voxel buffer uploads. Auto follows the CPU update budget.",
   "softraced.config.option.ssboUploadBudgetKiB": "SSBO upload budget (KiB)",

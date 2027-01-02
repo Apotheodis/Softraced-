@@ -155,11 +155,16 @@ public final class ColumnSnapshot implements WorldView {
     @Override public int maxYExclusive() { return maxYExclusive; }
 
     @Override public Object stateAt(int x, int y, int z) {
-        int y0 = captureOriginY;
-        int ix = x - startX, iz = z - startZ, iy = y - y0;
+        int id = stateIndexAt(x, y, z);
+        return id < 0 ? AIR_TOKEN : tokens[id];
+    }
+
+    /** Dense state id at a coordinate, or -1 for the out-of-snapshot air handle. */
+    int stateIndexAt(int x, int y, int z) {
+        int ix = x - startX, iz = z - startZ, iy = y - captureOriginY;
         if (ix < 0 || ix >= width || iz < 0 || iz >= width || iy < 0
-                || iy >= stateIds.length / (width * width)) return AIR_TOKEN;
-        return tokens[stateIds[(iy * width + iz) * width + ix]];
+                || iy >= stateIds.length / (width * width)) return -1;
+        return stateIds[(iy * width + iz) * width + ix];
     }
 
     /** Dense index of a handle returned by {@link #stateAt}; -1 for the out-of-snapshot air handle. */
@@ -175,6 +180,10 @@ public final class ColumnSnapshot implements WorldView {
         if (!(state instanceof StateToken token) || token.id < 0 || token.id >= states.length)
             return AIR_DATA;
         return states[token.id];
+    }
+
+    BlockData describeIndex(int id) {
+        return id < 0 || id >= states.length ? AIR_DATA : states[id];
     }
 
     @Override public float fluidHeightAt(int x, int y, int z) {

@@ -25,6 +25,17 @@ The shader-pack settings now expose:
 
 The settings are connected to the actual compute shader sampling radii and exposed in the shader options menu.
 
+### Voxel world-space reflections
+
+- [x] Add an enabled-by-default switch that traces reflective materials against Softraced's uploaded voxel grid in the Overworld, Nether, and End. A voxel hit uses Softraced's material, emission, sunlight, sky, and translucent-throughput shading; Nether hits receive Nether fog. The reflection path disables diffuse-GI block-light sampling and optional sky-visibility marches so a glossy pixel does not recursively multiply the GI ray budget. A miss or inactive mod falls back to each dimension's existing screen-space and sky reflection paths.
+- [x] Keep the reflection ray bounded with `SR_REFLECTION_DISTANCE` (96 blocks by default) and use no extra image binding, preserving the existing Iris/Oculus 16-image ceiling.
+- [ ] Validate reflection brightness, roughness noise, water appearance, and frame cost on supported physical GPUs and renderer backends.
+
+### Water transport setting parity
+
+- [x] Use the shaderpack's `WATER_REFRACT_IOR` setting for voxel water-interface Fresnel reflectance and Snell refraction. Integrations without the setting keep the previous 1.333 fallback.
+- [ ] Validate water appearance and reflection/refraction balance on supported physical GPUs. Receiver-specific water endpoints remain out of reusable ReSTIR payloads until a receiver-independent estimator is available.
+
 ## ReSTIR GI estimator correctness pass
 
 The ReSTIR GI implementation was corrected to remove several sources of systematic energy bias:
@@ -59,7 +70,7 @@ These changes address identified estimator errors, but they do not make Softrace
 - [x] Add CPU reference tests for direct-reservoir age boundaries (31 reusable → 32, 32 expired), selected-sample age propagation, spatial expiry, camera cuts, invalid reprojection, depth/normal/material disocclusion, and spatial/disocclusion radius boundaries; shader validation asserts that the GLSL passes retain the corresponding guards. Live GPU/runtime behavior remains unverified.
 - [ ] Benchmark all controls on low-, mid-, and high-end GPUs before changing defaults.
 
-- [ ] Validate sequential ReSTIR Direct spatial reuse: `SR_RESTIR_SPATIAL_ROUNDS` exposes 1–3 ordered rounds (mobile default 1); each round consumes the preceding round's reservoir through a separate intermediate `rgba32f` image, caps the current and incoming represented counts proportionally to preserve `W`, preserves selected reservoir age, and performs wide disocclusion repair only once. The Photonics-level quality configuration is 32 candidates, 3 rounds, 5 neighbors per round, a 10-pixel radius, 32-frame history, and 5 SVGF iterations; it remains opt-in pending shader CI and device profiling. Multi-round mode allocates one extra full-resolution `rgba32f` image (31.6 MiB at 1080p).
+- [x] Implement sequential ReSTIR Direct spatial reuse: `SR_RESTIR_SPATIAL_ROUNDS` exposes 1–3 ordered rounds (mobile preset uses 1); each round consumes the preceding round's reservoir through a separate intermediate `rgba32f` image, caps represented counts proportionally to preserve `W`, preserves selected reservoir age, and performs wide disocclusion repair once. The Photonics-level quality preset is 32 candidates, 3 rounds, 5 neighbors per round, a 10-pixel radius, 32-frame history, and 5 SVGF passes. The preset remains opt-in because it increases GPU work and is not yet profiled on target devices. Multi-round mode allocates one extra full-resolution `rgba32f` image (31.6 MiB at 1080p).
 
 ### 3D model discovery
 - [x] Discover MagicaVoxel assets in the active shader pack at `shaders/softraced_models/<namespace>/<block>.vox` for both folder and ZIP packs.
@@ -84,4 +95,4 @@ These changes address identified estimator errors, but they do not make Softrace
 
 ## Validation policy
 
-CI shader compilation and loader self-tests are necessary but not sufficient. In-game validation is still required for transparency appearance, handheld glint, resource-pack model reloads, dense light scenes, and renderer-specific shader integration. MobileGL/MobileGlues and Vulkan require their own runtime test matrix.
+CI shader compilation and loader self-tests are necessary but not sufficient. In-game validation is still required for voxel-reflection quality and cost, transparency appearance, handheld glint, resource-pack model reloads, dense light scenes, and renderer-specific shader integration. MobileGL/MobileGlues and Vulkan require their own runtime test matrix.

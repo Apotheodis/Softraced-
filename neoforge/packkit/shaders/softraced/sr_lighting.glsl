@@ -409,7 +409,8 @@ vec3 srWaterRefractedPathRadiance(vec3 pos, vec3 dir, vec3 Ng, SrSky sky, float 
 
         float T = 1.0 - F;
         if (T <= 1e-6) return radiance; // total internal reflection: no transmitted branch
-        float eta = waterHit.enteringWater ? (1.0 / 1.333) : 1.333;
+        float waterIor = srWaterRefractiveIndex();
+        float eta = waterHit.enteringWater ? (1.0 / waterIor) : waterIor;
         vec3 transmittedDir = refract(rayDir, waterHit.normal, eta);
         if (dot(transmittedDir, transmittedDir) < 1e-10) return radiance;
 

@@ -26,6 +26,7 @@ public final class SrEngine {
     private final IdentityHashMap<BlockData, Info> snapshotInfoCache = new IdentityHashMap<>();
     private final IdentityHashMap<BlockData, GeometryInput> preparedGeometryCache = new IdentityHashMap<>();
     private long geometryPreparationTaskCount;
+    private long parallelSnapshotScanTaskCount;
     private final ArrayDeque<ColumnSnapshot> pendingSnapshots = new ArrayDeque<>();
     private final ArrayDeque<PendingCapture> pendingCaptures = new ArrayDeque<>();
     // Timestamp of the oldest snapshot in the current pending batch and last completed batch.
@@ -68,6 +69,14 @@ public final class SrEngine {
     private record Info(int id, int kind, SceneState.LightRec lightTemplate, int overflow, int[] spills) {
         Info(int id, int kind, SceneState.LightRec l) { this(id, kind, l, 0, null); }
         Info(int id, int kind, SceneState.LightRec l, int overflow) { this(id, kind, l, overflow, null); }
+    }
+    private static final class ParallelScanResult {
+        final VoxelGrid.ParallelMutation mutation = new VoxelGrid.ParallelMutation();
+        final List<Long> removeLights = new ArrayList<>();
+        final List<SceneState.LightRec> addLights = new ArrayList<>();
+        long columnKey, elapsedNanos, scannedBlocks;
+        int lightMin = Integer.MAX_VALUE, lightMax = Integer.MIN_VALUE;
+        RuntimeException failure;
     }
     /** Multi-block models: spills = {dx, dy, dz, shapeId, ...} for the cells of the model beyond the placed block (offsets 0..1 towards +X/+Y/+Z). */
     private int bigModels;
@@ -544,23 +553,18 @@ public final class SrEngine {
         int staleMax = !aligned ? Integer.MAX_VALUE : known == null ? Integer.MIN_VALUE : known[1];
         int lightMin = Integer.MAX_VALUE, lightMax = Integer.MIN_VALUE;
         ColumnSnapshot snapshot = world instanceof ColumnSnapshot s ? s : null;
-        Info[] memo = snapshot == null ? null : new Info[snapshot.uniqueStateCount() + 1];
-        // Sky fast path: an air layer over an empty brick changes nothing, unless a light or model spill could be there.
-        boolean canSkipAir = snapshot != null && bigModels == 0;
+        if (snapshot != null) {
+            Info[] memo = new Info[snapshot.uniqueStateCount() + 1]; // index 0 is out-of-snapshot air
+            scanSnapshot(snapshot, bx, bz, top, staleMin, staleMax, memo, null, null);
+            scanBlocksThisTick += (long) (top - grid.originY()) * 64L;
+            scanColumnNanosThisTick += System.nanoTime() - columnStarted;
+            return;
+        }
         for (int x = bx; x < bx + 8; x++) for (int z = bz; z < bz + 8; z++) {
             int prevOver = 0;                                                   // tall outline (fence/wall) spilling into this cell from below
             for (int y = grid.originY(); y < top; y++) {
-                if (canSkipAir && prevOver == 0 && ((y - grid.originY()) & 7) == 0 && snapshot.isAirLayer(y)
-                        && (y > staleMax || y + 7 < staleMin)
-                        && grid.contains(x, y, z) && grid.isBrickEmptyAt(x, y, z)) { y += 7; continue; }
                 Object state = world.stateAt(x, y, z);
-                Info info;
-                if (memo == null) info = info(world, state);
-                else {
-                    int slot = ColumnSnapshot.indexOf(state) + 1;
-                    info = memo[slot];
-                    if (info == null) memo[slot] = info = info(world, state);
-                }
+                Info info = info(world, state);
                 int spill = 0;
                 if (bigModels > 0 && info.kind() == VoxelGrid.AIR) spill = spillInto(world, x, y, z);   // part of a multi-block model whose origin is a neighbour
                 if (prevOver != 0 && info.kind() == VoxelGrid.AIR) grid.setKind(x, y, z, prevOver, VoxelGrid.PARTIAL);
@@ -589,6 +593,80 @@ public final class SrEngine {
         scanColumnNanosThisTick += System.nanoTime() - columnStarted;
     }
 
+    /** Cache-local scan order for immutable snapshots: x is the dense state-array stride. */
+    private void scanSnapshot(ColumnSnapshot snapshot, int bx, int bz, int top, int staleMin, int staleMax,
+                              Info[] memo, VoxelGrid.ParallelMutation mutation, ParallelScanResult deferred) {
+        boolean canSkipAir = bigModels == 0;
+        int[] prevOver = new int[64];
+        int[] skipThroughY = new int[64];
+        Arrays.fill(skipThroughY, Integer.MIN_VALUE);
+        int lightMin = Integer.MAX_VALUE, lightMax = Integer.MIN_VALUE;
+        long columnKey = columnKey(bx, bz);
+        if (deferred != null) deferred.columnKey = columnKey;
+        for (int y = grid.originY(); y < top; y++) {
+            for (int z = bz; z < bz + 8; z++) for (int x = bx; x < bx + 8; x++) {
+                int ci = ((x - bx) << 3) | (z - bz);
+                if (y <= skipThroughY[ci]) continue;
+                if (canSkipAir && prevOver[ci] == 0 && ((y - grid.originY()) & 7) == 0
+                        && snapshot.isAirLayer(y) && (y > staleMax || y + 7 < staleMin)
+                        && grid.contains(x, y, z) && grid.isBrickEmptyAt(x, y, z)) {
+                    skipThroughY[ci] = Math.min(top - 1, y + 7);
+                    continue;
+                }
+
+                int stateId = snapshot.stateIndexAt(x, y, z);
+                int memoIndex = stateId + 1;
+                Info info = memo[memoIndex];
+                if (info == null) memo[memoIndex] = info = infoForData(snapshot.describeIndex(stateId));
+                int spill = 0;
+                if (bigModels > 0 && info.kind() == VoxelGrid.AIR)
+                    spill = spillInto(snapshot, x, y, z, memo);
+                if (prevOver[ci] != 0 && info.kind() == VoxelGrid.AIR) {
+                    if (mutation == null) grid.setKind(x, y, z, prevOver[ci], VoxelGrid.PARTIAL);
+                    else grid.setKindParallel(mutation, x, y, z, prevOver[ci], VoxelGrid.PARTIAL);
+                } else if (spill != 0) {
+                    if (mutation == null) grid.setKind(x, y, z, spill, VoxelGrid.PARTIAL);
+                    else grid.setKindParallel(mutation, x, y, z, spill, VoxelGrid.PARTIAL);
+                } else if (info.kind() == VoxelGrid.TRANSLUCENT && info.id() > 0
+                        && palette.colorOpacity[info.id() * 4 + 3] < 0f) {
+                    float height = snapshot.fluidHeightAt(x, y, z);
+                    if (mutation == null) grid.setFluid(x, y, z, info.id(), height);
+                    else grid.setFluidParallel(mutation, x, y, z, info.id(), height);
+                } else {
+                    if (mutation == null) grid.setKind(x, y, z, info.id(), info.kind());
+                    else grid.setKindParallel(mutation, x, y, z, info.id(), info.kind());
+                }
+                prevOver[ci] = info.overflow();
+                long key = (((long) x & 0x3FFFFFF) << 38) | (((long) z & 0x3FFFFFF) << 12)
+                        | ((long) (y - grid.originY()) & 0xFFF);
+                if (info.lightTemplate() != null) {
+                    var t = info.lightTemplate();
+                    lightMin = Math.min(lightMin, y); lightMax = Math.max(lightMax, y);
+                    SceneState.LightRec light = new SceneState.LightRec(key, x + 0.5f, y + 0.5f, z + 0.5f,
+                            t.radius(), t.r(), t.g(), t.b(), t.intensity(), false, t.traced());
+                    if (deferred == null) worldLights.put(key, light); else deferred.addLights.add(light);
+                } else if (y >= staleMin && y <= staleMax) {
+                    if (deferred == null) worldLights.remove(key);
+                    else if (worldLights.containsKey(key)) deferred.removeLights.add(key);
+                }
+            }
+        }
+        if (deferred == null) {
+            if (((bx | bz) & 7) == 0) {
+                if (lightMin <= lightMax) litColumns.put(columnKey, new int[]{lightMin, lightMax});
+                else litColumns.remove(columnKey);
+            } else if (lightMin <= lightMax) {
+                for (int cx = bx >> 3; cx <= (bx + 7) >> 3; cx++) for (int cz = bz >> 3; cz <= (bz + 7) >> 3; cz++)
+                    litColumns.merge(columnKey(cx << 3, cz << 3), new int[]{lightMin, lightMax},
+                            (a, b) -> new int[]{Math.min(a[0], b[0]), Math.max(a[1], b[1])});
+            }
+        } else {
+            deferred.lightMin = lightMin;
+            deferred.lightMax = lightMax;
+            deferred.scannedBlocks = (long) (top - grid.originY()) * 64L;
+        }
+    }
+
     private static long columnKey(int bx, int bz) { return ((long) (bx >> 3) << 32) | ((bz >> 3) & 0xFFFFFFFFL); }
 
     /** Shape id a multi-block model placed at (x-dx, y-dy, z-dz) puts into this (empty) cell, or 0. */
@@ -602,20 +680,35 @@ public final class SrEngine {
         return 0;
     }
 
-    private Info info(WorldView world, Object state) {
-        if (world instanceof ColumnSnapshot snapshot) {
-            BlockData data = snapshot.describe(state);
-            Info prepared = snapshotInfoCache.get(data);
-            if (prepared == null) {
-                scanCacheMissesThisTick++;
-                prepared = classify(data, preparedGeometryCache.remove(data));
-                snapshotInfoCache.put(data, prepared);
-            }
-            return prepared;
+    private int spillInto(ColumnSnapshot snapshot, int x, int y, int z, Info[] memo) {
+        for (int dz = 0; dz <= 1; dz++) for (int dy = 0; dy <= 1; dy++) for (int dx = 0; dx <= 1; dx++) {
+            if (dx + dy + dz == 0 || y - dy < snapshot.minY()) continue;
+            int id = snapshot.stateIndexAt(x - dx, y - dy, z - dz) + 1;
+            Info source = memo[id];
+            if (source == null) memo[id] = source = infoForData(snapshot.describeIndex(id - 1));
+            int[] sp = source.spills();
+            if (sp == null) continue;
+            for (int k = 0; k < sp.length; k += 4)
+                if (sp[k] == dx && sp[k + 1] == dy && sp[k + 2] == dz) return sp[k + 3];
         }
+        return 0;
+    }
+
+    private Info info(WorldView world, Object state) {
+        if (world instanceof ColumnSnapshot snapshot) return infoForData(snapshot.describe(state));
         Info i = cache.get(state);
         if (i == null) { scanCacheMissesThisTick++; i = classify(world.describe(state)); cache.put(state, i); }
         return i;
+    }
+
+    private Info infoForData(BlockData data) {
+        Info prepared = snapshotInfoCache.get(data);
+        if (prepared == null) {
+            scanCacheMissesThisTick++;
+            prepared = classify(data, preparedGeometryCache.remove(data));
+            snapshotInfoCache.put(data, prepared);
+        }
+        return prepared;
     }
 
     /**
@@ -691,6 +784,7 @@ public final class SrEngine {
 
         int commitLimit = dev.softraced.config.SoftracedConfig.active().dirtySectionRebuildLimit;
         int committed = 0;
+        List<ColumnSnapshot> toProcess = new ArrayList<>();
         try {
             for (ColumnSnapshot snapshot : batch) {
                 if (committed >= commitLimit) {
@@ -702,6 +796,63 @@ public final class SrEngine {
                 if (snapshot.generation() != snapshotGeneration
                     || snapshot.originY() != grid.originY()
                     || !grid.contains(snapshot.blockX(), grid.originY(), snapshot.blockZ())) continue;
+                toProcess.add(snapshot);
+            }
+            if (toProcess.size() > 1 && SrTaskPool.shared().workerCount() > 1 && disjointAlignedColumns(toProcess)) {
+                List<java.util.concurrent.Callable<ParallelScanResult>> scanTasks = new ArrayList<>(toProcess.size());
+                for (ColumnSnapshot snapshot : toProcess) {
+                    ParallelScanResult result = new ParallelScanResult();
+                    final Info[] preparedInfo;
+                    try {
+                        preparedInfo = prepareSnapshotInfo(snapshot);
+                    } catch (RuntimeException failure) {
+                        result.failure = failure;
+                        scanTasks.add(() -> result);
+                        continue;
+                    }
+                    scanTasks.add(() -> {
+                        long started = System.nanoTime();
+                        try {
+                            int top = Math.min(grid.originY() + SrLayout.WINDOW_Y, snapshot.maxYExclusive());
+                            int[] known = litColumns.get(result.columnKey = columnKey(snapshot.blockX(), snapshot.blockZ()));
+                            int staleMin = known == null ? Integer.MAX_VALUE : known[0];
+                            int staleMax = known == null ? Integer.MIN_VALUE : known[1];
+                            scanSnapshot(snapshot, snapshot.blockX(), snapshot.blockZ(), top, staleMin, staleMax,
+                                    preparedInfo, result.mutation, result);
+                        } catch (RuntimeException failure) {
+                            result.failure = failure;
+                        } finally {
+                            result.elapsedNanos = System.nanoTime() - started;
+                        }
+                        return result;
+                    });
+                }
+                parallelSnapshotScanTaskCount += scanTasks.size();
+                List<ParallelScanResult> results = SrTaskPool.shared().invokeAll(scanTasks);
+                for (int i = 0; i < results.size(); i++) {
+                    ParallelScanResult result = results.get(i);
+                    ColumnSnapshot snapshot = toProcess.get(i);
+                    grid.mergeParallelMutation(result.mutation);
+                    snapshotProcessingNanosThisTick.addAndGet(result.elapsedNanos);
+                    if (result.failure != null) {
+                        clearColumn(snapshot.blockX(), snapshot.blockZ());
+                        PERF_LOG.log(System.Logger.Level.WARNING,
+                                "Failed to process voxel snapshot at {0},{1}; column will be retried",
+                                snapshot.blockX(), snapshot.blockZ());
+                        continue;
+                    }
+                    for (long key : result.removeLights) worldLights.remove(key);
+                    for (SceneState.LightRec light : result.addLights) worldLights.put(light.key(), light);
+                    if (result.lightMin <= result.lightMax)
+                        litColumns.put(result.columnKey, new int[]{result.lightMin, result.lightMax});
+                    else litColumns.remove(result.columnKey);
+                    scanBlocksThisTick += result.scannedBlocks;
+                    scanColumnNanosThisTick += result.elapsedNanos;
+                    processed++;
+                    snapshotProcessedThisTick.incrementAndGet();
+                }
+            } else {
+                for (ColumnSnapshot snapshot : toProcess) {
                 long processStarted = System.nanoTime();
                 try {
                     scanColumn(snapshot, snapshot.blockX(), snapshot.blockZ());
@@ -714,6 +865,7 @@ public final class SrEngine {
                 } finally {
                     snapshotProcessingNanosThisTick.addAndGet(System.nanoTime() - processStarted);
                 }
+            }
             }
         } finally {
             preparedGeometryCache.clear();
@@ -780,6 +932,25 @@ public final class SrEngine {
     public boolean hasCompletedWorkerCapture() { return WORKER_CAPTURE_LOGGED.get(); }
     /** Total immutable geometry-preparation tasks submitted to the bounded CPU pool. */
     public long geometryPreparationTaskCount() { return geometryPreparationTaskCount; }
+    /** Total aligned snapshot scans dispatched as independent bounded CPU tasks. */
+    public long parallelSnapshotScanTaskCount() { return parallelSnapshotScanTaskCount; }
+
+    private Info[] prepareSnapshotInfo(ColumnSnapshot snapshot) {
+        Info[] prepared = new Info[snapshot.uniqueStateCount() + 1];
+        prepared[0] = infoForData(snapshot.describeIndex(-1));
+        for (int id = 0; id < snapshot.uniqueStateCount(); id++)
+            prepared[id + 1] = infoForData(snapshot.describeIndex(id));
+        return prepared;
+    }
+
+    private static boolean disjointAlignedColumns(List<ColumnSnapshot> snapshots) {
+        Set<Long> seen = new HashSet<>();
+        for (ColumnSnapshot snapshot : snapshots) {
+            if (((snapshot.blockX() | snapshot.blockZ()) & 7) != 0
+                    || !seen.add(columnKey(snapshot.blockX(), snapshot.blockZ()))) return false;
+        }
+        return true;
+    }
 
     /** Enables deferred snapshot processing when a coordinator worker is installed by the loader adapter. */
     public void setAsyncSnapshotProcessing(boolean enabled) { asyncSnapshotProcessing = enabled; }

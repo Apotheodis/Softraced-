@@ -328,8 +328,69 @@ def main() -> None:
     if "return false;" not in lighting_source or "all(equal(h.normal, ivec3(0)))" not in lighting_source or "gSampleValid ? 1.0 : 0.0" not in trace_source:
         raise SystemExit("ReSTIR GI must reject zero-normal opaque self-hits instead of encoding them as sky samples")
     transmittance_source = (SHADERS / "softraced" / "sr_trace.glsl").read_text(encoding="utf-8")
-    if "bool endpointVoxel = v == v0 || v == vEnd;" not in transmittance_source or "k == SR_KIND_TRANSLUCENT && !endpointVoxel" not in transmittance_source or "if (waterStart || waterEnd)" not in transmittance_source:
-        raise SystemExit("Water absorption must include endpoint-voxel segments while opaque and partial endpoint blockers remain excluded")
+    transmittance_start = transmittance_source.index("vec3 srTransmittance(")
+    transmittance_end = transmittance_source.index("\n}\n#endif", transmittance_start)
+    transmittance_body = transmittance_source[transmittance_start:transmittance_end]
+    transmittance_requirements = (
+        "bool endpointVoxel = v == v0 || v == vEnd;",
+        "kind = srKind(v, slot);",
+        "if (kind == SR_KIND_OPAQUE && !endpointVoxel)",
+        "if (kind == SR_KIND_PARTIAL && !endpointVoxel)",
+        "if (kind == SR_KIND_TRANSLUCENT)",
+        "if (!endpointVoxel && cellPalette.colorOpacity.a >= 0.0)",
+        "bool waterVoxel = inside && kind == SR_KIND_TRANSLUCENT && cellPalette.colorOpacity.a < 0.0;",
+        "if (waterStart || waterEnd)",
+    )
+    if (
+        any(requirement not in transmittance_body for requirement in transmittance_requirements)
+        or transmittance_body.count("srSlotOf(v)") != 1
+        or transmittance_body.count("srKind(v, slot)") != 1
+        or transmittance_body.count("srBlockIdAtSlot(v, slot)") < 2
+        or "srBlockId(v)" in transmittance_body
+        or transmittance_body.count("srFluidSurfaceCorners(v, cellBlockId)") != 1
+        or "cellBlockId = srBlockIdAtSlot(v, slot);" not in transmittance_body
+        or "srFluidSurfaceIntersection(fluidCorners, v" not in transmittance_body
+        or "srFluidSurfaceNormal(fluidCorners, v" not in transmittance_body
+        or transmittance_body.count("srWaterAtCorners(v,") != 2
+    ):
+        raise SystemExit("Water absorption must retain endpoint segments, exclude endpoint blockers, reuse voxel metadata, and cache fluid corners per voxel")
+    trace_start = transmittance_source.index("SrHit srTrace(")
+    trace_end = transmittance_source.index("\n}", trace_start)
+    trace_body = transmittance_source[trace_start:trace_end]
+    if trace_body.count("srSlotOf(v)") != 1 or "srPartialHit(srBlockIdAtSlot(v, slot)" not in trace_body:
+        raise SystemExit("Opaque tracing must reuse the current DDA slot when reading a partial-block shape ID")
+    interface_start = transmittance_source.index("SrWaterInterfaceHit srTraceWaterInterface(")
+    interface_end = transmittance_source.index("\nfloat srWaterInterfaceReflectance", interface_start)
+    interface_body = transmittance_source[interface_start:interface_end]
+    if (
+        interface_body.count("srFluidSurfaceCorners(v,") != 2
+        or "srFluidSurfaceCorners(v, currentBlockId)" not in interface_body
+        or "srFluidSurfaceCorners(v, nextBlockId)" not in interface_body
+        or "srFluidSurfaceIntersection(currentFluidCorners, v" not in interface_body
+        or "srFluidSurfaceNormal(currentFluidCorners, v" not in interface_body
+        or "srWaterAt(v," in interface_body
+    ):
+        raise SystemExit("Water-interface DDA must reuse each voxel's fluid corners for its surface tests and normal")
+    water_data_start = transmittance_source.index("bool srWaterBlockId(")
+    water_data_end = transmittance_source.index("\nbool srWaterVoxel", water_data_start)
+    water_data_body = transmittance_source[water_data_start:water_data_end]
+    corner_start = transmittance_source.index("float srFluidCornerHeight(")
+    corner_end = transmittance_source.index("\nvec4 srFluidSurfaceCorners", corner_start)
+    corner_body = transmittance_source[corner_start:corner_end]
+    corners_start = corner_end + 1
+    corners_end = transmittance_source.index("\nfloat srFluidSurfaceHeight", corners_start)
+    corners_body = transmittance_source[corners_start:corners_end]
+    if (
+        water_data_body.count("srSlotOf(v)") != 1
+        or water_data_body.count("srKind(v, slot)") != 1
+        or "srBlockIdAtSlot(v, slot)" not in water_data_body
+        or corner_body.count("srWaterBlockId(") != 2
+        or "srBlockId(" in corner_body
+        or "srFluidHeightFromBlockId(neighborBlockId)" not in corner_body
+        or "uint fluidId = blockId & 0xFFFu;" not in corners_body
+        or "fallbackHeight" not in corners_body
+    ):
+        raise SystemExit("Fluid corner construction must reuse each water voxel's packed block ID and source fallback height")
     if "float srWaterInterfaceReflectance(float cosTheta, bool enteringWater)" not in transmittance_source or "if (sinT2 >= 1.0) return 1.0;" not in transmittance_source or "0.5 * (rs * rs + rp * rp)" not in transmittance_source or "return 1.0 - srWaterInterfaceReflectance(cosTheta, enteringWater);" not in transmittance_source:
         raise SystemExit("Water interfaces must use unpolarized dielectric Fresnel reflectance and preserve total internal reflection")
     if "bool insideWater = srWaterAt(v0, a + d * 1e-5);" not in transmittance_source or "firstWaterState" in transmittance_source:
@@ -401,8 +462,12 @@ def main() -> None:
         raise SystemExit("Softraced shader passes must honor the GUI-active flag in the scene SSBO")
 
     # The loader-specific packkits ship their own shader templates. Keep every copy in sync
-    # with the canonical pack so GUI pause cannot silently regress on one loader profile.
+    # with the canonical pack so trace optimizations and GUI behavior cannot regress by loader.
+    canonical_trace = (SHADERS / "softraced" / "sr_trace.glsl").read_bytes()
     for module in ("fabric", "forge", "neoforge", "vitrail"):
+        trace_template = ROOT / module / "packkit" / "shaders" / "softraced" / "sr_trace.glsl"
+        if not trace_template.is_file() or trace_template.read_bytes() != canonical_trace:
+            raise SystemExit(f"{module} packkit sr_trace.glsl differs from the canonical tracer")
         template = ROOT / module / "packkit" / "shaders" / "softraced" / "sr_buffers.glsl"
         if not template.is_file() or "srEye.w > 0.5" not in template.read_text(encoding="utf-8"):
             raise SystemExit(f"{module} packkit must honor the GUI-active flag in the scene SSBO")

@@ -237,6 +237,24 @@ public final class CoreSelfTest {
                 "native fluid-height override is used by snapshot capture");
 
 
+        long mib = 1024L * 1024L;
+        check(!SrEngine.wouldExceedPendingSnapshotBudget(14L * mib, 2L * mib, 16L * mib),
+                "snapshot queue admits a capture that fits the remaining memory budget");
+        check(SrEngine.wouldExceedPendingSnapshotBudget(15L * mib, 2L * mib, 16L * mib),
+                "snapshot queue applies byte-accurate backpressure before the next capture exceeds budget");
+        check(SrEngine.wouldExceedPendingSnapshotBudget(16L * mib, 1L, 16L * mib),
+                "snapshot queue pauses when retained snapshots already consume the full budget");
+        check(SrEngine.saturatingAddNonNegative(Long.MAX_VALUE - 2L, 10L) == Long.MAX_VALUE,
+                "snapshot byte accounting saturates instead of wrapping on overflow");
+        check(SrEngine.saturatingAddNonNegative(-1L, 10L) == 10L,
+                "snapshot byte accounting clamps invalid negative estimates");
+        check(SrStagingHandoff.fittingPrefix(new long[]{Long.MAX_VALUE, 1L}, Long.MAX_VALUE) == 1,
+                "staging budget arithmetic does not overflow at the signed-long limit");
+        check(SrStagingHandoff.fittingPrefix(new long[]{Long.MAX_VALUE, Long.MAX_VALUE}, Long.MAX_VALUE) == 1,
+                "staging handoff defers payloads after a maximum-sized first payload");
+        check(SrStagingHandoff.fittingPrefix(new long[]{-1L, 4L, 4L}, 8L) == 3,
+                "staging budget treats negative payload estimates as zero");
+
         LightDefinitions rgbDefs = LightDefinitions.parse(new java.io.StringReader(
                 "{\"format\":\"softraced\",\"lights\":{\"test:emitter\":{\"color\":\"#20a0ff\",\"intensity\":120,\"radius\":8,\"traced\":true}}}"));
         LightDefinitions.Light rgb = rgbDefs.lookup("test:emitter", null);

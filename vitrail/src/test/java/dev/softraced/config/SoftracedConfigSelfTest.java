@@ -178,8 +178,8 @@ public final class SoftracedConfigSelfTest {
             check("1".equals(low.get("SR_LIGHTING_MODE")) && "50".equals(low.get("SR_LIGHTING_SCALE")) && !low.containsKey("SR_RESTIR_PRESET"),
                     "LOW maps to SR_LIGHTING_MODE=1, SR_LIGHTING_SCALE=50 and leaves SR_RESTIR_PRESET alone");
             java.util.Map<String, String> med = ShaderOptionSync.desiredOptions(1, 75);
-            check("2".equals(med.get("SR_LIGHTING_MODE")) && "1".equals(med.get("SR_RESTIR_PRESET")) && "75".equals(med.get("SR_LIGHTING_SCALE")),
-                    "MEDIUM maps to SR_LIGHTING_MODE=2, SR_RESTIR_PRESET=1, SR_LIGHTING_SCALE=75");
+            check("2".equals(med.get("SR_LIGHTING_MODE")) && "0".equals(med.get("SR_RESTIR_PRESET")) && "75".equals(med.get("SR_LIGHTING_SCALE")),
+                    "MEDIUM maps to SR_LIGHTING_MODE=2, SR_RESTIR_PRESET=0, SR_LIGHTING_SCALE=75");
             java.util.Map<String, String> high = ShaderOptionSync.desiredOptions(2, 100);
             check("2".equals(high.get("SR_LIGHTING_MODE")) && "2".equals(high.get("SR_RESTIR_PRESET")) && "100".equals(high.get("SR_LIGHTING_SCALE")),
                     "HIGH maps to SR_LIGHTING_MODE=2, SR_RESTIR_PRESET=2, SR_LIGHTING_SCALE=100");
@@ -200,13 +200,13 @@ public final class SoftracedConfigSelfTest {
             check(Files.readString(opts).equals("#Iris option file\nshadowMapResolution=512\nSR_LIGHTING_MODE=1\nBLOOM_ENABLED=false\nSR_LIGHTING_SCALE = 50\nSR_MOD_PERF_MODE=2\nSR_RESTIR_PRESET=2\n"),
                     "LOW sync sets BASIC mode and 50 scale while preserving SR_RESTIR_PRESET and every other option");
             check(ShaderOptionSync.sync(opts, 1, 75) == ShaderOptionSync.Result.UPDATED
-                    && Files.readString(opts).equals("#Iris option file\nshadowMapResolution=512\nSR_LIGHTING_MODE=2\nBLOOM_ENABLED=false\nSR_LIGHTING_SCALE = 75\nSR_MOD_PERF_MODE=2\nSR_RESTIR_PRESET=1\n"),
+                    && Files.readString(opts).equals("#Iris option file\nshadowMapResolution=512\nSR_LIGHTING_MODE=2\nBLOOM_ENABLED=false\nSR_LIGHTING_SCALE = 75\nSR_MOD_PERF_MODE=2\nSR_RESTIR_PRESET=0\n"),
                     "MEDIUM sync sets ReSTIR balanced preset and 75 scale");
 
             Path crlf = packs.resolve("crlf.txt");
             Files.writeString(crlf, "A=1\r\n# SR_LIGHTING_MODE=0\r\nSR_LIGHTING_SCALE:25\r\nB=2");
             ShaderOptionSync.sync(crlf, 1, 75);
-            check(Files.readString(crlf).equals("A=1\r\n# SR_LIGHTING_MODE=0\r\nSR_LIGHTING_SCALE:75\r\nB=2\r\nSR_LIGHTING_MODE=2\r\nSR_RESTIR_PRESET=1\r\n"),
+            check(Files.readString(crlf).equals("A=1\r\n# SR_LIGHTING_MODE=0\r\nSR_LIGHTING_SCALE:75\r\nB=2\r\nSR_LIGHTING_MODE=2\r\nSR_RESTIR_PRESET=0\r\n"),
                     "CRLF endings, comments mentioning a key, colon separators and a missing final newline are preserved");
 
             Path dup = packs.resolve("dup.txt");

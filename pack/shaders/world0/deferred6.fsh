@@ -9,7 +9,6 @@
 layout(location = 0) out vec4 reflectionData;
 //layout(location = 1) out vec3 sceneData;
 
-
 #include "/lib/Head/Common.inc"
 #include "/lib/Head/Uniforms.inc"
 #include "/lib/Atmosphere/Atmosphere.glsl"
@@ -23,6 +22,16 @@ layout(location = 0) out vec4 reflectionData;
 #include "/lib/Head/Functions.inc"
 
 #include "/lib/Surface/ScreenSpaceReflections.glsl"
+
+#if SR_LIGHTING_MODE > 0 && defined SR_WORLD_REFLECTIONS
+	// Keep each reflected hit to one voxel reflection ray and the base hit shading.
+	// ReSTIR block-light GI and optional sky-visibility marches belong to diffuse GI;
+	// nesting them in every reflective pixel would multiply their ray cost.
+	#undef SR_BLOCKLIGHT_GI
+	#undef SR_GI_SKY_OCCLUSION
+	#include "/softraced/sr_lighting.glsl"
+	#include "/softraced/sr_reflections.glsl"
+#endif
 
 vec4 CalculateSpecularReflections(/*inout vec3 color, */in vec3 normal, in vec3 screenPos, Material material, in float skylight, in vec3 viewPos) {
 	skylight = smoothstep(0.3, 0.8, skylight);
@@ -47,57 +56,53 @@ vec4 CalculateSpecularReflections(/*inout vec3 color, */in vec3 normal, in vec3 
 	if (NdotL < 1e-6) return vec4(0.0);
 
 	//float dither = BlueNoiseTemporal(0.447213595);
-	float dither = InterleavedGradientNoiseTemporal(gl_FragCoord.xy);
-	//vec3 screenPos = vec3(screenCoord, depth);
-
 	float NdotV = max(1e-6, dot(normal, -viewDir));
-	//#ifdef HQ_TRACING
-		bool hit = ScreenSpaceRayTrace(viewPos, rayDir, dither, uint(RAYTRACE_SAMPLES * oneMinus(material.roughness)), screenPos);
-	//#else
-	//	bool hit = ScreenSpaceRayTrace(viewPos, rayDir, dither, uint(RAYTRACE_SAMPLES * oneMinus(material.roughness)), screenPos);
-	//#endif
-
 	vec3 reflection = vec3(0.0);
-    #ifdef REAL_SKY_REFLECTION
-		// if (hit) reflection = textureLod(colortex4, screenPos.xy * screenPixelSize, int(8.0 * sqrt(material.roughness))).rgb;
-		if (hit) reflection = texelFetch(colortex4, ivec2(screenPos.xy), 0).rgb;
-		if (skylight > 1e-3) {
-			vec3 rayDirWorld = mat3(gbufferModelViewInverse) * rayDir;
-			float NdotU = saturate((dot(normal, gbufferModelView[1].xyz) + 0.7) * 2.0) * 0.75 + 0.25;
-			//float tileSize = floor(min(viewWidth * rcp(3.0), viewHeight * 0.5)) * 0.25;
-			vec4 skyboxData = textureBicubic(colortex5, ProjectSky(rayDirWorld) + vec2(0.0, skyCaptureRes.y * screenPixelSize.y));
-
-			vec3 sunmoon = RenderMoonReflection(rayDirWorld, worldSunVector);
-			if (material.isRough) {
-				sunmoon += RenderSunReflection(rayDirWorld, worldSunVector);
-			} else {
-				sunmoon += RenderSun(rayDirWorld, worldSunVector);
-			}
-
-			if (!hit) reflection = skyboxData.rgb * skylight * NdotU;
-			reflection += sunmoon * skyboxData.a * AtmosphereAbsorption(rayDirWorld, AtmosphereExtent);
-		}
-	#else
-		if (hit) {
-			// reflection = textureLod(colortex4, screenPos.xy * screenPixelSize, int(8.0 * sqrt(material.roughness))).rgb;
-			reflection = texelFetch(colortex4, ivec2(screenPos.xy), 0).rgb;
-		} else if (skylight > 1e-3) {
-			vec3 rayDirWorld = mat3(gbufferModelViewInverse) * rayDir;
-			float NdotU = saturate((dot(normal, gbufferModelView[1].xyz) + 0.7) * 2.0) * 0.75 + 0.25;
-			//float tileSize = floor(min(viewWidth * rcp(3.0), viewHeight * 0.5)) * 0.25;
-			vec4 skyboxData = textureBicubic(colortex5, ProjectSky(rayDirWorld) + vec2(0.0, skyCaptureRes.y * screenPixelSize.y));
-
-			// vec3 sunmoon = RenderMoonReflection(rayDirWorld, worldSunVector);
-			// if (material.isRough) {
-			// 	sunmoon += RenderSunReflection(rayDirWorld, worldSunVector);
-			// } else {
-			// 	sunmoon += RenderSun(rayDirWorld, worldSunVector);
-			// }
-
-			// skyboxData.rgb += sunmoon * skyboxData.a * AtmosphereAbsorption(rayDirWorld, AtmosphereExtent);
-			reflection = skyboxData.rgb * skylight * NdotU;
-		}
+	float rDist = 0.0;
+	bool hit = false;
+	bool worldHit = false;
+	#if SR_LIGHTING_MODE > 0 && defined SR_WORLD_REFLECTIONS
+		vec3 worldNormal = normalize(mat3(gbufferModelViewInverse) * normal);
+		vec3 scenePos = mat3(gbufferModelViewInverse) * viewPos + gbufferModelViewInverse[3].xyz;
+		vec3 localSurfacePos = scenePos + cameraPosition - vec3(srOrigin.xyz);
+		SrSky sky;
+		sky.sunDir = normalize(worldSunVector);
+		sky.sunRadiance = max(texelFetch(colortex5, ivec2(skyCaptureRes.x, 0), 0).rgb, vec3(0.0));
+		sky.skyRadiance = max(texelFetch(colortex5, ivec2(skyCaptureRes.x, 1), 0).rgb, vec3(0.0));
+		worldHit = srTraceWorldReflection(localSurfacePos, mat3(gbufferModelViewInverse) * rayDir,
+										  worldNormal, sky, reflection, rDist);
+		hit = worldHit;
 	#endif
+	if (!worldHit) {
+		float dither = InterleavedGradientNoiseTemporal(gl_FragCoord.xy);
+		hit = ScreenSpaceRayTrace(viewPos, rayDir, dither, uint(RAYTRACE_SAMPLES * oneMinus(material.roughness)), screenPos);
+		#ifdef REAL_SKY_REFLECTION
+			if (hit) reflection = texelFetch(colortex4, ivec2(screenPos.xy), 0).rgb;
+			if (skylight > 1e-3) {
+				vec3 rayDirWorld = mat3(gbufferModelViewInverse) * rayDir;
+				float NdotU = saturate((dot(normal, gbufferModelView[1].xyz) + 0.7) * 2.0) * 0.75 + 0.25;
+				vec4 skyboxData = textureBicubic(colortex5, ProjectSky(rayDirWorld) + vec2(0.0, skyCaptureRes.y * screenPixelSize.y));
+				vec3 sunmoon = RenderMoonReflection(rayDirWorld, worldSunVector);
+				if (material.isRough) sunmoon += RenderSunReflection(rayDirWorld, worldSunVector);
+				else sunmoon += RenderSun(rayDirWorld, worldSunVector);
+				if (!hit) reflection = skyboxData.rgb * skylight * NdotU;
+				reflection += sunmoon * skyboxData.a * AtmosphereAbsorption(rayDirWorld, AtmosphereExtent);
+			}
+		#else
+			if (hit) reflection = texelFetch(colortex4, ivec2(screenPos.xy), 0).rgb;
+			else if (skylight > 1e-3) {
+				vec3 rayDirWorld = mat3(gbufferModelViewInverse) * rayDir;
+				float NdotU = saturate((dot(normal, gbufferModelView[1].xyz) + 0.7) * 2.0) * 0.75 + 0.25;
+				vec4 skyboxData = textureBicubic(colortex5, ProjectSky(rayDirWorld) + vec2(0.0, skyCaptureRes.y * screenPixelSize.y));
+				reflection = skyboxData.rgb * skylight * NdotU;
+			}
+		#endif
+		if (hit) {
+			vec3 reflectViewPos = ScreenToViewSpace(vec3(screenPos.xy * screenPixelSize,
+				GetDepthFix(ivec2(screenPos.xy))));
+			rDist = distance(reflectViewPos, viewPos);
+		}
+	}
 
 	float dist = 0.0;
 	float specular = 0.0;
@@ -113,9 +118,6 @@ vec4 CalculateSpecularReflections(/*inout vec3 color, */in vec3 normal, in vec3 
 
 		specular = NdotL * F * V2 * V1Inverse;
 		//specular *= 1.0 - saturate(material.roughness * 4.0 - 1.5);	//roughness clamp
-		vec3 reflectViewPos = ScreenToViewSpace(vec3(screenPos.xy * screenPixelSize, GetDepthFix(ivec2(screenPos.xy))));
-		float rDist = distance(reflectViewPos, viewPos);
-
 		dist = saturate(max(rDist * 2.0, material.roughness * 3.0));
 	} else {
 		specular = FresnelDielectric(NdotV, material.f0);

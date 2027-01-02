@@ -232,10 +232,10 @@ were migrated to `pack/shaders/softraced_lights.json`; custom definitions use
 the same native JSON format.
 
 
-## 9. Latest validation evidence (2026-12-21)
+## 9. Latest validation evidence (2026-12-27)
 
-- [x] GitHub Actions run #973 passed all five loader builds, self-test suites, and packaged-JAR verification: Forge 1.20.1, NeoForge 1.21.1, Fabric 26.3, Fabric 1.21.11, and Fabric + Vitrail 26.2.
-- [x] Headless Minecraft client smoke tests passed for all five targets, including single-player world entry.
+- [x] GitLab pipeline `3252974126` on `main` (`4d385484`) passed all eight loader builds and self-test suites, shader tooling, shader validation, and packaged-JAR verification: Forge 1.20.1, NeoForge 1.21.1, NeoForge 26.1.2, Fabric 26.3, Fabric 26.4.1, Fabric 26.2, Fabric 1.21.11, and Fabric + Vitrail 26.2.
+- [x] Headless Minecraft client smoke tests passed for the five CI runtime targets (Forge 1.20.1, NeoForge 1.21.1, Fabric 26.3, Fabric 1.21.11, and Fabric + Vitrail 26.2), including single-player world entry. Wave 6 and `!29` runs additionally recorded headless runs for NeoForge 26.1.2, Fabric 26.4.1, and Fabric 26.2 Iris outside this workflow.
 - [x] Fabric 1.21.11 loaded the bundled Softraced shader pack with Iris 1.10.8 and Sodium 0.8.x. Iris selected the pack and created the Overworld pipeline without shader preprocessor or shader compilation errors.
 - [ ] Validate rendered image quality, GPU timings, and stability on physical desktop GPUs and on MobileGL/MobileGlues devices. The CI renderer is Mesa llvmpipe software rendering and is not a substitute for target-device validation.
 
@@ -264,7 +264,9 @@ image and temporal-stability validation passes on real hardware.
 
 ### C. Reflections and transparency
 
+- [x] Bounded voxel world-space reflections for reflective materials in the Overworld, Nether, and End in BASIC and RESTIR, with each dimension's existing screen-space/sky fallback retained for OFF, misses, and inactive-mod states. Nether voxel hits receive Nether fog. The 96-block default uses no extra image binding; physical-device image quality and frame cost remain to be measured.
 - [ ] Better water reflections and refraction.
+  - [x] Use the existing `WATER_REFRACT_IOR` setting for voxel water-interface Fresnel and Snell refraction, retaining a 1.333 fallback for integrations without the option. Full water reflection quality, ReSTIR estimator design, and physical-GPU validation remain open.
 - [x] Colored glass light transmission. Wave 7A: spectral Beer-Lambert glass attenuation along shadow and GI transmittance rays.
 - [x] Improved water caustics. Wave 7A: dual-octave animated underwater caustics in `world0/deferred5.fsh`, modulated by view depth and light direction; compiled out for BASIC and Mobile / Low-VRAM.
 - [x] More accurate Fresnel effects. Wave 7A: roughness-aware Schlick Fresnel on the specular term in `world0/deferred5.fsh`. Water-interface dielectric Fresnel unchanged.
@@ -294,6 +296,9 @@ Prioritize these optimizations without sacrificing the lighting algorithms:
 1. [ ] Adaptive GI resolution based on GPU timing. Opt-in 0.5x/0.75x GI receiver scales exist (section 7); driving the scale from measured GPU pass time is still open.
 2. [ ] GPU pass-level profiling and bottleneck identification. Pass-timing adapters exist for every loader (section 7); collecting and analysing real device captures is still open.
 3. [ ] Reduce unnecessary voxel traversal.
+   - [x] Cache each water voxel's four bilinear surface corners and reuse them for surface intersection, in/out classification, and normals in the transmittance and water-interface DDA paths. This reduces each processed water voxel to one corner calculation per path; GLSL compilation and source-level cache checks pass, while physical-GPU timing remains unmeasured.
+   - [x] Read each candidate water voxel's packed block ID once while assembling fluid corners, then reuse its fluid identity and encoded height. Reuse the source voxel's fallback height for all four corners; the shader validator checks this fetch path and physical-GPU timing remains unmeasured.
+   - [x] Reuse the DDA's current slot for partial-shape and translucent block-ID loads, and pass cached water IDs into fluid-corner construction in transmittance and interface rays. The validator guards these paths; physical-GPU timing remains unmeasured.
 4. [ ] Improve spatial reservoir reuse without introducing estimator bias.
 5. [ ] Reduce GPU buffer transfers and synchronization.
 6. [ ] Improve asynchronous CPU scene preparation.
@@ -365,6 +370,7 @@ by this roadmap update.
 - [ ] **Hardware GPU Visual & Frame-Time Profiling:** Physical desktop OpenGL/Vulkan and mobile launcher (PojavLauncher / Zink / GL4ES / MobileGLUES) frame-time captures and side-by-side visual comparisons against Photonics `[UNTESTED - requires desktop/mobile GPU]`.
 - [ ] **Remaining 3/24 Shaderpack Targets:** Headless MC + Iris runtime is `[VERIFIED]` for 21/24 packs in `docs/COMPATIBILITY_MATRIX.md`. Still open: Photon v1.4 (deferred4_a shared memory 36860/32768 on llvmpipe, including the unadapted archive), SEUS Renewed v1.0.1 (official download gated by EULA acceptance), and SEUS PTGI HRR (Patreon). Physical GPU visual validation remains open for every pack.
 - [ ] **Interactive In-Game GUI & Modded World Testing:** Manual click-through of `SoftracedConfigScreen` and in-game testing with third-party modded dimensions and modded emissive blocks (unit-tested and headless startup-verified; full modded pack testing open).
+- [ ] **Sable / Valkyrien Skies Compatibility:** Add optional, guarded moving-world support for Sable sub-levels and Valkyrien Skies ships. Capture block geometry and light sources in the correct transformed frame; invalidate section data and ReSTIR history on movement, rotation, dimension change, and unload. Record tested loader/Minecraft/mod versions and verify static and moving light emitters in-game.
 
 ## Fabric 26.2 (Vitrail + Iris)
 
