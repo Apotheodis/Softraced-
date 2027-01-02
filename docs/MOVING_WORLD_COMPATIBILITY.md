@@ -1,0 +1,18 @@
+# Moving-world compatibility (Sable / Valkyrien Skies)
+
+This document tracks Softraced's optional, guarded support for moving sub-levels and ships such as **Sable** sub-levels and **Valkyrien Skies** ships.
+
+## Current status
+
+Implemented and offline-verified across Fabric, Forge, NeoForge, and Vitrail (pure Java core, no third-party mod dependencies, no SSBO ABI change):
+
+- `dev.softraced.core.MovingWorldFrame` — immutable rigid-body transform (unit quaternion rotation + translation + revision + dimension ID). Provides `localToWorld`, `worldToLocal`, `localDirectionToWorld`, `worldDirectionToLocal`, double-cover-safe `rotationCosine`, and validation that rejects blank IDs, non-finite values, and zero-norm quaternions.
+- `dev.softraced.core.MovingWorldTracker` — tracks active sub-levels/ships for the current dimension, suppresses sub-epsilon jitter (`1e-3` blocks, `cos >= 0.99985` / ~1°), emits deterministic `geometryDirty` / `historyInvalidated` signals on registration, translation, rotation, dimension change, unload, and clear, and transforms local `SceneState.LightRec` emitters into world space with deterministic namespace-scoped keys that avoid the four reserved handheld/glint slots (`-1`..`-4`).
+- `dev.softraced.core.MovingWorldReference` — executed inside every loader's `FeatureSelfTest` to verify transform round-trips, antipodal quaternion stability, invalid-input rejection, invalidation reasons, light key stability, and dimension/unload cleanup.
+
+## Remaining adapter work (not yet implemented or in-game tested)
+
+1. **Guarded optional mod detection & client-thread adapters:** inspect Sable and Valkyrien Skies bytecode/APIs without hard dependencies or `Class.forName` probes in Mixin plugins. Never pass live sub-level, ship, chunk, or block-state objects to worker threads.
+2. **Rotated block geometry capture:** voxelizing rotated sub-levels into the current axis-aligned brick grid introduces aliasing and stale occupancy unless either rasterized conservatively on revision changes or traced in an explicit secondary ray space. Choose and benchmark that strategy after testing real mod JARs.
+3. **Engine & ReSTIR history hookup:** feed `MovingWorldTracker.UpdateResult` into `SrEngine`'s dirty-section rebuild and light-epoch/history reset flow so moving ships drop stale reservoirs cleanly.
+4. **Compatibility & in-game validation matrix:** record exact tested loader, Minecraft, Sable, and Valkyrien Skies versions and verify static emitters, moving emitters, ship rotation, dimension travel, and ship unload in-game.

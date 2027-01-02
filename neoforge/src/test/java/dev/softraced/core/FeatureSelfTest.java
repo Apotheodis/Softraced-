@@ -72,6 +72,7 @@ public final class FeatureSelfTest {
 
     public static void main(String[] a) throws Exception {
         ShaderIntegrationContractReference.run();
+        MovingWorldReference.run();
         String modeSettings = Files.readString(Path.of("../pack/shaders/Settings.glsl"));
         check(modeSettings.contains("#define SR_LIGHTING_MODE 1")
                         && modeSettings.contains("#if SR_LIGHTING_MODE == 0")

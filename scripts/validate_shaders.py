@@ -274,6 +274,63 @@ def validate_reflection_passes(compiler: str, include_root: pathlib.Path, settin
     settings_copy.write_text(settings_original, encoding="utf-8")
 
 
+def validate_water_reflection_passes(compiler: str, include_root: pathlib.Path, settings_original: str) -> None:
+    """Compile gbuffers_water.fsh for every dimension, lighting mode, and water-reflection toggle."""
+    settings_copy = include_root / "Settings.glsl"
+    trace_call = re.compile(r"worldHit\s*=\s*srTraceWorldReflectionForRoughness\s*\(")
+    for lighting_mode in (0, 1, 2):
+        for water_reflections in (True, False):
+            settings, replacements = re.subn(
+                r"(?m)^#define SR_LIGHTING_MODE \d+",
+                f"#define SR_LIGHTING_MODE {lighting_mode}",
+                settings_original,
+                count=1,
+            )
+            if replacements != 1:
+                raise SystemExit("Shader validation requires the SR_LIGHTING_MODE selector")
+            settings, replacements = re.subn(
+                r"(?m)^#define SR_WATER_WORLD_REFLECTIONS\b",
+                "#define SR_WATER_WORLD_REFLECTIONS" if water_reflections else "#undef SR_WATER_WORLD_REFLECTIONS",
+                settings,
+                count=1,
+            )
+            if replacements != 1:
+                raise SystemExit("Shader validation requires the SR_WATER_WORLD_REFLECTIONS option")
+            settings_copy.write_text(settings, encoding="utf-8")
+            state = "on" if water_reflections else "off"
+            for dimension in ("world0", "world-1", "world1"):
+                source = (SHADERS / dimension / "gbuffers_water.fsh").read_text(encoding="utf-8")
+                source = re.sub(r'(#\s*include\s+")/', r"\1", source)
+                source, replacements = re.subn(
+                    r"(?m)^(#version [^\n]*\n)",
+                    r"\1#extension GL_GOOGLE_include_directive : require\n",
+                    source,
+                    count=1,
+                )
+                if replacements != 1:
+                    raise SystemExit(f"{dimension}/gbuffers_water.fsh has no #version directive")
+                wrapper = include_root / f"__ci_mode{lighting_mode}_{dimension}_water_{state}.frag"
+                wrapper.write_text(source, encoding="utf-8")
+                print(f"mode {lighting_mode}: compiling {dimension}/gbuffers_water.fsh (water reflections {state})", flush=True)
+                command = [compiler, "-G", "-S", "frag", f"-I{include_root}", "--auto-map-bindings", "--auto-map-locations"]
+                subprocess.run(
+                    command + ["-o", str(wrapper.with_suffix(".spv")), str(wrapper)],
+                    check=True,
+                    cwd=ROOT,
+                )
+                preprocessed = subprocess.run(
+                    [compiler, "-E", "-S", "frag", f"-I{include_root}", str(wrapper)],
+                    check=True, cwd=ROOT, capture_output=True, text=True,
+                ).stdout
+                expected = lighting_mode > 0 and water_reflections
+                if bool(trace_call.search(preprocessed)) != expected:
+                    raise SystemExit(
+                        f"{dimension}/gbuffers_water.fsh must {'' if expected else 'not '}trace voxel world reflections "
+                        f"with lighting mode {lighting_mode} and water reflections {state}"
+                    )
+    settings_copy.write_text(settings_original, encoding="utf-8")
+
+
 def main() -> None:
     validate_iris_preprocessor_conditions()
     validate_shader_integration_contract()
@@ -547,6 +604,14 @@ def main() -> None:
         raise SystemExit("Voxel reflection helper must gate on srActive(), bound distance, and enforce roughness quality limits")
     if "#define SR_REFLECTION_QUALITY 2" not in settings_source or "[0 1 2]" not in settings_source:
         raise SystemExit("Settings.glsl must expose SR_REFLECTION_QUALITY with Fast/Balanced/High values [0 1 2]")
+    water_frag = (SHADERS / "program" / "Gbuffers" / "Water.frag").read_text(encoding="utf-8")
+    if ("#define SR_WATER_WORLD_REFLECTIONS" not in settings_source
+            or "defined SR_WATER_WORLD_REFLECTIONS" not in water_frag
+            or "srTraceWorldReflectionForRoughness(" not in water_frag
+            or "if (isEyeInWater == 0)" not in water_frag
+            or "64.0 * SUNLIGHT_INTENSITY" not in water_frag
+            or "64.0 * SKYLIGHT_INTENSITY" not in water_frag):
+        raise SystemExit("Translucent Water.frag must gate above-water voxel reflections behind SR_WATER_WORLD_REFLECTIONS with matching Overworld sky scaling")
     if "bool cameraCut =" not in gi_source or "if (!cameraCut && prevClip.w" not in gi_source:
         raise SystemExit("GI temporal reuse must reset after camera cuts")
     direct_pass = (SHADERS / "program" / "Softraced_restir_a.comp").read_text(encoding="utf-8")
@@ -697,6 +762,7 @@ def main() -> None:
     
         settings_copy.write_text(settings_original, encoding="utf-8")
         validate_reflection_passes(compiler, include_root, settings_original)
+        validate_water_reflection_passes(compiler, include_root, settings_original)
         # Compile the armor-glint shaders too: they share the voxel tracer and SSBO lighting path.
         for stage, source in (("vert", "ArmorGlint.vert"), ("frag", "ArmorGlint.frag")):
             wrapper = include_root / ("__ci_armor_glint." + stage)
