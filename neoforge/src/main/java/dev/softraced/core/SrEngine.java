@@ -17,6 +17,9 @@ public final class SrEngine {
     public final BlockPalette palette = new BlockPalette();
     public final MaterialTable materials = new MaterialTable();
     public final SceneState scene = new SceneState();
+    private final MovingWorldTracker movingWorlds = new MovingWorldTracker();
+    private final Map<String, List<SceneState.LightRec>> movingWorldLocalLights = new HashMap<>();
+    private final Map<Long, SceneState.LightRec> movingWorldLights = new LinkedHashMap<>();
     public SrConfig config = new SrConfig();
 
     private LightDefinitions lightDefs;
@@ -281,8 +284,101 @@ public final class SrEngine {
         return Math.max(lo, Math.min(hi, Math.floorDiv((int) Math.floor(eyeY) - SrLayout.WINDOW_Y / 2, 8) * 8));
     }
 
+    /** Number of tracked moving sub-levels/ships in the active dimension. */
+    public int movingWorldCount() { return movingWorlds.size(); }
+
+    /** Snapshot of the most recent world-space lights transformed from moving-world emitters. */
+    public List<SceneState.LightRec> movingWorldLightSnapshot() { return List.copyOf(movingWorldLights.values()); }
+
+    /**
+     * Registers or updates a moving sub-level/ship transform and its local light emitters.
+     * Pass null for localLights to keep the previously registered emitters (an empty
+     * collection removes them). Emitter coordinates are transformed through the tracked
+     * frame with namespace-scoped keys, and geometry/history invalidation advances the
+     * direct-light identity epoch so stale reservoirs are dropped.
+     */
+    public MovingWorldTracker.UpdateResult updateMovingWorld(MovingWorldFrame frame, Collection<SceneState.LightRec> localLights) {
+        if (frame == null) throw new IllegalArgumentException("frame must not be null");
+        if (localLights != null) {
+            if (localLights.isEmpty()) {
+                movingWorldLocalLights.remove(frame.id);
+            } else {
+                List<SceneState.LightRec> copy = new ArrayList<>(localLights.size());
+                for (SceneState.LightRec light : localLights) if (light != null) copy.add(light);
+                if (copy.isEmpty()) movingWorldLocalLights.remove(frame.id);
+                else movingWorldLocalLights.put(frame.id, List.copyOf(copy));
+            }
+        }
+        MovingWorldTracker.UpdateResult result = movingWorlds.update(frame);
+        boolean lightsChanged = rebuildMovingWorldLights();
+        if (result.historyInvalidated() || lightsChanged) scene.invalidateLightEpoch();
+        return result;
+    }
+
+    public MovingWorldTracker.UpdateResult removeMovingWorld(String id) {
+        movingWorldLocalLights.remove(id);
+        MovingWorldTracker.UpdateResult result = movingWorlds.remove(id);
+        boolean lightsChanged = rebuildMovingWorldLights();
+        if (result.historyInvalidated() || lightsChanged) scene.invalidateLightEpoch();
+        return result;
+    }
+
+    public MovingWorldTracker.UpdateResult onMovingWorldDimensionChange(String dimensionId) {
+        movingWorldLocalLights.clear();
+        MovingWorldTracker.UpdateResult result = movingWorlds.onDimensionChange(dimensionId);
+        boolean lightsChanged = rebuildMovingWorldLights();
+        if (result.historyInvalidated() || lightsChanged) scene.invalidateLightEpoch();
+        return result;
+    }
+
+    public MovingWorldTracker.UpdateResult clearMovingWorlds() {
+        movingWorldLocalLights.clear();
+        MovingWorldTracker.UpdateResult result = movingWorlds.clear();
+        boolean lightsChanged = rebuildMovingWorldLights();
+        if (result.historyInvalidated() || lightsChanged) scene.invalidateLightEpoch();
+        return result;
+    }
+
+    private boolean rebuildMovingWorldLights() {
+        Map<Long, SceneState.LightRec> next = new LinkedHashMap<>();
+        Set<String> active = new HashSet<>();
+        for (MovingWorldFrame frame : movingWorlds.snapshot()) {
+            active.add(frame.id);
+            List<SceneState.LightRec> local = movingWorldLocalLights.get(frame.id);
+            if (local == null || local.isEmpty()) continue;
+            for (SceneState.LightRec light : movingWorlds.transformLights(frame.id, local)) next.put(light.key(), light);
+        }
+        movingWorldLocalLights.keySet().retainAll(active);
+        boolean changed = next.size() != movingWorldLights.size();
+        if (!changed) {
+            for (Map.Entry<Long, SceneState.LightRec> entry : next.entrySet()) {
+                if (!sameWorldLight(movingWorldLights.get(entry.getKey()), entry.getValue())) { changed = true; break; }
+            }
+        }
+        movingWorldLights.clear();
+        movingWorldLights.putAll(next);
+        return changed;
+    }
+
+    private static boolean sameWorldLight(SceneState.LightRec a, SceneState.LightRec b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        return a.key() == b.key()
+                && Float.compare(a.x(), b.x()) == 0 && Float.compare(a.y(), b.y()) == 0 && Float.compare(a.z(), b.z()) == 0
+                && Float.compare(a.radius(), b.radius()) == 0
+                && Float.compare(a.r(), b.r()) == 0 && Float.compare(a.g(), b.g()) == 0 && Float.compare(a.b(), b.b()) == 0
+                && Float.compare(a.intensity(), b.intensity()) == 0
+                && a.handheld() == b.handheld() && a.traced() == b.traced();
+    }
+
     /** Call when the player changes dimension/world: drops all cached voxels and lights. */
-    public void onWorldChanged() { resetWorld(); originInit = false; }
+    public void onWorldChanged() {
+        movingWorlds.clear();
+        movingWorldLocalLights.clear();
+        movingWorldLights.clear();
+        resetWorld();
+        originInit = false;
+    }
 
     public void resetWorld() {
         cache.clear(); snapshotDescriptions.clear(); snapshotInfoCache.clear(); pendingSnapshots.clear(); pendingCaptures.clear(); snapshotGeneration++;
@@ -384,15 +480,26 @@ public final class SrEngine {
         scene.eyeX = (float) p.x(); scene.eyeY = (float) p.eyeY(); scene.eyeZ = (float) p.z();
 
         if (tickCounter++ % config.lightReselectTicks() == 0) {          // re-select world lights (5x per second at full quality)
+            int sourceLightCount = worldLights.size();
             Collection<SceneState.LightRec> pool = worldLights.values();
+            if (!movingWorldLights.isEmpty()) {
+                List<SceneState.LightRec> combined = new ArrayList<>(worldLights.size() + movingWorldLights.size());
+                combined.addAll(worldLights.values());
+                for (var l : movingWorldLights.values()) {
+                    if (grid.contains((int) Math.floor(l.x()), (int) Math.floor(l.y()), (int) Math.floor(l.z()))) combined.add(l);
+                }
+                sourceLightCount = combined.size();
+                pool = combined;
+            }
             if (limited) {
                 final int r = rad + 8;
-                pool = new ArrayList<>();
-                for (var l : worldLights.values()) if (Math.abs(l.x() - p.x()) <= r && Math.abs(l.z() - p.z()) <= r) pool.add(l);
+                List<SceneState.LightRec> near = new ArrayList<>();
+                for (var l : pool) if (Math.abs(l.x() - p.x()) <= r && Math.abs(l.z() - p.z()) <= r) near.add(l);
+                pool = near;
             }
             LightSelector.Selection selection = LightSelector.selectDetailed(pool, config, p.x(), p.eyeY(), p.z());
-            lastLightCandidates = worldLights.size();
-            lastLightRangeCulled = Math.max(0, worldLights.size() - selection.candidates());
+            lastLightCandidates = sourceLightCount;
+            lastLightRangeCulled = Math.max(0, sourceLightCount - selection.candidates());
             lastLightsSelected = selection.selected().size();
             lastLightPerChunkDropped = selection.perChunkDropped();
             lastLightGlobalDropped = selection.globalDropped();

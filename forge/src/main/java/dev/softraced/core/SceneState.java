@@ -65,6 +65,9 @@ public final class SceneState {
         recount();
     }
 
+    /** Forces direct-light reservoirs to discard history on the next uploaded frame. */
+    public void invalidateLightEpoch() { advanceLightEpoch(); }
+
     private void advanceLightEpoch() {
         lightEpoch = (lightEpoch + 1) & 0x7FFF;
         if (lightEpoch == 0) lightEpoch = 1;
