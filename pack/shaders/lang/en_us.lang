@@ -506,6 +506,11 @@ value.SR_LIGHTING_MODE.2=RESTIR (High Quality)
 option.SR_WORLD_REFLECTIONS=Voxel World Reflections
 option.SR_WORLD_REFLECTIONS.comment=Trace smooth and rough material reflections through Softraced's voxel world. If the voxel trace misses or Softraced is unavailable, the shader pack keeps its existing screen-space and sky reflections. This adds work on reflective pixels.
 option.SR_REFLECTION_DISTANCE=Voxel Reflection Distance
+option.SR_REFLECTION_QUALITY=Voxel Reflection Quality
+option.SR_REFLECTION_QUALITY.comment=Limits voxel-reflection ray distance and skips voxel tracing on rough surfaces, falling back to screen-space and sky reflections. Fast: roughness <= 0.35 and <= 32 blocks. Balanced: roughness <= 0.60 and <= 64 blocks. High: all reflective materials up to Voxel Reflection Distance.
+value.SR_REFLECTION_QUALITY.0=Fast (Smooth Only)
+value.SR_REFLECTION_QUALITY.1=Balanced
+value.SR_REFLECTION_QUALITY.2=High (Full Range)
 option.SR_LOW_RES_LIGHTING=Lower-Res Lighting + Bilateral Upscale
 option.SR_LOW_RES_LIGHTING.comment=Active by default. Renders Softraced direct lighting, GI, and SVGF denoising at a reduced resolution and upscales back to full screen with a depth- and normal-aware bilateral filter for much higher FPS and lower GPU bandwidth with sharp block edges.
 option.SR_LIGHTING_SCALE=Lighting Resolution Scale

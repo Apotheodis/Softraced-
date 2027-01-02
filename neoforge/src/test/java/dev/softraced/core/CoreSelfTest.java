@@ -625,6 +625,52 @@ public final class CoreSelfTest {
                 && Math.abs(packedInterfaceTr[1] - angledWaterTr[1]) < 2e-5
                 && Math.abs(packedInterfaceTr[2] - angledWaterTr[2]) < 2e-5,
                 "packed water mirror matches oblique Fresnel interface transmission");
+        PackedTracerMirror.WaterOrOpaqueHit waterEntry = waterMirror.traceWaterOrOpaque(
+                packedWaterPalette, 5.5f, 5.5f, 5.5f, 1f, 0f, 0f, 20f);
+        check(!waterEntry.opaque && waterEntry.waterHit && waterEntry.enteringWater
+                        && Math.abs(waterEntry.wt - 4.5f) < 1e-4
+                        && Math.abs(waterEntry.wnx + 1f) < 1e-5
+                        && Math.abs(waterEntry.wny) < 1e-5 && Math.abs(waterEntry.wnz) < 1e-5,
+                "combined GI tracer reports the first air-to-water boundary before any opaque hit");
+        PackedTracerMirror.WaterOrOpaqueHit waterExit = waterMirror.traceWaterOrOpaque(
+                packedWaterPalette, 10.5f, 5.5f, 5.5f, 0f, 1f, 0f, 20f);
+        check(waterExit.waterHit && !waterExit.enteringWater
+                        && Math.abs(waterExit.wt - 0.5f) < 1e-4
+                        && Math.abs(waterExit.wny + 1f) < 1e-5,
+                "combined GI tracer reports the bilinear water surface exit normal toward the incident medium");
+        VoxelGrid blockedWaterGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
+        blockedWaterGrid.setKind(8, 5, 5, 7, VoxelGrid.OPAQUE);
+        blockedWaterGrid.setKind(10, 5, 5, 7, VoxelGrid.TRANSLUCENT);
+        PackedTracerMirror blockedWaterMirror = new PackedTracerMirror(blockedWaterGrid);
+        float[] blockedTraceT = new float[1];
+        int[] blockedTrace = blockedWaterMirror.trace(5.5f, 5.5f, 5.5f, 1f, 0f, 0f, 20f, blockedTraceT);
+        PackedTracerMirror.WaterOrOpaqueHit blockedHit = blockedWaterMirror.traceWaterOrOpaque(
+                packedWaterPalette, 5.5f, 5.5f, 5.5f, 1f, 0f, 0f, 20f);
+        check(blockedTrace != null && blockedHit.opaque && !blockedHit.waterHit
+                        && blockedHit.nx == blockedTrace[3] && blockedHit.ny == blockedTrace[4]
+                        && blockedHit.nz == blockedTrace[5] && blockedHit.t == blockedTraceT[0]
+                        && Math.abs(blockedHit.t - 2.5f) < 1e-4,
+                "combined GI tracer matches srTrace for an opaque hit before water");
+        VoxelGrid waterThenOpaqueGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
+        waterThenOpaqueGrid.setKind(6, 5, 5, 7, VoxelGrid.TRANSLUCENT);
+        waterThenOpaqueGrid.setKind(10, 5, 5, 7, VoxelGrid.OPAQUE);
+        PackedTracerMirror waterThenOpaqueMirror = new PackedTracerMirror(waterThenOpaqueGrid);
+        PackedTracerMirror.WaterOrOpaqueHit waterFirst = waterThenOpaqueMirror.traceWaterOrOpaque(
+                packedWaterPalette, 5.5f, 5.5f, 5.5f, 1f, 0f, 0f, 20f);
+        check(!waterFirst.opaque && waterFirst.waterHit && waterFirst.enteringWater
+                        && Math.abs(waterFirst.wt - 0.5f) < 1e-4,
+                "combined GI tracer stops at a water interface before a later opaque blocker");
+        VoxelGrid underwaterOpaqueGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
+        underwaterOpaqueGrid.setKind(10, 5, 5, 7, VoxelGrid.TRANSLUCENT);
+        underwaterOpaqueGrid.setKind(11, 5, 5, 7, VoxelGrid.TRANSLUCENT);
+        underwaterOpaqueGrid.setKind(12, 5, 5, 7, VoxelGrid.OPAQUE);
+        PackedTracerMirror underwaterOpaqueMirror = new PackedTracerMirror(underwaterOpaqueGrid);
+        PackedTracerMirror.WaterOrOpaqueHit underwaterHit = underwaterOpaqueMirror.traceWaterOrOpaque(
+                packedWaterPalette, 10.5f, 5.5f, 5.5f, 1f, 0f, 0f, 20f);
+        check(underwaterHit.opaque && !underwaterHit.waterHit
+                        && Math.abs(underwaterHit.t - 1.5f) < 1e-4
+                        && underwaterHit.nx == -1,
+                "combined GI tracer keeps a directly adjacent opaque hit reusable when no interface is crossed");
 
         // Waterlogged solids retain their collision shape instead of becoming full fluid voxels.
         BlockData waterloggedSlab = new BlockData("minecraft:oak_slab",

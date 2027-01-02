@@ -78,17 +78,25 @@ def validate_gi_metadata_storage() -> None:
     """Mirror the shader's uintBitsToFloat/floatBitsToUint metadata channel."""
     for age in (0, 1, 31, 32, 48, 63):
         for samples in (0, 1, 20, 31):
-            payload = (1 << 23) | (samples << 18) | (42 << 12) | (17 << 6) | age
-            bits = 0x40000000 | payload
-            stored = struct.unpack("!f", struct.pack("!I", bits))[0]
-            recovered = struct.unpack("!I", struct.pack("!f", stored))[0]
-            decoded = recovered & 0x00FFFFFF
-            if not math.isfinite(stored) or recovered != bits:
-                raise SystemExit(f"GI reservoir metadata lost bits for age={age}, M={samples}")
-            if (decoded & 63) != age or ((decoded >> 18) & 31) != samples:
-                raise SystemExit(f"GI reservoir metadata decoded incorrectly for age={age}, M={samples}")
-            if ((recovered >> 23) & 255) not in (128, 129):
-                raise SystemExit("GI reservoir metadata format tag is not a finite normal float")
+            for sky, qx, qy, non_reusable in (
+                (1, 42, 17, False),
+                (1, 63, 63, True),
+            ):
+                payload = (sky << 23) | (samples << 18) | (qx << 12) | (qy << 6) | age
+                bits = 0x40000000 | payload
+                stored = struct.unpack("!f", struct.pack("!I", bits))[0]
+                recovered = struct.unpack("!I", struct.pack("!f", stored))[0]
+                decoded = recovered & 0x00FFFFFF
+                if not math.isfinite(stored) or recovered != bits:
+                    raise SystemExit(f"GI reservoir metadata lost bits for age={age}, M={samples}")
+                if (decoded & 63) != age or ((decoded >> 18) & 31) != samples:
+                    raise SystemExit(f"GI reservoir metadata decoded incorrectly for age={age}, M={samples}")
+                if ((recovered >> 23) & 255) not in (128, 129):
+                    raise SystemExit("GI reservoir metadata format tag is not a finite normal float")
+                marker = (((decoded >> 23) & 1) == 1
+                          and ((decoded >> 12) & 63) == 63 and ((decoded >> 6) & 63) == 63)
+                if marker != non_reusable:
+                    raise SystemExit("GI non-reusable sky+max-normal metadata marker is not distinguishable")
 
 def validate_shader_integration_contract() -> None:
     manifest_path = SHADERS / "softraced_integration.json"
@@ -198,7 +206,7 @@ def validate_reflection_passes(compiler: str, include_root: pathlib.Path, settin
     lighting and SR_WORLD_REFLECTIONS are both enabled.
     """
     settings_copy = include_root / "Settings.glsl"
-    trace_call = re.compile(r"worldHit\s*=\s*srTraceWorldReflection\s*\(")
+    trace_call = re.compile(r"worldHit\s*=\s*srTraceWorldReflectionForRoughness\s*\(")
     for lighting_mode in (0, 1, 2):
         for reflections in (True, False):
             settings, replacements = re.subn(
@@ -217,42 +225,52 @@ def validate_reflection_passes(compiler: str, include_root: pathlib.Path, settin
             )
             if replacements != 1:
                 raise SystemExit("Shader validation requires the SR_WORLD_REFLECTIONS option")
-            settings_copy.write_text(settings, encoding="utf-8")
-
+            quality_levels = (0, 1, 2) if (lighting_mode > 0 and reflections) else (2,)
             state = "on" if reflections else "off"
-            for dimension in ("world0", "world-1", "world1"):
-                source = (SHADERS / dimension / "deferred6.fsh").read_text(encoding="utf-8")
-                source = re.sub(r'(#\s*include\s+")/', r"\1", source)
-                source, replacements = re.subn(
-                    r"(?m)^(#version [^\n]*\n)",
-                    r"\1#extension GL_GOOGLE_include_directive : require\n",
-                    source,
+            for reflection_quality in quality_levels:
+                quality_settings, replacements = re.subn(
+                    r"(?m)^#define SR_REFLECTION_QUALITY \d+",
+                    f"#define SR_REFLECTION_QUALITY {reflection_quality}",
+                    settings,
                     count=1,
                 )
                 if replacements != 1:
-                    raise SystemExit(f"{dimension}/deferred6.fsh has no #version directive")
-                wrapper = include_root / f"__ci_mode{lighting_mode}_{dimension}_deferred6_{state}.frag"
-                wrapper.write_text(source, encoding="utf-8")
+                    raise SystemExit("Shader validation requires the SR_REFLECTION_QUALITY setting")
+                settings_copy.write_text(quality_settings, encoding="utf-8")
 
-                print(f"mode {lighting_mode}: compiling {dimension}/deferred6.fsh (world reflections {state})", flush=True)
-                # glslang only resolves #include here when targeting SPIR-V, hence -G.
-                command = [compiler, "-G", "-S", "frag", f"-I{include_root}", "--auto-map-bindings", "--auto-map-locations"]
-                subprocess.run(
-                    command + ["-o", str(wrapper.with_suffix(".spv")), str(wrapper)],
-                    check=True,
-                    cwd=ROOT,
-                )
-                # -E cannot be combined with -G, and preprocessing resolves #include without it.
-                preprocessed = subprocess.run(
-                    [compiler, "-E", "-S", "frag", f"-I{include_root}", str(wrapper)],
-                    check=True, cwd=ROOT, capture_output=True, text=True,
-                ).stdout
-                expected = lighting_mode > 0 and reflections
-                if bool(trace_call.search(preprocessed)) != expected:
-                    raise SystemExit(
-                        f"{dimension}/deferred6.fsh must {'' if expected else 'not '}trace voxel world reflections "
-                        f"with lighting mode {lighting_mode} and world reflections {state}"
+                for dimension in ("world0", "world-1", "world1"):
+                    source = (SHADERS / dimension / "deferred6.fsh").read_text(encoding="utf-8")
+                    source = re.sub(r'(#\s*include\s+")/', r"\1", source)
+                    source, replacements = re.subn(
+                        r"(?m)^(#version [^\n]*\n)",
+                        r"\1#extension GL_GOOGLE_include_directive : require\n",
+                        source,
+                        count=1,
                     )
+                    if replacements != 1:
+                        raise SystemExit(f"{dimension}/deferred6.fsh has no #version directive")
+                    wrapper = include_root / f"__ci_mode{lighting_mode}_{dimension}_deferred6_{state}_q{reflection_quality}.frag"
+                    wrapper.write_text(source, encoding="utf-8")
+
+                    print(f"mode {lighting_mode}: compiling {dimension}/deferred6.fsh (world reflections {state}, quality {reflection_quality})", flush=True)
+                    # glslang only resolves #include here when targeting SPIR-V, hence -G.
+                    command = [compiler, "-G", "-S", "frag", f"-I{include_root}", "--auto-map-bindings", "--auto-map-locations"]
+                    subprocess.run(
+                        command + ["-o", str(wrapper.with_suffix(".spv")), str(wrapper)],
+                        check=True,
+                        cwd=ROOT,
+                    )
+                    # -E cannot be combined with -G, and preprocessing resolves #include without it.
+                    preprocessed = subprocess.run(
+                        [compiler, "-E", "-S", "frag", f"-I{include_root}", str(wrapper)],
+                        check=True, cwd=ROOT, capture_output=True, text=True,
+                    ).stdout
+                    expected = lighting_mode > 0 and reflections
+                    if bool(trace_call.search(preprocessed)) != expected:
+                        raise SystemExit(
+                            f"{dimension}/deferred6.fsh must {'' if expected else 'not '}trace voxel world reflections "
+                            f"with lighting mode {lighting_mode}, world reflections {state}, quality {reflection_quality}"
+                        )
     settings_copy.write_text(settings_original, encoding="utf-8")
 
 
@@ -330,6 +348,11 @@ def main() -> None:
         if ("float srGiTarget(SrGiRes r, vec3 pos, vec3 N, vec3 receiverAlbedo)" not in module_gi
                 or "srGiContribution(r, pos, N) * max(receiverAlbedo, vec3(0.0))" not in module_gi):
             raise SystemExit(f"{module} packkit is missing the receiver-material-aware ReSTIR GI target")
+        if ("bool nonReusable;" not in module_gi or "SR_GI_NON_REUSABLE_Q" not in module_gi
+                or "srGiPackMetaWithFlags" not in module_gi):
+            raise SystemExit(f"{module} packkit is missing the non-reusable water GI metadata marker")
+        if "srWaterRefractedPathRadianceFromFirst" not in module_lighting or "srTraceWaterOrOpaque" not in module_lighting:
+            raise SystemExit(f"{module} packkit is missing bounded water-aware ReSTIR GI fresh sampling")
     # Receiver albedo changes the candidate distribution, not the stored radiance.
     # All candidate classes and final normalization must use the same destination target.
     gi_material_target_calls = (
@@ -478,6 +501,52 @@ def main() -> None:
         raise SystemExit("GI reservoir age must be packed losslessly in the existing 32-bit metadata channel")
     if "t.age += 1.0;" not in gi_source or "n.age += 1.0;" not in gi_source or "SR_RESTIR_GI_MAX_AGE" not in gi_source:
         raise SystemExit("GI temporal and reprojected spatial reservoirs must age and expire")
+    if ("!t.nonReusable" not in gi_source or gi_source.count("n.nonReusable") < 2
+            or "acc.y.nonReusable" not in gi_source
+            or "srGiPackMetaWithFlags(mStore, acc.y.hitNormal, acc.y.age, acc.y.nonReusable)" not in gi_source):
+        raise SystemExit("ReSTIR GI must reject non-reusable water samples from all reuse paths and preserve their marker")
+    if ("gWaterPath" not in trace_source
+            or "srGiPackMetaWithFlags(gInitialM, gHitNormal, 0.0, gWaterPath)" not in trace_source):
+        raise SystemExit("ReSTIR GI trace pass must flag bounded water-path endpoints as non-reusable")
+    if ("SrTraceWaterHit srTraceWaterOrOpaque(" not in transmittance_source
+            or "srTraceWaterOrOpaque(o, dir, maxDist)" not in lighting_source
+            or "srWaterRefractedPathRadianceFromFirst" not in lighting_source):
+        raise SystemExit("ReSTIR GI must trace the first bounded water interface and reuse its endpoint for path radiance")
+    combined_start = transmittance_source.index("SrTraceWaterHit srTraceWaterOrOpaque(")
+    combined_end = transmittance_source.index("\n// 0 = opaque;", combined_start)
+    combined_body = transmittance_source[combined_start:combined_end]
+    if ("normalize(n)" in combined_body
+            or "normalize(vec3(n))" not in combined_body
+            or "float hitT = max(surfaceT, 0.0);" not in combined_body):
+        raise SystemExit("Combined water/opaque tracer must normalize face normals as vec3 and clamp surface hit distances non-negative")
+    gisample_start = lighting_source.index("bool srGISampleN(")
+    gisample_end = lighting_source.index("\nvoid srGISample(", gisample_start)
+    gisample_body = lighting_source[gisample_start:gisample_end]
+    if "hitPos = o + dir * 1.0e4;" not in gisample_body or "hitPos = o + dir * trace.water.t;" in gisample_body:
+        raise SystemExit("Non-reusable water GI endpoints must store a far direction hit point to avoid near-zero NaN or cosine bias")
+    overworld_d6 = (SHADERS / "world0" / "deferred6.fsh").read_text(encoding="utf-8")
+    nether_d6 = (SHADERS / "world-1" / "deferred6.fsh").read_text(encoding="utf-8")
+    end_d6 = (SHADERS / "world1" / "deferred6.fsh").read_text(encoding="utf-8")
+    reflections_helper = (SHADERS / "softraced" / "sr_reflections.glsl").read_text(encoding="utf-8")
+    if ("64.0 * SUNLIGHT_INTENSITY" not in overworld_d6
+            or "64.0 * SKYLIGHT_INTENSITY" not in overworld_d6
+            or "worldSunVector.y > 0.0 ? worldSunVector : -worldSunVector" not in overworld_d6):
+        raise SystemExit("Overworld voxel reflections must match Softraced sun/sky exposure scaling and night moon direction")
+    for dim_name, dim_source in (("Overworld", overworld_d6), ("Nether", nether_d6), ("End", end_d6)):
+        if ("SR_WORLD_REFLECTIONS" not in dim_source
+                or '#include "/softraced/sr_reflections.glsl"' not in dim_source
+                or "srTraceWorldReflectionForRoughness(" not in dim_source
+                or "material.roughness" not in dim_source):
+            raise SystemExit(f"{dim_name} deferred6.fsh must wire roughness-aware bounded voxel world-space reflections")
+    if ("srActive()" not in reflections_helper
+            or "SR_REFLECTION_DISTANCE" not in reflections_helper
+            or "SR_REFLECTION_QUALITY" not in reflections_helper
+            or "srReflectionMaxDistance()" not in reflections_helper
+            or "srReflectionMaxRoughness()" not in reflections_helper
+            or "!(roughness <= srReflectionMaxRoughness())" not in reflections_helper):
+        raise SystemExit("Voxel reflection helper must gate on srActive(), bound distance, and enforce roughness quality limits")
+    if "#define SR_REFLECTION_QUALITY 2" not in settings_source or "[0 1 2]" not in settings_source:
+        raise SystemExit("Settings.glsl must expose SR_REFLECTION_QUALITY with Fast/Balanced/High values [0 1 2]")
     if "bool cameraCut =" not in gi_source or "if (!cameraCut && prevClip.w" not in gi_source:
         raise SystemExit("GI temporal reuse must reset after camera cuts")
     direct_pass = (SHADERS / "program" / "Softraced_restir_a.comp").read_text(encoding="utf-8")

@@ -223,6 +223,7 @@ const ivec2 skyCaptureRes = ivec2(255, 256);
 #define SR_TRANSPARENCY_MODE 2 // 0 = opaque (fastest), 1 = first translucent boundary, 2 = accumulate all translucent voxels. [0 1 2]
 #define SR_WORLD_REFLECTIONS // Trace material reflections against Softraced's uploaded voxel world; SSR and sky remain the fallback.
 #define SR_REFLECTION_DISTANCE 96 // Maximum voxel-reflection ray length in blocks. [32 48 64 96 128]
+#define SR_REFLECTION_QUALITY 2 // Voxel reflection quality/cost: 0 = Fast (smooth only, <= 32 blocks), 1 = Balanced (roughness <= 0.60, <= 64 blocks), 2 = High (all reflective surfaces, full distance). [0 1 2]
 #if SR_LIGHTING_MODE == 2
 #define SR_GI_ENABLED // ReSTIR-only path-traced one-bounce global illumination.
 #define SR_REPLACE_GI // Disable Derivative shadow-map GI while Softraced RESTIR is active.

@@ -482,6 +482,25 @@ public final class FeatureSelfTest {
                 && denseSelectionA.selected().stream().map(SceneState.LightRec::key).toList()
                     .equals(denseSelectionB.selected().stream().map(SceneState.LightRec::key).toList()),
             "dense 600-light scene remains capped and selects deterministically");
+        List<SceneState.LightRec> overfullModdedChunk = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            overfullModdedChunk.add(new SceneState.LightRec(5000 + i, 10 + (i % 4) * 0.25f, 70, 10 + (i / 4) * 0.25f,
+                    0.5f, 1.0f, 0.85f, 0.6f, 60f, false, true));
+        }
+        SceneState.LightRec nearbyModded = new SceneState.LightRec(5100, 1.5f, 70, 1.0f, 0.4f, 1.0f, 0.9f, 0.7f, 120f, false, true);
+        SceneState.LightRec brightModded = new SceneState.LightRec(5101, 14.0f, 70, 14.0f, 0.6f, 1.0f, 0.95f, 0.8f, 500f, false, true);
+        SceneState.LightRec cyanModded = new SceneState.LightRec(5102, 5.0f, 70, 4.0f, 0.5f, 0.0f, 0.9f, 1.0f, 180f, false, true);
+        overfullModdedChunk.add(nearbyModded);
+        overfullModdedChunk.add(brightModded);
+        overfullModdedChunk.add(cyanModded);
+        SrConfig moddedChunkCap = new SrConfig(); moddedChunkCap.maxLightsPerChunk = 16; moddedChunkCap.perfMode = SrConfig.PERF_OFF;
+        var moddedSel = LightSelector.selectDetailed(overfullModdedChunk, moddedChunkCap, 1.0, 70.0, 1.0);
+        var moddedKeys = moddedSel.selected().stream().map(SceneState.LightRec::key).toList();
+        check(moddedSel.selected().size() == 16 && moddedSel.perChunkDropped() == 7
+                && moddedKeys.contains(nearbyModded.key())
+                && moddedKeys.contains(brightModded.key())
+                && moddedKeys.contains(cyanModded.key()),
+            "overfull chunk keeps nearby, bright, and colored modded emitters ahead of dimmer background lights");
 
         // ---- stable slots ----
         SceneState sc = new SceneState();

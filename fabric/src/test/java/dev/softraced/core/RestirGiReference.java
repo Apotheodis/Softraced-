@@ -36,15 +36,29 @@ public final class RestirGiReference {
         return packMeta(m, normal, 0);
     }
 
-    // Mirrors srGiPackMeta: sky:1 | M:5 | oct-normal:6+6 | age:6.
+    // Mirrors srGiPackMetaWithFlags: sky:1 | M:5 | oct-normal:6+6 | age:6.
     private static long packMeta(int m, double[] normal, int age) {
-        boolean sky = dot(normal, normal) < 0.5;
+        return packMetaWithFlags(m, normal, age, false);
+    }
+
+    private static long packMetaWithFlags(int m, double[] normal, int age, boolean nonReusable) {
+        boolean sky = nonReusable || dot(normal, normal) < 0.5;
         double[] oct = sky ? new double[]{0.0, 0.0} : octEncode(normalize(normal));
-        long x = Math.round((oct[0] * 0.5 + 0.5) * 63.0);
-        long y = Math.round((oct[1] * 0.5 + 0.5) * 63.0);
+        long x = nonReusable ? 63L : Math.round((oct[0] * 0.5 + 0.5) * 63.0);
+        long y = nonReusable ? 63L : Math.round((oct[1] * 0.5 + 0.5) * 63.0);
         return (sky ? 1L << 23 : 0)
                 | ((long) Math.max(0, Math.min(m, 31)) << 18)
                 | (x << 12) | (y << 6) | Math.max(0, Math.min(age, 63));
+    }
+
+    private static boolean unpackNonReusable(long packed) {
+        return ((packed >> 23) & 1L) != 0L
+                && ((packed >> 12) & 63L) == 63L
+                && ((packed >> 6) & 63L) == 63L;
+    }
+
+    private static boolean reusableGiCandidate(boolean nonReusable, double m, double w, int age, int maxAge) {
+        return !nonReusable && m > 0.0 && w > 0.0 && age < maxAge;
     }
 
     private static double[] unpackNormal(long packed) {
@@ -415,6 +429,20 @@ public final class RestirGiReference {
         check(skyNormal[0] == 0.0 && skyNormal[1] == 0.0 && skyNormal[2] == 0.0
                         && ((skyPacked >> 18) & 31) == 3 && (skyPacked & 63) == 41,
                 "sky GI metadata preserves sky marker, M, and age");
+        long waterPacked = packMetaWithFlags(1, new double[]{0.0, 0.0, 0.0}, 0, true);
+        double[] waterNormal = unpackNormal(waterPacked);
+        check(unpackNonReusable(waterPacked)
+                        && !unpackNonReusable(skyPacked)
+                        && !unpackNonReusable(packed)
+                        && !unpackNonReusable(packMetaWithFlags(7, hitNormal, 0, false))
+                        && ((waterPacked >> 18) & 31) == 1 && (waterPacked & 63) == 0
+                        && waterNormal[0] == 0.0 && waterNormal[1] == 0.0 && waterNormal[2] == 0.0,
+                "water GI metadata reserves the sky+max-normal marker without colliding with ordinary samples");
+        check(!reusableGiCandidate(true, 1.0, 1.0, 0, 32),
+                "receiver-dependent water GI endpoints are excluded from cross-receiver reuse");
+        check(reusableGiCandidate(false, 1.0, 1.0, 0, 32)
+                        && !reusableGiCandidate(false, 1.0, 1.0, 32, 32),
+                "ordinary GI candidates remain reusable until their age limit");
         check(giTraceSampleValid(false, 0, 0, 0),
                 "a genuine sky miss remains a valid GI sample");
         check(giTraceSampleValid(true, 1, 0, 0),
