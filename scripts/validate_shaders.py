@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile active Softraced compute passes with glslangValidator."""
+"""Compile active Softraced compute, reflection and armor-glint passes with glslangValidator."""
 
 from __future__ import annotations
 
@@ -189,6 +189,71 @@ def validate_shader_integration_contract() -> None:
         wrapper = (SHADERS / "world0" / f"deferred4_{suffix}.csh").read_text(encoding="utf-8")
         if f"/program/{shader}" not in wrapper:
             raise SystemExit(f"deferred4_{suffix}.csh does not include its declared contract stage")
+
+
+def validate_reflection_passes(compiler: str, include_root: pathlib.Path, settings_original: str) -> None:
+    """Compile deferred6.fsh for every dimension, lighting mode and world-reflection setting.
+
+    Also checks the preprocessed source, so the voxel trace is compiled in exactly when Softraced
+    lighting and SR_WORLD_REFLECTIONS are both enabled.
+    """
+    settings_copy = include_root / "Settings.glsl"
+    trace_call = re.compile(r"worldHit\s*=\s*srTraceWorldReflection\s*\(")
+    for lighting_mode in (0, 1, 2):
+        for reflections in (True, False):
+            settings, replacements = re.subn(
+                r"(?m)^#define SR_LIGHTING_MODE \d+",
+                f"#define SR_LIGHTING_MODE {lighting_mode}",
+                settings_original,
+                count=1,
+            )
+            if replacements != 1:
+                raise SystemExit("Shader validation requires the SR_LIGHTING_MODE selector")
+            settings, replacements = re.subn(
+                r"(?m)^#define SR_WORLD_REFLECTIONS\b",
+                "#define SR_WORLD_REFLECTIONS" if reflections else "#undef SR_WORLD_REFLECTIONS",
+                settings,
+                count=1,
+            )
+            if replacements != 1:
+                raise SystemExit("Shader validation requires the SR_WORLD_REFLECTIONS option")
+            settings_copy.write_text(settings, encoding="utf-8")
+
+            state = "on" if reflections else "off"
+            for dimension in ("world0", "world-1", "world1"):
+                source = (SHADERS / dimension / "deferred6.fsh").read_text(encoding="utf-8")
+                source = re.sub(r'(#\s*include\s+")/', r"\1", source)
+                source, replacements = re.subn(
+                    r"(?m)^(#version [^\n]*\n)",
+                    r"\1#extension GL_GOOGLE_include_directive : require\n",
+                    source,
+                    count=1,
+                )
+                if replacements != 1:
+                    raise SystemExit(f"{dimension}/deferred6.fsh has no #version directive")
+                wrapper = include_root / f"__ci_mode{lighting_mode}_{dimension}_deferred6_{state}.frag"
+                wrapper.write_text(source, encoding="utf-8")
+
+                print(f"mode {lighting_mode}: compiling {dimension}/deferred6.fsh (world reflections {state})", flush=True)
+                # glslang only resolves #include here when targeting SPIR-V, hence -G.
+                command = [compiler, "-G", "-S", "frag", f"-I{include_root}", "--auto-map-bindings", "--auto-map-locations"]
+                subprocess.run(
+                    command + ["-o", str(wrapper.with_suffix(".spv")), str(wrapper)],
+                    check=True,
+                    cwd=ROOT,
+                )
+                # -E cannot be combined with -G, and preprocessing resolves #include without it.
+                preprocessed = subprocess.run(
+                    [compiler, "-E", "-S", "frag", f"-I{include_root}", str(wrapper)],
+                    check=True, cwd=ROOT, capture_output=True, text=True,
+                ).stdout
+                expected = lighting_mode > 0 and reflections
+                if bool(trace_call.search(preprocessed)) != expected:
+                    raise SystemExit(
+                        f"{dimension}/deferred6.fsh must {'' if expected else 'not '}trace voxel world reflections "
+                        f"with lighting mode {lighting_mode} and world reflections {state}"
+                    )
+    settings_copy.write_text(settings_original, encoding="utf-8")
 
 
 def main() -> None:
@@ -562,6 +627,7 @@ def main() -> None:
                         )
     
         settings_copy.write_text(settings_original, encoding="utf-8")
+        validate_reflection_passes(compiler, include_root, settings_original)
         # Compile the armor-glint shaders too: they share the voxel tracer and SSBO lighting path.
         for stage, source in (("vert", "ArmorGlint.vert"), ("frag", "ArmorGlint.frag")):
             wrapper = include_root / ("__ci_armor_glint." + stage)

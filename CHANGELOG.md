@@ -14,6 +14,7 @@ All notable changes to **Softraced** are documented in this file.
 - **Snapshot budget port:** Forge, NeoForge, and Vitrail now enforce the retained-byte snapshot budget helper (`wouldExceedPendingSnapshotBudget`) and cover it in their `CoreSelfTest` suites, matching Fabric. Admission uses subtraction-based comparisons to avoid signed-long overflow while retaining the empty-queue forward-progress exception.
 - **Transmittance lookup reuse:** canonical and loader shader copies reuse the current voxel's brick slot, kind, and palette when checking water absorption, avoiding duplicate metadata-buffer lookups in each allocated-voxel step. Device profiling is still needed to quantify any GPU-time change.
 - **GitHub Actions target parity:** the build workflow now builds, self-tests, and packages all eight loader targets (adds NeoForge 26.1.2, Fabric 26.4.1, and Fabric 26.2 Iris), verifies all eight JARs, and requires all eight artifacts in the release job.
+- **Shader validation:** `scripts/validate_shaders.py` now compiles the `deferred6.fsh` reflection pass for the Overworld, Nether and End in every lighting mode, with world reflections on and off, and checks that the voxel trace is compiled in only when both are enabled.
 - **Docs:** corrected the README shaderpack verification count to 21/24 and refreshed the ROADMAP validation-evidence section.
 
 ## [0.9.0] - 2026-12-26
