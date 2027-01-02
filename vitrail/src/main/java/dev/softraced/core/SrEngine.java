@@ -378,7 +378,7 @@ public final class SrEngine {
         if (a == b) return true;
         if (a == null || b == null) return false;
         return a.key() == b.key()
-                && Float.compare(a.x(), b.x()) == 0 && Float.compare(a.y(), b.y()) == 0 && Float.compare(a.z(), b.z()) == 0
+                && Double.compare(a.x(), b.x()) == 0 && Double.compare(a.y(), b.y()) == 0 && Double.compare(a.z(), b.z()) == 0
                 && Float.compare(a.radius(), b.radius()) == 0
                 && Float.compare(a.r(), b.r()) == 0 && Float.compare(a.g(), b.g()) == 0 && Float.compare(a.b(), b.b()) == 0
                 && Float.compare(a.intensity(), b.intensity()) == 0
@@ -494,7 +494,7 @@ public final class SrEngine {
         }
         if (!asyncSnapshotProcessing) processPendingSnapshots(); // deterministic synchronous mode for core-only callers and tests
         recordScanMetrics(System.nanoTime() - scanStarted, scanned, visited);
-        scene.eyeX = (float) p.x(); scene.eyeY = (float) p.eyeY(); scene.eyeZ = (float) p.z();
+        scene.eyeX = p.x(); scene.eyeY = p.eyeY(); scene.eyeZ = p.z();
 
         if (tickCounter++ % ext.effectiveLightReselectTicks(config.lightReselectTicks()) == 0 || movingWorldLightsDirty) {          // re-select world lights (5x per second at full quality)
             movingWorldLightsDirty = false;
@@ -548,8 +548,8 @@ public final class SrEngine {
         }
         if (!config.handheld() || p == null) return null;
         double side = hand == 0 ? 0.35 : -0.35;                          // same hand offsets as the native held light
-        return new SceneState.LightRec(key, (float) (p.x() + p.lookX() * 0.6 - p.lookZ() * side), (float) (p.eyeY() - 0.2 + p.lookY() * 0.6),
-                (float) (p.z() + p.lookZ() * 0.6 + p.lookX() * side), GLINT_BASE_RADIUS,
+        return new SceneState.LightRec(key, p.x() + p.lookX() * 0.6 - p.lookZ() * side, p.eyeY() - 0.2 + p.lookY() * 0.6,
+                p.z() + p.lookZ() * 0.6 + p.lookX() * side, GLINT_BASE_RADIUS,
                 0.58f, 0.24f, 1.0f, GLINT_BASE_INTENSITY * strength, true, false);
     }
 
@@ -564,8 +564,8 @@ public final class SrEngine {
         var t = templateFor(held);
         if (t == null) return null;
         double side = hand == 0 ? 0.35 : -0.35;                          // slightly left/right of the view
-        return new SceneState.LightRec(key, (float) (p.x() + p.lookX() * 0.6 - p.lookZ() * side), (float) (p.eyeY() - 0.2 + p.lookY() * 0.6),
-                (float) (p.z() + p.lookZ() * 0.6 + p.lookX() * side), t.radius(), t.r(), t.g(), t.b(), t.intensity(), true, false);
+        return new SceneState.LightRec(key, p.x() + p.lookX() * 0.6 - p.lookZ() * side, p.eyeY() - 0.2 + p.lookY() * 0.6,
+                p.z() + p.lookZ() * 0.6 + p.lookX() * side, t.radius(), t.r(), t.g(), t.b(), t.intensity(), true, false);
     }
 
     private boolean[] colActive = new boolean[0];
@@ -699,7 +699,7 @@ public final class SrEngine {
                 if (info.lightTemplate() != null) {
                     var t = info.lightTemplate();
                     lightMin = Math.min(lightMin, y); lightMax = Math.max(lightMax, y);
-                    worldLights.put(key, new SceneState.LightRec(key, x + 0.5f, y + 0.5f, z + 0.5f, t.radius(), t.r(), t.g(), t.b(), t.intensity(), false, t.traced()));
+                    worldLights.put(key, new SceneState.LightRec(key, x + 0.5, y + 0.5, z + 0.5, t.radius(), t.r(), t.g(), t.b(), t.intensity(), false, t.traced()));
                 } else if (y >= staleMin && y <= staleMax && !worldLights.isEmpty()) worldLights.remove(key);
             }
         }
@@ -753,11 +753,6 @@ public final class SrEngine {
                     float height = snapshot.fluidHeightAt(x, y, z);
                     if (mutation == null) grid.setFluid(x, y, z, info.id(), height);
                     else grid.setFluidParallel(mutation, x, y, z, info.id(), height);
-                } else if (info.kind() == VoxelGrid.OPAQUE && info.id() > 0
-                        && palette.colorOpacity[info.id() * 4 + 3] < 0f) {
-                    float height = snapshot.fluidHeightAt(x, y, z);
-                    if (mutation == null) grid.setWaterlogged(x, y, z, info.id(), height);
-                    else grid.setWaterloggedParallel(mutation, x, y, z, info.id(), height);
                 } else {
                     if (mutation == null) grid.setKind(x, y, z, info.id(), info.kind());
                     else grid.setKindParallel(mutation, x, y, z, info.id(), info.kind());
@@ -768,7 +763,7 @@ public final class SrEngine {
                 if (info.lightTemplate() != null) {
                     var t = info.lightTemplate();
                     lightMin = Math.min(lightMin, y); lightMax = Math.max(lightMax, y);
-                    SceneState.LightRec light = new SceneState.LightRec(key, x + 0.5f, y + 0.5f, z + 0.5f,
+                    SceneState.LightRec light = new SceneState.LightRec(key, x + 0.5, y + 0.5, z + 0.5,
                             t.radius(), t.r(), t.g(), t.b(), t.intensity(), false, t.traced());
                     if (deferred == null) worldLights.put(key, light); else deferred.addLights.add(light);
                 } else if (y >= staleMin && y <= staleMax) {
@@ -1230,10 +1225,6 @@ public final class SrEngine {
         float r = .5f, g = .5f, b = .5f, opacity = 1f;
         if (d.mapColor() >= 0) { r = lin(((d.mapColor() >> 16) & 255) / 255f); g = lin(((d.mapColor() >> 8) & 255) / 255f); b = lin((d.mapColor() & 255) / 255f); }
         if (water) {
-            float[] absorption = waterAbsorptionCoefficients(d);
-            r = absorption[0]; g = absorption[1]; b = absorption[2];
-            opacity = -1f; // Negative alpha marks Beer-Lambert fluid absorption in the existing palette ABI.
-        } else if (isWaterlogged(d.stateKey())) {
             float[] absorption = waterAbsorptionCoefficients(d);
             r = absorption[0]; g = absorption[1]; b = absorption[2];
             opacity = -1f; // Negative alpha marks Beer-Lambert fluid absorption in the existing palette ABI.

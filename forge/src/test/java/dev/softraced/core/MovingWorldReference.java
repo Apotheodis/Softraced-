@@ -84,6 +84,23 @@ public final class MovingWorldReference {
         check(MovingWorldTracker.scopedKey(0L, 0L) != -1L, "scoped key helper never returns reserved handheld key -1");
         tracker.update(rotated);
         List<SceneState.LightRec> worldLights = tracker.transformLights("vs:ship/42", List.of(localLamp));
+        MovingWorldTracker precisionTracker = new MovingWorldTracker();
+        precisionTracker.update(MovingWorldFrame.identity("sable:precision-ship", "minecraft:overworld", 1L));
+        SceneState.LightRec precisionLamp = new SceneState.LightRec(88L, 1.25, 2.0, 0.0,
+                0.8f, 0.2f, 0.8f, 1.0f, 180.0f, false, true);
+        precisionTracker.update(new MovingWorldFrame("sable:precision-ship", "minecraft:overworld",
+                20_000_000.125, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2L));
+        SceneState precisionScene = new SceneState();
+        precisionScene.originX = 20_000_000;
+        precisionScene.eyeX = 20_000_000.375;
+        precisionScene.assign(precisionTracker.transformLights("sable:precision-ship", List.of(precisionLamp)));
+        int precisionSlot = precisionScene.slotOfKey(
+                precisionTracker.transformLights("sable:precision-ship", List.of(precisionLamp)).get(0).key());
+        java.nio.ByteBuffer precisionPacked = GpuPacker.scene(precisionScene);
+        check(precisionSlot >= SceneState.HANDHELD_SLOTS
+                        && Math.abs(precisionPacked.getFloat(32) - 0.375f) < 1e-6f
+                        && Math.abs(precisionPacked.getFloat(48 + precisionSlot * 48) - 1.375f) < 1e-6f,
+                "camera-relative packing preserves block-scale precision at 20 million blocks");
         SceneState scene = new SceneState();
         scene.assign(worldLights);
         int slot = scene.slotOfKey(worldLights.get(0).key());

@@ -131,7 +131,7 @@ public final class MovingWorldTracker {
             double[] world = frame.localToWorld(local.x(), local.y(), local.z());
             long key = scopedKey(namespaceHash, local.key());
             transformed.add(new SceneState.LightRec(
-                    key, (float) world[0], (float) world[1], (float) world[2],
+                    key, world[0], world[1], world[2],
                     local.radius(), local.r(), local.g(), local.b(),
                     local.intensity(), local.handheld(), local.traced()
             ));

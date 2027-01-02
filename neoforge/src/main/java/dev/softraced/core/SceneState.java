@@ -7,12 +7,12 @@ import java.util.Collection;
  * which the ReSTIR pass relies on to reuse reservoirs between frames. Unused slots have intensity 0.
  */
 public final class SceneState {
-    /** key: stable identity (block position or handheld marker). Positions are world coordinates. */
-    public record LightRec(long key, float x, float y, float z, float radius, float r, float g, float b,
+    /** key: stable identity (block position or handheld marker); world-space positions stay double until GPU packing. */
+    public record LightRec(long key, double x, double y, double z, float radius, float r, float g, float b,
                            float intensity, boolean handheld, boolean traced) {}
 
     public int originX, originY, originZ;            // window origin the uploaded voxel data belongs to
-    public float eyeX, eyeY, eyeZ;
+    public double eyeX, eyeY, eyeZ;
     /** False while a GUI screen is open; tells the shader to skip Softraced compute work. */
     public volatile boolean enabled = true;
     public int frame;

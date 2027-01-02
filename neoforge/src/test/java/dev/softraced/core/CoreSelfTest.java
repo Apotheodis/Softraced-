@@ -699,19 +699,32 @@ public final class CoreSelfTest {
                 "combined GI tracer keeps a directly adjacent opaque hit reusable when no interface is crossed");
 
         // Waterlogged solids retain their collision shape instead of becoming full fluid voxels.
+        BlockData drySlab = new BlockData("minecraft:oak_slab",
+                "minecraft:oak_slab[type=bottom,waterlogged=false]", 0, false, false, false, 0x8F7748,
+                java.util.List.of(new double[]{0, 0, 0, 1, 0.5, 1}));
         BlockData waterloggedSlab = new BlockData("minecraft:oak_slab",
                 "minecraft:oak_slab[type=bottom,waterlogged=true]", 0, false, false, true, 0x8F7748,
                 java.util.List.of(new double[]{0, 0, 0, 1, 0.5, 1}));
         WorldView waterloggedWorld = new WorldView() {
             public int minY() { return 0; }
             public int maxYExclusive() { return 8; }
-            public Object stateAt(int x, int y, int z) { return x == 1 && y == 1 && z == 1 ? "slab" : "air"; }
-            public BlockData describe(Object state) { return "slab".equals(state) ? waterloggedSlab : BlockData.airBlock(); }
+            public Object stateAt(int x, int y, int z) {
+                return y == 1 && z == 1 && (x == 1 || x == 2) ? (x == 1 ? "dry" : "waterlogged") : "air";
+            }
+            public BlockData describe(Object state) {
+                return "dry".equals(state) ? drySlab : "waterlogged".equals(state) ? waterloggedSlab : BlockData.airBlock();
+            }
         };
         SrEngine waterloggedEngine = new SrEngine();
         waterloggedEngine.scanColumn(waterloggedWorld, 0, 0);
-        check(waterloggedEngine.grid.kindAt(1, 1, 1) == VoxelGrid.PARTIAL,
-                "waterlogged slab keeps its partial collision geometry");
+        check(waterloggedEngine.grid.kindAt(1, 1, 1) == VoxelGrid.PARTIAL
+                        && waterloggedEngine.grid.kindAt(2, 1, 1) == VoxelGrid.PARTIAL,
+                "dry and waterlogged slabs keep partial geometry ("
+                        + waterloggedEngine.grid.kindAt(1, 1, 1) + ", " + waterloggedEngine.grid.kindAt(2, 1, 1) + ")");
+        int slabPaletteId = waterloggedEngine.paletteIdFor("minecraft:oak_slab");
+        check(waterloggedEngine.palette.colorOpacity[slabPaletteId * 4] > waterloggedEngine.palette.colorOpacity[slabPaletteId * 4 + 2] * 2
+                        && waterloggedEngine.palette.colorOpacity[slabPaletteId * 4 + 3] == 1f,
+                "waterlogged slab state does not overwrite its shared dry-block palette colour");
         VoxelGrid waterloggedFluidGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
         waterloggedFluidGrid.setWaterlogged(2, 2, 2, 9, 0.5f);
         check(waterloggedFluidGrid.kindAt(2, 2, 2) == VoxelGrid.OPAQUE
