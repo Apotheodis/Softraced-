@@ -517,6 +517,7 @@ vec3 srTransmittance(vec3 a, vec3 b) {
     // Otherwise a ray entering water horizontally is mistaken for a ray already
     // inside water and the side-entry Fresnel transmission is skipped.
     bool insideWater = srWaterAt(v0, a + d * 1e-5);
+    uint insideWaterBlockId = insideWater ? (srBlockId(v0) & 0xFFFu) : 0u;
     float entryCosTheta = 1.0;
     for (int i = 0; i < SR_MAX_STEPS && t <= len; i++) {
         bool inside = srInWindow(v);
@@ -604,7 +605,10 @@ vec3 srTransmittance(vec3 a, vec3 b) {
         if (waterStart != insideWater) {
             float interfaceCosTheta = (all(equal(v, v0)) && hasFluidSurface)
                     ? fluidInterfaceCosine : entryCosTheta;
-            tint *= srWaterInterfaceTransmission(interfaceCosTheta, !insideWater, cellBlockId);
+            bool entering = !insideWater;
+            uint interfaceBlockId = entering ? cellBlockId : insideWaterBlockId;
+            tint *= srWaterInterfaceTransmission(interfaceCosTheta, entering, interfaceBlockId);
+            if (entering) insideWaterBlockId = cellBlockId & 0xFFFu;
             insideWater = waterStart;
         }
         if (waterStart || waterEnd) {
@@ -621,6 +625,7 @@ vec3 srTransmittance(vec3 a, vec3 b) {
         }
         if (waterStart != waterEnd) {
             tint *= srWaterInterfaceTransmission(hasFluidSurface ? fluidInterfaceCosine : entryCosTheta, !waterStart, cellBlockId);
+            if (waterEnd) insideWaterBlockId = cellBlockId & 0xFFFu;
             insideWater = waterEnd;
         }
         float crossingCount = float(crossed.x) + float(crossed.y) + float(crossed.z);

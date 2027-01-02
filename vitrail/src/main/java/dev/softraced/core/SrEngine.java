@@ -304,26 +304,20 @@ public final class SrEngine {
      */
     public MovingWorldTracker.UpdateResult updateMovingWorld(MovingWorldFrame frame, Collection<SceneState.LightRec> localLights) {
         if (frame == null) throw new IllegalArgumentException("frame must not be null");
-        if (localLights != null) {
-            if (localLights.isEmpty()) {
-                movingWorldLocalLights.remove(frame.id);
-            } else {
-                List<SceneState.LightRec> copy = new ArrayList<>(localLights.size());
-                for (SceneState.LightRec light : localLights) if (light != null) copy.add(light);
-                if (copy.isEmpty()) movingWorldLocalLights.remove(frame.id);
-                else movingWorldLocalLights.put(frame.id, List.copyOf(copy));
-            }
-        }
         MovingWorldTracker.UpdateResult result = movingWorlds.update(frame);
         if (result.reason() == MovingWorldTracker.Reason.DIMENSION_CHANGED) {
+            // An implicit dimension switch invalidates every prior sub-level, including
+            // one that happens to reuse the same id in the new dimension.
             movingWorldLocalLights.clear();
         }
-        boolean lightsChanged = rebuildMovingWorldLights();
-        if (lightsChanged) movingWorldLightsDirty = true;
-        if (result.historyInvalidated() || lightsChanged) {
-            scene.invalidateLightEpoch();
-            scene.invalidateGiHistory();
+        if (localLights != null) {
+            List<SceneState.LightRec> copy = new ArrayList<>(localLights.size());
+            for (SceneState.LightRec light : localLights) if (light != null) copy.add(light);
+            if (copy.isEmpty()) movingWorldLocalLights.remove(frame.id);
+            else movingWorldLocalLights.put(frame.id, List.copyOf(copy));
         }
+        boolean lightsChanged = rebuildMovingWorldLights();
+        applyMovingWorldLightsChange(result, lightsChanged);
         return result;
     }
 
@@ -331,11 +325,7 @@ public final class SrEngine {
         movingWorldLocalLights.remove(id);
         MovingWorldTracker.UpdateResult result = movingWorlds.remove(id);
         boolean lightsChanged = rebuildMovingWorldLights();
-        if (lightsChanged) movingWorldLightsDirty = true;
-        if (result.historyInvalidated() || lightsChanged) {
-            scene.invalidateLightEpoch();
-            scene.invalidateGiHistory();
-        }
+        applyMovingWorldLightsChange(result, lightsChanged);
         return result;
     }
 
@@ -343,11 +333,7 @@ public final class SrEngine {
         movingWorldLocalLights.clear();
         MovingWorldTracker.UpdateResult result = movingWorlds.onDimensionChange(dimensionId);
         boolean lightsChanged = rebuildMovingWorldLights();
-        if (lightsChanged) movingWorldLightsDirty = true;
-        if (result.historyInvalidated() || lightsChanged) {
-            scene.invalidateLightEpoch();
-            scene.invalidateGiHistory();
-        }
+        applyMovingWorldLightsChange(result, lightsChanged);
         return result;
     }
 
@@ -355,12 +341,16 @@ public final class SrEngine {
         movingWorldLocalLights.clear();
         MovingWorldTracker.UpdateResult result = movingWorlds.clear();
         boolean lightsChanged = rebuildMovingWorldLights();
+        applyMovingWorldLightsChange(result, lightsChanged);
+        return result;
+    }
+
+    private void applyMovingWorldLightsChange(MovingWorldTracker.UpdateResult result, boolean lightsChanged) {
         if (lightsChanged) movingWorldLightsDirty = true;
         if (result.historyInvalidated() || lightsChanged) {
             scene.invalidateLightEpoch();
             scene.invalidateGiHistory();
         }
-        return result;
     }
 
     private boolean rebuildMovingWorldLights() {
@@ -410,6 +400,7 @@ public final class SrEngine {
         cache.clear(); snapshotDescriptions.clear(); snapshotInfoCache.clear(); pendingSnapshots.clear(); pendingCaptures.clear(); snapshotGeneration++;
         worldLights.clear(); litColumns.clear(); grid.clear(); grid.shapes.clear(); scanCursor = 0; colActive = new boolean[0]; colSwept = new boolean[0];
         colHookDirty = new boolean[0]; hookDirtyColumns = 0;
+        movingWorldLightsDirty = true;
         scene.clearLights();
     }
 
@@ -762,6 +753,11 @@ public final class SrEngine {
                     float height = snapshot.fluidHeightAt(x, y, z);
                     if (mutation == null) grid.setFluid(x, y, z, info.id(), height);
                     else grid.setFluidParallel(mutation, x, y, z, info.id(), height);
+                } else if (info.kind() == VoxelGrid.OPAQUE && info.id() > 0
+                        && palette.colorOpacity[info.id() * 4 + 3] < 0f) {
+                    float height = snapshot.fluidHeightAt(x, y, z);
+                    if (mutation == null) grid.setWaterlogged(x, y, z, info.id(), height);
+                    else grid.setWaterloggedParallel(mutation, x, y, z, info.id(), height);
                 } else {
                     if (mutation == null) grid.setKind(x, y, z, info.id(), info.kind());
                     else grid.setKindParallel(mutation, x, y, z, info.id(), info.kind());
@@ -1234,6 +1230,10 @@ public final class SrEngine {
         float r = .5f, g = .5f, b = .5f, opacity = 1f;
         if (d.mapColor() >= 0) { r = lin(((d.mapColor() >> 16) & 255) / 255f); g = lin(((d.mapColor() >> 8) & 255) / 255f); b = lin((d.mapColor() & 255) / 255f); }
         if (water) {
+            float[] absorption = waterAbsorptionCoefficients(d);
+            r = absorption[0]; g = absorption[1]; b = absorption[2];
+            opacity = -1f; // Negative alpha marks Beer-Lambert fluid absorption in the existing palette ABI.
+        } else if (isWaterlogged(d.stateKey())) {
             float[] absorption = waterAbsorptionCoefficients(d);
             r = absorption[0]; g = absorption[1]; b = absorption[2];
             opacity = -1f; // Negative alpha marks Beer-Lambert fluid absorption in the existing palette ABI.

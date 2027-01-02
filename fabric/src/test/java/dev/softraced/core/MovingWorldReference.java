@@ -255,6 +255,80 @@ public final class MovingWorldReference {
         check(selectedEngine.scene.giHistoryReset, "selected moving-world movement requests GI history reset");
         var packedScene = GpuPacker.scene(engine.scene);
         check(!engine.scene.giHistoryReset && packedScene != null, "packing the scene consumes the pending GI history reset");
+
+        // worldSpaceAABB with identity frame returns the local box unchanged.
+        MovingWorldFrame identityFrame = MovingWorldFrame.identity("sable:aabb", "minecraft:overworld", 1L);
+        double[] identityAABB = identityFrame.worldSpaceAABB(1.0, 2.0, 3.0, 4.0, 5.0, 6.0);
+        check(identityAABB.length == 6
+                        && Math.abs(identityAABB[0] - 1.0) < 1e-9 && Math.abs(identityAABB[1] - 2.0) < 1e-9
+                        && Math.abs(identityAABB[2] - 3.0) < 1e-9
+                        && Math.abs(identityAABB[3] - 4.0) < 1e-9 && Math.abs(identityAABB[4] - 5.0) < 1e-9
+                        && Math.abs(identityAABB[5] - 6.0) < 1e-9,
+                "identity worldSpaceAABB returns the local box unchanged");
+
+        // worldSpaceAABB with a 90-degree Y rotation swaps local X/Z into world Z/X.
+        double rotS = Math.sqrt(0.5);
+        MovingWorldFrame rotatedFrame = new MovingWorldFrame("sable:rot", "minecraft:overworld",
+                10.0, 20.0, -5.0, 0.0, rotS, 0.0, rotS, 2L);
+        double[] rotatedAABB = rotatedFrame.worldSpaceAABB(1.0, 2.0, 3.0, 2.0, 4.0, 4.0);
+        // localToWorld(x,y,z) = (z + 10, y + 20, -x - 5) for a 90-degree Y rotation.
+        // Corner (1,2,3) -> (13, 22, -6); corner (2,4,4) -> (14, 24, -7).
+        // Conservative AABB: minX=13, minY=22, minZ=-7, maxX=14, maxY=24, maxZ=-6.
+        check(Math.abs(rotatedAABB[0] - 13.0) < 1e-6 && Math.abs(rotatedAABB[1] - 22.0) < 1e-6
+                        && Math.abs(rotatedAABB[2] + 7.0) < 1e-6
+                        && Math.abs(rotatedAABB[3] - 14.0) < 1e-6 && Math.abs(rotatedAABB[4] - 24.0) < 1e-6
+                        && Math.abs(rotatedAABB[5] + 6.0) < 1e-6,
+                "rotated worldSpaceAABB contains all transformed corners");
+
+        // worldSpaceAABB must contain every local corner transformed to world space.
+        double[][] cornerChecks = {
+                {1.0, 2.0, 3.0}, {2.0, 2.0, 3.0}, {1.0, 4.0, 3.0}, {2.0, 4.0, 3.0},
+                {1.0, 2.0, 4.0}, {2.0, 2.0, 4.0}, {1.0, 4.0, 4.0}, {2.0, 4.0, 4.0}
+        };
+        boolean allContained = true;
+        for (double[] corner : cornerChecks) {
+            double[] worldPos = rotatedFrame.localToWorld(corner[0], corner[1], corner[2]);
+            if (worldPos[0] < rotatedAABB[0] - 1e-6 || worldPos[0] > rotatedAABB[3] + 1e-6
+                    || worldPos[1] < rotatedAABB[1] - 1e-6 || worldPos[1] > rotatedAABB[4] + 1e-6
+                    || worldPos[2] < rotatedAABB[2] - 1e-6 || worldPos[2] > rotatedAABB[5] + 1e-6) {
+                allContained = false;
+                break;
+            }
+        }
+        check(allContained, "worldSpaceAABB contains all eight rotated corners");
+
+        // Geometry capture: identity frame maps local box to world bricks directly.
+        List<Long> identityBricks = MovingWorldGeometryCapture.worldBricksCovered(
+                identityFrame, 0, 0, 0, 1.0, 2.0, 3.0, 10.0, 5.0, 11.0);
+        // World blocks x=1..10 -> bricks 0 and 1; y=2..5 -> brick 0; z=3..11 -> bricks 0 and 1.
+        // Expected bricks: (0,0,0), (1,0,0), (0,0,1), (1,0,1)
+        check(identityBricks.size() == 4, "identity geometry capture returns 4 bricks (" + identityBricks.size() + ")");
+
+        // Geometry capture with rotation: a 1x1x1 box at (1,2,3) rotated 90 deg Y around origin (10,20,-5).
+        // localToWorld(1,2,3) = (10, 22, -4); the rotated box spans world x=10, y=22..24, z=-6..-4.
+        // Bricks relative to origin (0,0,0): x=10/8=1, y=22/8=2..3, z=-6/8=-1..-1 (floor division).
+        List<Long> rotatedBricks = MovingWorldGeometryCapture.worldBricksCovered(
+                rotatedFrame, 0, 0, 0, 1.0, 2.0, 3.0, 2.0, 4.0, 4.0);
+        int[] rotatedUnpacked = MovingWorldGeometryCapture.unpackBrick(rotatedBricks.get(0));
+        check(rotatedBricks.size() == 2
+                        && rotatedUnpacked[0] == 1 && rotatedUnpacked[1] == 2 && rotatedUnpacked[2] == -1,
+                "rotated geometry capture returns exact signed brick coordinates");
+
+        // packBrick/unpackBrick round-trip positive and negative coordinates.
+        long packed = MovingWorldGeometryCapture.packBrick(0x12345, 0x6789, 0xABC);
+        int[] unpacked = MovingWorldGeometryCapture.unpackBrick(packed);
+        check(unpacked[0] == 0x12345 && unpacked[1] == 0x6789 && unpacked[2] == 0xABC,
+                "unpackBrick round-trips packed brick coordinates");
+        int[] negativeUnpacked = MovingWorldGeometryCapture.unpackBrick(
+                MovingWorldGeometryCapture.packBrick(-1, -2, -3));
+        check(negativeUnpacked[0] == -1 && negativeUnpacked[1] == -2 && negativeUnpacked[2] == -3,
+                "packBrick/unpackBrick preserve negative brick coordinates");
+
+        // brickToWorld converts brick index to world block coordinate.
+        check(MovingWorldGeometryCapture.brickToWorld(1, 0) == 8
+                        && MovingWorldGeometryCapture.brickToWorld(-1, 0) == -8
+                        && MovingWorldGeometryCapture.brickToWorld(3, 100) == 124,
+                "brickToWorld converts brick index to world block coordinate");
     }
 
     private static void check(boolean ok, String label) {

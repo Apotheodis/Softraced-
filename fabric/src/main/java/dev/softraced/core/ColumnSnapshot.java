@@ -110,7 +110,7 @@ public final class ColumnSnapshot implements WorldView {
                             String stateKey = data.stateKey();
                             boolean embeddedFluid = stateKey != null
                                     && (stateKey.contains("waterlogged=true") || stateKey.contains("fluidlogged=true"));
-                            hasHeight.add(data.fluid() && !embeddedFluid);
+                            hasHeight.add(data.fluid() || embeddedFluid);
                         }
                         lastState = state;
                         lastId = id;

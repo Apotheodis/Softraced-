@@ -580,6 +580,32 @@ public final class CoreSelfTest {
                 && Math.abs(obliqueRefracted[0] - packedObliqueRefracted[0]) < 1e-6
                 && totalInternalRefracted == null,
                 "Snell refraction bends rays toward the normal, matches packed reference, and rejects total internal transmission");
+        BlockPalette highIorPalette = new BlockPalette();
+        highIorPalette.set(7, waterSigma[0], waterSigma[1], waterSigma[2], -1f, 0, 0, 0);
+        highIorPalette.setFluidRefractiveIndex(7, 1.5f);
+        float[] highIorWaterTr = new float[3];
+        VoxelTracer.transmittance(waterGrid, highIorPalette.colorOpacity,
+                5.5, 5.5, 5.5, 15.5, 5.5, 5.5, highIorWaterTr);
+        double highIorBase = (1.5 - 1.0) / (1.5 + 1.0);
+        double highIorInterfaceT = 1.0 - highIorBase * highIorBase;
+        float expectedHighIorWater = (float)Math.exp(-waterSigma[0] * 2f)
+                * (float)(highIorInterfaceT * highIorInterfaceT);
+        check(Math.abs(VoxelTracer.waterIorFromPalette(highIorPalette.colorOpacity, 7) - 1.5) < 1e-6
+                && Math.abs(highIorWaterTr[0] - expectedHighIorWater) < 1e-5,
+                "per-fluid palette IOR overrides water-interface Fresnel in the CPU tracer");
+        PackedTracerMirror highIorMirror = new PackedTracerMirror(waterGrid);
+        float[] packedHighIorTr = new float[3];
+        highIorMirror.transmittance(GpuPacker.palette(highIorPalette),
+                5.5f, 5.5f, 5.5f, 15.5f, 5.5f, 5.5f, packedHighIorTr);
+        check(Math.abs(PackedTracerMirror.waterIorFromPalette(GpuPacker.palette(highIorPalette), 7) - 1.5f) < 1e-6
+                && Math.abs(packedHighIorTr[0] - highIorWaterTr[0]) < 1e-5,
+                "packed-buffer mirror decodes per-fluid palette IOR and matches the CPU tracer");
+        float[] highIorRefracted = VoxelTracer.waterRefractDirection(0.5, -Math.sqrt(0.75), 0, 0, 1, 0, true, 1.5);
+        float[] packedHighIorRefracted = PackedTracerMirror.waterRefractDirection(
+                0.5f, (float)-Math.sqrt(0.75), 0f, 0f, 1f, 0f, true, 1.5f);
+        check(highIorRefracted != null && highIorRefracted[0] < obliqueRefracted[0]
+                        && Math.abs(highIorRefracted[0] - packedHighIorRefracted[0]) < 1e-6,
+                "higher per-fluid IOR bends refracted rays further toward the normal");
         float[] waterBlockMode = new float[3];
         VoxelTracer.transmittance(waterGrid, waterPalette.colorOpacity, 5.5, 5.5, 5.5, 15.5, 5.5, 5.5,
                 VoxelTracer.TRANSPARENCY_PER_BLOCK, waterBlockMode);
@@ -686,6 +712,12 @@ public final class CoreSelfTest {
         waterloggedEngine.scanColumn(waterloggedWorld, 0, 0);
         check(waterloggedEngine.grid.kindAt(1, 1, 1) == VoxelGrid.PARTIAL,
                 "waterlogged slab keeps its partial collision geometry");
+        VoxelGrid waterloggedFluidGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);
+        waterloggedFluidGrid.setWaterlogged(2, 2, 2, 9, 0.5f);
+        check(waterloggedFluidGrid.kindAt(2, 2, 2) == VoxelGrid.OPAQUE
+                        && (waterloggedFluidGrid.blockId(2, 2, 2) & 0xFFF) == 9
+                        && Math.abs(waterloggedFluidGrid.fluidHeightAt(2, 2, 2) - 8f / 15f) < 1e-6,
+                "waterlogged opaque voxels store an embedded fluid id and height");
 
         // Axis-aligned Y/Z rays and a corner-crossing diagonal exercise all DDA axes.
         VoxelGrid axisGrid = new VoxelGrid(SrLayout.WINDOW_X, SrLayout.WINDOW_Y, SrLayout.WINDOW_Z);

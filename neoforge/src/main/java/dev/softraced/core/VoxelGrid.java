@@ -168,6 +168,18 @@ public final class VoxelGrid {
         return setKindParallel(mutation, wx, wy, wz, ((q & 15) << 12) | (paletteId & 0xFFF), TRANSLUCENT);
     }
 
+    /** Store an embedded fluid inside an opaque (waterlogged) block: fluid palette ID in low 12 bits,
+     * quantized 1/15 surface height in the high nibble, kind stays OPAQUE for collision/light blocking. */
+    public boolean setWaterlogged(int wx, int wy, int wz, int paletteId, float height) {
+        int q = Math.max(1, Math.min(15, Math.round(Math.max(0f, Math.min(1f, height)) * 15f)));
+        return setKind(wx, wy, wz, ((q & 15) << 12) | (paletteId & 0xFFF), OPAQUE);
+    }
+
+    boolean setWaterloggedParallel(ParallelMutation mutation, int wx, int wy, int wz, int paletteId, float height) {
+        int q = Math.max(1, Math.min(15, Math.round(Math.max(0f, Math.min(1f, height)) * 15f)));
+        return setKindParallel(mutation, wx, wy, wz, ((q & 15) << 12) | (paletteId & 0xFFF), OPAQUE);
+    }
+
     /** Quantized block-local fluid height; untagged legacy fluid voxels retain full-height behavior. */
     public float fluidHeightAt(int wx, int wy, int wz) {
         int q = (blockId(wx, wy, wz) >>> 12) & 15;

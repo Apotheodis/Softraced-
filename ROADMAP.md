@@ -375,7 +375,9 @@ by this roadmap update.
 - [ ] **Sable / Valkyrien Skies Compatibility:** Add optional, guarded moving-world support for Sable sub-levels and Valkyrien Skies ships. Capture block geometry and light sources in the correct transformed frame; invalidate section data and ReSTIR history on movement, rotation, dimension change, and unload. Record tested loader/Minecraft/mod versions and verify static and moving light emitters in-game.
   - [x] Pure-core moving-world transform and invalidation foundation (`MovingWorldFrame`, `MovingWorldTracker`, `MovingWorldReference`, documented in [docs/MOVING_WORLD_COMPATIBILITY.md](docs/MOVING_WORLD_COMPATIBILITY.md)) across Fabric, Forge, NeoForge, and Vitrail with no SSBO ABI change or third-party dependencies.
   - [x] Engine moving-world light hookup (`SrEngine.updateMovingWorld`/`removeMovingWorld`/`onMovingWorldDimensionChange`/`clearMovingWorlds`, merged selection pool, `SceneState.invalidateLightEpoch()` on history invalidation) across all four loaders with reference tests.
-  - [x] Moving-world ReSTIR GI history reset pulse (`SceneState.invalidateGiHistory()`, `GpuPacker` writes `srOrigin.w`, `Softraced_restir_gi.comp` skips stale GI history) across all four loaders with reference tests. Guarded mod adapters, rotated geometry capture, and in-game validation remain open.
+  - [x] Moving-world ReSTIR GI history reset pulse (`SceneState.invalidateGiHistory()`, `GpuPacker` writes `srOrigin.w`, `Softraced_restir_gi.comp` skips stale GI history) across all four loaders with reference tests.
+  - [x] Moving-world rotated geometry capture (`MovingWorldFrame.worldSpaceAABB()`, `MovingWorldGeometryCapture.worldBricksCovered()`, reference tests in all four loaders). Guarded mod adapters and in-game validation remain open.
+  - [x] Waterlogged embedded fluid data layer (`VoxelGrid.setWaterlogged`, `ColumnSnapshot` fluid-height capture, `SrEngine` negative-alpha palette registration). Tracer integration for embedded fluid absorption remains open.
 
 ## Fabric 26.2 (Vitrail + Iris)
 

@@ -89,6 +89,33 @@ public final class MovingWorldFrame {
         return Math.max(-1.0, Math.min(1.0, 2.0 * dot * dot - 1.0));
     }
 
+    /**
+     * Conservative world-space axis-aligned bounding box of the rotated local box
+     * {@code [localMinX,localMinY,localMinZ]..[localMaxX,localMaxY,localMaxZ]}.
+     * All eight local corners are rotated into world space; the returned
+     * {@code [minX,minY,minZ,maxX,maxY,maxZ]} fully contains the rotated box
+     * (may be slightly loose for diagonal rotations, which is safe for culling).
+     * @return six doubles: minX, minY, minZ, maxX, maxY, maxZ
+     */
+    public double[] worldSpaceAABB(double localMinX, double localMinY, double localMinZ,
+                                   double localMaxX, double localMaxY, double localMaxZ) {
+        double[] cornersX = {localMinX, localMaxX};
+        double[] cornersY = {localMinY, localMaxY};
+        double[] cornersZ = {localMinZ, localMaxZ};
+        double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
+        for (double cx : cornersX) for (double cy : cornersY) for (double cz : cornersZ) {
+            double[] w = localToWorld(cx, cy, cz);
+            if (w[0] < minX) minX = w[0];
+            if (w[1] < minY) minY = w[1];
+            if (w[2] < minZ) minZ = w[2];
+            if (w[0] > maxX) maxX = w[0];
+            if (w[1] > maxY) maxY = w[1];
+            if (w[2] > maxZ) maxZ = w[2];
+        }
+        return new double[]{minX, minY, minZ, maxX, maxY, maxZ};
+    }
+
     private static double[] rotate(double qx, double qy, double qz, double qw,
                                    double x, double y, double z) {
         // v' = v + 2 * q_xyz x (q_xyz x v + w * v)

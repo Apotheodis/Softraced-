@@ -278,14 +278,14 @@ public final class PackedTracerMirror {
     }
 
     static float[] waterRefractDirection(float dx, float dy, float dz,
-                                         float nx, float ny, float nz, boolean enteringWater) {
+                                         float nx, float ny, float nz, boolean enteringWater, float waterIor) {
         float dl = (float)Math.sqrt(dx * dx + dy * dy + dz * dz);
         float nl = (float)Math.sqrt(nx * nx + ny * ny + nz * nz);
         if (!(dl > 1e-12f) || !(nl > 1e-12f)) return null;
         dx /= dl; dy /= dl; dz /= dl;
         nx /= nl; ny /= nl; nz /= nl;
         float cosI = Math.max(0f, Math.min(1f, -(dx * nx + dy * ny + dz * nz)));
-        float eta = enteringWater ? (1f / 1.333f) : 1.333f;
+        float eta = enteringWater ? (1f / Math.max(waterIor, 1e-3f)) : Math.max(waterIor, 1e-3f);
         float k = 1f - eta * eta * (1f - cosI * cosI);
         if (k < 0f) return null;
         float scale = eta * cosI - (float)Math.sqrt(Math.max(0f, k));
@@ -296,10 +296,15 @@ public final class PackedTracerMirror {
         return rl > 1e-12f ? new float[]{rx / rl, ry / rl, rz / rl} : null;
     }
 
-    static float waterInterfaceReflectance(float cosTheta, boolean enteringWater) {
+    static float[] waterRefractDirection(float dx, float dy, float dz,
+                                         float nx, float ny, float nz, boolean enteringWater) {
+        return waterRefractDirection(dx, dy, dz, nx, ny, nz, enteringWater, 1.333f);
+    }
+
+    static float waterInterfaceReflectance(float cosTheta, boolean enteringWater, float waterIor) {
         float cosI = Math.max(0f, Math.min(1f, cosTheta));
-        float n1 = enteringWater ? 1f : 1.333f;
-        float n2 = enteringWater ? 1.333f : 1f;
+        float n1 = enteringWater ? 1f : Math.max(waterIor, 1e-3f);
+        float n2 = enteringWater ? Math.max(waterIor, 1e-3f) : 1f;
         float eta = n1 / n2;
         float sinT2 = eta * eta * Math.max(0f, 1f - cosI * cosI);
         if (sinT2 >= 1f) return 1f;
@@ -309,8 +314,22 @@ public final class PackedTracerMirror {
         return 0.5f * (rs * rs + rp * rp);
     }
 
+    static float waterInterfaceReflectance(float cosTheta, boolean enteringWater) {
+        return waterInterfaceReflectance(cosTheta, enteringWater, 1.333f);
+    }
+
+    private static float waterInterfaceTransmission(float cosTheta, boolean enteringWater, float waterIor) {
+        return 1f - waterInterfaceReflectance(cosTheta, enteringWater, waterIor);
+    }
+
     private static float waterInterfaceTransmission(float cosTheta, boolean enteringWater) {
-        return 1f - waterInterfaceReflectance(cosTheta, enteringWater);
+        return waterInterfaceTransmission(cosTheta, enteringWater, 1.333f);
+    }
+
+    static float waterIorFromPalette(ByteBuffer palette, int id) {
+        float a = palette.getFloat(id * 32 + 12);
+        if (a < -1f) return -a;
+        return 1.333f;
     }
 
     /** Float transcription of srTransmittance over the packed SSBO buffers. */
@@ -334,6 +353,7 @@ public final class PackedTracerMirror {
         int[] n = {0, 0, 0};
         boolean wasInside = false;
         boolean waterStateKnown = false, insideWater = false;
+        int insideWaterPaletteId = 0;
         float entryCosTheta = 1f;
         for (int i = 0; i < 768 && t < len; i++) {
             boolean inside = inWindow(v[0], v[1], v[2]);
@@ -394,6 +414,7 @@ public final class PackedTracerMirror {
                 float initialY = o[1] + d[1] * t;
                 insideWater = waterVoxel && (initialY < initialSurfaceY - 1e-5f
                         || (Math.abs(initialY - initialSurfaceY) <= 1e-5f && d[1] > 0f));
+                if (insideWater) insideWaterPaletteId = paletteId;
                 waterStateKnown = true;
             }
             if (waterStart != insideWater) {
@@ -401,8 +422,11 @@ public final class PackedTracerMirror {
                         ? (float)FluidSurface.incidenceCosine(fluidCorners,
                                 o[0] + d[0] * surfaceT - v[0], o[2] + d[2] * surfaceT - v[2],
                                 d[0], d[1], d[2]) : entryCosTheta;
-                float interfaceTransmission = waterInterfaceTransmission(interfaceCosTheta, !insideWater);
+                boolean entering = !insideWater;
+                float waterIor = waterIorFromPalette(palette, entering ? paletteId : insideWaterPaletteId);
+                float interfaceTransmission = waterInterfaceTransmission(interfaceCosTheta, entering, waterIor);
                 out[0] *= interfaceTransmission; out[1] *= interfaceTransmission; out[2] *= interfaceTransmission;
+                if (entering) insideWaterPaletteId = paletteId;
                 insideWater = waterStart;
             }
             if (waterStart || waterEnd) {
@@ -421,8 +445,10 @@ public final class PackedTracerMirror {
                         ? (float)FluidSurface.incidenceCosine(fluidCorners,
                                 o[0] + d[0] * surfaceT - v[0], o[2] + d[2] * surfaceT - v[2],
                                 d[0], d[1], d[2]) : entryCosTheta;
-                float interfaceTransmission = waterInterfaceTransmission(interfaceCosTheta, !waterStart);
+                float waterIor = waterIorFromPalette(palette, paletteId);
+                float interfaceTransmission = waterInterfaceTransmission(interfaceCosTheta, !waterStart, waterIor);
                 out[0] *= interfaceTransmission; out[1] *= interfaceTransmission; out[2] *= interfaceTransmission;
+                if (waterEnd) insideWaterPaletteId = paletteId;
                 insideWater = waterEnd;
             }
             float tieEpsilon = Math.ulp(Math.abs(nextT));

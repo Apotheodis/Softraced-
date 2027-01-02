@@ -8,7 +8,7 @@ This document describes the water-like fluid transport path currently implemente
 - Fluid heights are captured into immutable column snapshots on the world thread; worker-side tracing does not query live Minecraft world state.
 - The per-voxel surface height is quantized to 4 bits (1/15-block increments) in the upper nibble of the existing 16-bit voxel ID. The low 12 bits remain the palette ID, so the palette/SSBO ABI is unchanged.
 - Each fluid voxel reconstructs four bilinear top-surface corners from the quantized heights of adjacent same-fluid voxels. A same-fluid voxel above forces the shared corner to full height; high-level cells also preserve a full corner. This produces continuous approximate flow slopes without adding a buffer or changing the SSBO ABI.
-- Waterlogged solids are not reclassified as full fluid voxels. Their collision geometry remains in the voxel shape path. The fluid volume inside a waterlogged solid is not yet represented as a second independent medium.
+- Waterlogged solids keep opaque collision geometry; their embedded fluid is stored in the high nibble of the voxel block ID via `VoxelGrid.setWaterlogged()` and captured by `ColumnSnapshot` (fluid height is now recorded for embedded fluid). The voxel grid ABI is unchanged. Tracer integration to read embedded fluid height during water absorption is the next step.
 
 ## Optical transport
 
